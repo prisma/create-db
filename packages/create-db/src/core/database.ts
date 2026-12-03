@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { version } from "../../package.json";
 import type { ApiResponse, CreateDatabaseResult } from "../types.js";
 import { sendAnalytics } from "../utils/analytics.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
@@ -34,7 +35,8 @@ export async function createDatabaseCore(
   userAgent?: string,
   cliRunId?: string,
   source?: "programmatic" | "cli",
-  ttlMs?: number
+  ttlMs?: number,
+  createdEventProperties?: Record<string, unknown>
 ): Promise<CreateDatabaseResult> {
   const name = new Date().toISOString();
   const runId = cliRunId ?? randomUUID();
@@ -157,9 +159,19 @@ export async function createDatabaseCore(
       : MAX_TTL_MS;
   const expiryDate = new Date(Date.now() + ttlMsToUse);
 
+  // `project-id` matches the claim events (`create_db:claim_viewed`,
+  // `create_db:claim_successful`), so a database can be joined to its claim.
+  // Never add the connection string or the claim URL here.
   void sendAnalytics(
     "create_db:database_created",
-    { region, utm_source: getCommandName() },
+    {
+      ...createdEventProperties,
+      region,
+      utm_source: getCommandName(),
+      "project-id": projectId,
+      "cli-version": version,
+      platform: process.platform,
+    },
     runId,
     createDbWorkerUrl
   );

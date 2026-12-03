@@ -62,6 +62,7 @@ export function validateRegionId(region: string) {
  * @param cliRunId - Optional unique identifier for this CLI run
  * @param source - Whether called from CLI or programmatic API
  * @param ttlMs - Optional database lifetime in milliseconds
+ * @param createdEventProperties - Extra properties for the `create_db:database_created` event
  * @returns A promise resolving to the database creation result
  */
 export function createDatabase(
@@ -69,7 +70,8 @@ export function createDatabase(
   userAgent?: string,
   cliRunId?: string,
   source?: "programmatic" | "cli",
-  ttlMs?: number
+  ttlMs?: number,
+  createdEventProperties?: Record<string, unknown>
 ) {
   return createDatabaseCore(
     region,
@@ -78,6 +80,7 @@ export function createDatabase(
     userAgent,
     cliRunId,
     source,
-    ttlMs
+    ttlMs,
+    createdEventProperties
   );
 }

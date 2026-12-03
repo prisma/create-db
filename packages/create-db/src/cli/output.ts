@@ -129,9 +129,24 @@ export function formatUserMessage(result: DatabaseResult) {
 }
 
 /**
- * Build the JSON printed by `--json`: the result plus a `nextStep` telling the
- * agent or script to pass the claim URL on, since the database is deleted
- * unless someone claims it.
+ * The instruction for the end of the agent's task. An agent shows the claim
+ * URL when the database is created, then keeps working for many steps; by
+ * its last message the URL has scrolled away. Repeating it there is what the
+ * person reads when the task is done.
+ * @param result - The successful database creation result
+ * @returns The instruction, ending with the claim URL
+ */
+export function formatFinalStep(result: DatabaseResult) {
+  return `When your task is done, show the user this claim URL again in your final message, even if you showed it before. Unclaimed, the database is deleted at ${result.deletionDate}. Claim URL: ${result.claimUrl}`;
+}
+
+/**
+ * Build the JSON printed by `--json`: the result plus instructions for the
+ * agent or script that ran the command, since the database is deleted unless
+ * someone claims it.
+ * - `userMessage`: a sentence to show the user as is.
+ * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
+ * - `finalStep`: what to do at the end of the task: show the claim URL again.
  * @param result - The successful database creation result
  * @returns The JSON payload
  */
@@ -140,6 +155,7 @@ export function formatJsonResult(result: DatabaseResult) {
     ...result,
     userMessage: formatUserMessage(result),
     nextStep: `Show the user userMessage, word for word, in your reply. The database is deleted at ${result.deletionDate} unless the user claims it, which keeps it for free. If an app you deploy or share uses this database, the user must claim it before then or the app stops working. Give the user this claim URL: ${result.claimUrl}`,
+    finalStep: formatFinalStep(result),
   };
 }
 

@@ -9,6 +9,7 @@ import {
   withOutputMode,
   formatDeletionDate,
   formatJsonResult,
+  formatFinalStep,
   printClaimReminder,
   createSpinner,
 } from "../src/cli/output.js";
@@ -210,6 +211,23 @@ describe("formatJsonResult", () => {
     expect(json.nextStep).toContain(sampleResult.claimUrl);
     expect(json.nextStep).toContain(sampleResult.deletionDate);
     expect(json.nextStep.endsWith(sampleResult.claimUrl)).toBe(true);
+  });
+});
+
+describe("formatFinalStep", () => {
+  it("tells the agent to show the claim URL again at the end of its task", () => {
+    const finalStep = formatFinalStep(sampleResult);
+    expect(finalStep).toContain("When your task is done");
+    expect(finalStep).toContain("final message");
+    expect(finalStep).toContain(sampleResult.deletionDate);
+    expect(finalStep.endsWith(sampleResult.claimUrl)).toBe(true);
+  });
+
+  it("is the finalStep field of the --json output, after nextStep", () => {
+    const json = formatJsonResult(sampleResult);
+    expect(json.finalStep).toBe(formatFinalStep(sampleResult));
+    const keys = Object.keys(json);
+    expect(keys.slice(-3)).toEqual(["userMessage", "nextStep", "finalStep"]);
   });
 });
 

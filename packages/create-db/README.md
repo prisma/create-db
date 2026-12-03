@@ -118,11 +118,18 @@ When using `--json` with `create`, the output includes:
   "name": "2025-12-12T12:00:00.000Z",
   "projectId": "proj_...",
   "userMessage": "Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): https://create-db.prisma.io/claim?projectID=... . Unclaimed, it is deleted on 12/13/2025, 12:00:00 PM UTC. Claim it before you deploy or share an app that uses it.",
-  "nextStep": "Show the user userMessage, word for word, in your reply. The database is deleted at 2025-12-13T12:00:00.000Z unless the user claims it, which keeps it for free. If an app you deploy or share uses this database, the user must claim it before then or the app stops working. Give the user this claim URL: https://create-db.prisma.io/claim?projectID=..."
+  "nextStep": "Show the user userMessage, word for word, in your reply. The database is deleted at 2025-12-13T12:00:00.000Z unless the user claims it, which keeps it for free. If an app you deploy or share uses this database, the user must claim it before then or the app stops working. Give the user this claim URL: https://create-db.prisma.io/claim?projectID=...",
+  "finalStep": "When your task is done, show the user this claim URL again in your final message, even if you showed it before. Unclaimed, the database is deleted at 2025-12-13T12:00:00.000Z. Claim URL: https://create-db.prisma.io/claim?projectID=..."
 }
 ```
 
-`nextStep` is for agents and scripts that run `create-db` for someone else: the database is deleted at `deletionDate` unless that person opens `claimUrl` and claims it.
+`userMessage`, `nextStep` and `finalStep` are for agents and scripts that run `create-db` for someone else: the database is deleted at `deletionDate` unless that person opens `claimUrl` and claims it.
+
+| Field | When to use it |
+|-------|----------------|
+| `userMessage` | A sentence to show the user as is, with the claim URL and the deletion time. |
+| `nextStep` | What to do right away: show `userMessage` and give the user the claim URL. Ends with the claim URL. |
+| `finalStep` | What to do at the end of the task: show the claim URL again in the final message. Ends with the claim URL. |
 
 Add `--env <path>` to also write `DATABASE_URL` and `CLAIM_URL` to that file. If the file can't be written, the JSON is still printed and the command exits with code 1.
 
@@ -266,6 +273,17 @@ if (result.success) {
   console.log("Valid region:", result.data);
 }
 ```
+
+### Opening the claim page
+
+When a person runs `create-db` in a terminal, it asks after the database is created:
+
+```text
+◇  Open the claim page in your browser? (Y/n)
+│  Yes
+```
+
+`Y` or Enter opens the claim URL in the default browser; `n` skips it. The CLI never asks when it runs in CI (`CI`, `GITHUB_ACTIONS` and other CI variables), with `--json`, `--quiet` or `--open`, or when stdin or stdout isn't a terminal, as when an agent or a script runs it. Its output in those cases is unchanged.
 
 ## Claiming a Database
 

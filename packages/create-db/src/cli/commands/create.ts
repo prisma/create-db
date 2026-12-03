@@ -31,6 +31,7 @@ import {
   copyToClipboard,
   openUrlInBrowser,
 } from "../output.js";
+import { offerToOpenClaimUrl, shouldOfferToOpenClaimUrl } from "../claim-prompt.js";
 
 function applyCopyFlag(result: DatabaseResult, quiet: boolean) {
   if (!result.connectionString) {
@@ -165,7 +166,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       userAgent,
       cliRunId,
       "cli",
-      ttlMs
+      ttlMs,
+      { "has-json-flag": input.json }
     );
     await flushAnalytics();
 
@@ -224,6 +226,10 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       applyOpenFlag(result, input.quiet);
     }
 
+    if (shouldOfferToOpenClaimUrl(input)) {
+      await offerToOpenClaimUrl(result.claimUrl);
+    }
+
     return;
   }
 
@@ -270,7 +276,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     userAgent,
     cliRunId,
     "cli",
-    ttlMs
+    ttlMs,
+    { "has-json-flag": input.json }
   );
 
   if (!created.success) {
@@ -290,6 +297,10 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
   if (input.open) {
     applyOpenFlag(result, false);
+  }
+
+  if (shouldOfferToOpenClaimUrl(input)) {
+    await offerToOpenClaimUrl(result.claimUrl);
   }
 
   showOutro();
