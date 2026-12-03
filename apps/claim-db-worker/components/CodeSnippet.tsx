@@ -2,6 +2,9 @@
 
 import { Copy } from "lucide-react";
 import { customToast } from "@/lib/custom-toast";
+import { sendAnalyticsEvent } from "@/lib/analytics-client";
+
+export const COMMAND_COPIED_EVENT = "create_db:command_copied";
 
 export function CodeSnippet() {
   const handleCopy = async () => {
@@ -9,6 +12,9 @@ export function CodeSnippet() {
     try {
       await navigator.clipboard.writeText(command);
       customToast("success", "Copied to clipboard");
+      // Same anonymous browser id as the page view, so a copy can be counted
+      // per landing URL. The command is fixed text; nothing else is sent.
+      void sendAnalyticsEvent(COMMAND_COPIED_EVENT);
     } catch {
       customToast("error", "Failed to copy to clipboard");
     }
