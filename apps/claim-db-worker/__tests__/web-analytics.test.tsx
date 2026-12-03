@@ -12,9 +12,12 @@ import { DropProvider } from "../app/contexts/DropContext";
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: vi.fn() }),
-}));
+vi.mock("next/navigation", () => {
+  // One router for every render, as Next.js returns: a new object each time
+  // would change `refreshDatabase` and rerun the initialization effect.
+  const router = { replace: vi.fn() };
+  return { useRouter: () => router };
+});
 
 vi.mock("@/lib/custom-toast", () => ({ customToast: vi.fn() }));
 
