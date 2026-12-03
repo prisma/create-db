@@ -2,7 +2,8 @@
 
 const DISTINCT_ID_STORAGE_KEY = "create_db:distinct_id";
 
-function getDistinctId(): string {
+/** This browser's anonymous analytics id, kept in localStorage. */
+export function getDistinctId(): string {
   if (typeof window === "undefined") {
     return "claim-db-worker";
   }

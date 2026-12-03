@@ -2,7 +2,13 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import ClaimPage from "../app/claim/page";
+import { ClaimContent } from "../app/claim/ClaimContent";
+
+// The page itself is a server component that adds the PostHog settings; its
+// client part is what runs in the browser.
+function ClaimPage(props: React.ComponentProps<typeof ClaimContent>) {
+  return <ClaimContent {...props} />;
+}
 
 // This test does not check the actual claim flow, but rather the claim page functionality and claim flow logic.
 // It mocks the fetch API and window.location to simulate the claim flow,
@@ -16,6 +22,9 @@ Object.defineProperty(window, "location", {
   writable: true,
   value: { ...window.location, origin: "http://localhost:3000", assign: mockAssign },
 });
+
+const posthogMock = vi.hoisted(() => ({ init: vi.fn(), capture: vi.fn() }));
+vi.mock("posthog-js", () => ({ default: posthogMock }));
 
 vi.mock("next/navigation", () => ({
   useSearchParams: vi.fn(),
@@ -170,6 +179,94 @@ describe("claim page", () => {
       });
 
       consoleSpy.mockRestore();
+    });
+  });
+
+  describe("sign-in callback URL", () => {
+    function sentRedirectUri(): string {
+      const body = JSON.parse(
+        (mockFetch.mock.calls[0]![1] as { body: string }).body
+      );
+      return body.redirectUri;
+    }
+
+    it("is unchanged for a claim URL without a region", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      render(<ClaimPage />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Claim database" }));
+
+      await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+      expect(sentRedirectUri()).toBe(
+        "http://localhost:3000/api/auth/callback?projectID=test-project-123"
+      );
+    });
+
+    it("carries the claim URL's region, for a database that expires meanwhile", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      mockSearchParams.set("region", "eu-central-1");
+      render(<ClaimPage />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Claim database" }));
+
+      await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+      expect(sentRedirectUri()).toBe(
+        "http://localhost:3000/api/auth/callback?projectID=test-project-123&region=eu-central-1"
+      );
+      mockSearchParams.delete("region");
+    });
+
+    it("drops a region that is not a region id", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      mockSearchParams.set("region", "<script>");
+      render(<ClaimPage />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Claim database" }));
+
+      await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+      expect(sentRedirectUri()).not.toContain("region");
+      mockSearchParams.delete("region");
+    });
+  });
+
+  describe("browser-side view event", () => {
+    it("sends create_db:claim_page_viewed_client with posthog-js, without cookies", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      render(
+        <ClaimPage
+          analytics={{ key: "phc_test", host: "https://proxyhog.example.com/" }}
+        />
+      );
+
+      await waitFor(() =>
+        expect(posthogMock.capture).toHaveBeenCalledWith(
+          "create_db:claim_page_viewed_client",
+          { "project-id": "test-project-123" }
+        )
+      );
+      expect(posthogMock.init).toHaveBeenCalledWith(
+        "phc_test",
+        expect.objectContaining({
+          api_host: "https://proxyhog.example.com",
+          persistence: "memory",
+          person_profiles: "never",
+          autocapture: false,
+          capture_pageview: false,
+          disable_session_recording: true,
+          advanced_disable_flags: true,
+        })
+      );
+      // No request of the page's own for it: the server-side events are separate.
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing when the worker has no PostHog settings", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      render(<ClaimPage analytics={{}} />);
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(posthogMock.init).not.toHaveBeenCalled();
+      expect(posthogMock.capture).not.toHaveBeenCalled();
     });
   });
 

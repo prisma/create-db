@@ -129,8 +129,9 @@ The create-db web application provides a browser-based interface for creating an
 
 **API Endpoints**:
 
-- `GET /claim?projectID=...` - Show claim page
+- `GET /claim?projectID=...` - Show claim page (an optional `region=` is kept for a replacement database)
 - `GET /auth/callback` - OAuth callback handler
+- `GET /expired?projectID=...` - Shown when the database was deleted before it was claimed; one button creates a new database in the same region and claims it
 
 ## Quick Start
 
@@ -269,6 +270,8 @@ The system tracks usage via PostHog:
 
 - Database creation events
 - Claim attempts and successes
+- Claims of a replacement for an expired database (`create_db:claim_expired_recovered`)
+- Claim page views sent from the browser itself (`create_db:claim_page_viewed_client`), to tell real visits from fetches
 - Error tracking
 - Usage patterns
 
