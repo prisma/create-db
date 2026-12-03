@@ -4,8 +4,24 @@ export type ClaimedProject = {
   databaseId: string;
 };
 
-function getWithUserToken(path: string, accessToken: string) {
-  return fetch(`https://api.prisma.io/v1${path}`, {
+// Prisma project ids, such as `proj_...` or a bare cuid.
+const PROJECT_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
+
+/**
+ * GET a project, or one of its sub-resources, with the user's token. The
+ * project id comes from the callback URL, so only an id-shaped value can
+ * reach the request URL.
+ */
+function getProjectWithUserToken(
+  projectID: string,
+  subPath: "" | "/databases",
+  accessToken: string
+) {
+  if (!PROJECT_ID_PATTERN.test(projectID)) {
+    return Promise.reject(new Error("Invalid project ID"));
+  }
+  const url = `https://api.prisma.io/v1/projects/${encodeURIComponent(projectID)}${subPath}`;
+  return fetch(url, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
@@ -17,8 +33,9 @@ async function readDatabaseId(
   projectID: string,
   accessToken: string
 ): Promise<string> {
-  const databasesRes = await getWithUserToken(
-    `/projects/${projectID}/databases`,
+  const databasesRes = await getProjectWithUserToken(
+    projectID,
+    "/databases",
     accessToken
   );
   const databases = (await databasesRes.json()) as {
@@ -35,8 +52,9 @@ export async function readClaimedProject(
   projectID: string,
   accessToken: string
 ): Promise<ClaimedProject> {
-  const projectDetailsRes = await getWithUserToken(
-    `/projects/${projectID}`,
+  const projectDetailsRes = await getProjectWithUserToken(
+    projectID,
+    "",
     accessToken
   );
   const projectDetails = (await projectDetailsRes.json()) as {
@@ -60,8 +78,9 @@ export async function findProjectInAccount(
   accessToken: string
 ): Promise<ClaimedProject | null> {
   try {
-    const projectDetailsRes = await getWithUserToken(
-      `/projects/${projectID}`,
+    const projectDetailsRes = await getProjectWithUserToken(
+      projectID,
+      "",
       accessToken
     );
     if (!projectDetailsRes.ok) {
