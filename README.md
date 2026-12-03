@@ -272,6 +272,7 @@ The system tracks usage via PostHog:
 - Claim attempts and successes
 - Claims of a replacement for an expired database (`create_db:claim_expired_recovered`)
 - Claim page views sent from the browser itself (`create_db:claim_page_viewed_client`), to tell real visits from fetches
+- Databases created in the web interface (`create_db:web_database_created`, with the project id) and copies of the command on the home page (`create_db:command_copied`). Both carry the browser's anonymous id, as the page view event does, so they can be counted per landing URL
 - Error tracking
 - Usage patterns
 

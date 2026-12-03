@@ -3,9 +3,12 @@
 import React, { createContext, useCallback, useContext, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { cookieUtils } from "@/lib/utils";
+import { sendAnalyticsEvent } from "@/lib/analytics-client";
 import { useDropContext } from "../contexts/DropContext";
 
 const DB_KEY = "temp_db_info";
+
+export const WEB_DATABASE_CREATED_EVENT = "create_db:web_database_created";
 
 interface DatabaseInfo {
   connectionString: string;
@@ -120,6 +123,17 @@ export const DatabaseProvider = ({ children }: DatabaseProviderProps) => {
 
         setDbInfo(newDbInfo);
         saveToCookie(newDbInfo);
+
+        // The CLI reports `create_db:database_created`; a database made in the
+        // browser was not reported at all. This event carries the project id
+        // and the browser's anonymous id, which the page view event also
+        // carries, so a web database can be tied to the page the visit landed
+        // on and later to its claim. No connection string is sent.
+        if (newDbInfo.projectId) {
+          void sendAnalyticsEvent(WEB_DATABASE_CREATED_EVENT, {
+            "project-id": newDbInfo.projectId,
+          });
+        }
       }
     } catch {
       router.replace(`/error?title=Error&message=Failed to create database`);
