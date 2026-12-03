@@ -1,4 +1,5 @@
 import { getEnv } from "./env";
+import { ProjectCheckError, TokenExchangeError } from "./auth-errors";
 
 export interface TokenData {
   access_token: string;
@@ -24,9 +25,7 @@ export async function exchangeCodeForToken(
 
   if (!tokenResponse.ok) {
     const text = await tokenResponse.text();
-    throw new Error(
-      `Token exchange failed - Status: ${tokenResponse.status}, Response: ${text}`
-    );
+    throw new TokenExchangeError(tokenResponse.status, text);
   }
 
   return (await tokenResponse.json()) as TokenData;
@@ -50,9 +49,7 @@ export async function validateProject(
 
   if (!projectCheckResponse.ok) {
     const projectCheckText = await projectCheckResponse.text();
-    throw new Error(
-      `Project check failed - Status: ${projectCheckResponse.status}, Response: ${projectCheckText}`
-    );
+    throw new ProjectCheckError(projectCheckResponse.status, projectCheckText);
   }
 
   return await projectCheckResponse.json();

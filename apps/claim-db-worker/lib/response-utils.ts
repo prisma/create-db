@@ -40,3 +40,21 @@ export function redirectToSuccess(
   const successUrl = `${baseUrl}/success?${params.toString()}`;
   return NextResponse.redirect(successUrl);
 }
+
+/**
+ * The page for a claim whose database was deleted before it was claimed. It
+ * offers a new database in the same region, claimed in the same step.
+ */
+export function redirectToExpired(
+  request: NextRequest,
+  projectID: string,
+  region?: string
+): Response {
+  const params = new URLSearchParams({ projectID });
+  if (region) {
+    params.set("region", region);
+  }
+
+  const baseUrl = getBaseUrl(request);
+  return NextResponse.redirect(`${baseUrl}/expired?${params.toString()}`);
+}
