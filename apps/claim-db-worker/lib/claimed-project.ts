@@ -71,40 +71,43 @@ export async function readClaimedProject(
 
 /**
  * The project, when it is already in the signed-in user's workspace: a
- * database claimed earlier, whose claim link was opened again. Never throws.
+ * database claimed earlier, whose claim link was opened again. `null` only
+ * when the API says the project is not there (404 or 403); any other failure
+ * throws, so the caller does not mistake it for absence.
  */
 export async function findProjectInAccount(
   projectID: string,
   accessToken: string
 ): Promise<ClaimedProject | null> {
-  try {
-    const projectDetailsRes = await getProjectWithUserToken(
-      projectID,
-      "",
-      accessToken
-    );
-    if (!projectDetailsRes.ok) {
-      return null;
-    }
-    const projectDetails = (await projectDetailsRes.json()) as {
-      data?: { workspace?: { id?: string } };
-    };
-    const workspaceId = (projectDetails.data?.workspace?.id ?? "").replace(
-      /^wksp_/,
-      ""
-    );
-    if (!workspaceId) {
-      return null;
-    }
-
-    let databaseId = "";
-    try {
-      databaseId = await readDatabaseId(projectID, accessToken);
-    } catch {
-      // The success page links to the workspace without it.
-    }
-    return { workspaceId, databaseId };
-  } catch {
+  const projectDetailsRes = await getProjectWithUserToken(
+    projectID,
+    "",
+    accessToken
+  );
+  if (projectDetailsRes.status === 404 || projectDetailsRes.status === 403) {
     return null;
   }
+  if (!projectDetailsRes.ok) {
+    throw new Error(
+      `Project lookup failed - Status: ${projectDetailsRes.status}`
+    );
+  }
+  const projectDetails = (await projectDetailsRes.json()) as {
+    data?: { workspace?: { id?: string } };
+  };
+  const workspaceId = (projectDetails.data?.workspace?.id ?? "").replace(
+    /^wksp_/,
+    ""
+  );
+  if (!workspaceId) {
+    throw new Error("Project lookup returned no workspace");
+  }
+
+  let databaseId = "";
+  try {
+    databaseId = await readDatabaseId(projectID, accessToken);
+  } catch {
+    // The success page links to the workspace without it.
+  }
+  return { workspaceId, databaseId };
 }

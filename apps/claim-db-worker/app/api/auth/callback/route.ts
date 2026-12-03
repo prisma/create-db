@@ -134,7 +134,9 @@ export async function GET(request: NextRequest) {
       }
 
       if (projectGone) {
-        // Claimed already, into this account: show that, not "expired".
+        // Claimed already, into this account: show that, not "expired". A
+        // lookup that fails (rather than finding nothing) throws to the error
+        // page below, so it never leads to a replacement database.
         const claimed = await findProjectInAccount(
           projectID,
           tokenData.access_token
@@ -149,7 +151,7 @@ export async function GET(request: NextRequest) {
         }
 
         if (callback.recover) {
-          return recoverExpiredDatabase(
+          return await recoverExpiredDatabase(
             request,
             callback,
             tokenData.access_token
@@ -239,6 +241,7 @@ async function recoverExpiredDatabase(
   accessToken: string
 ): Promise<Response> {
   const expiredProjectID = callback.projectID;
+  const retryProperties = callback.retry ? { "sign-in-retry": true } : {};
   const region = callback.region ?? DEFAULT_REGION;
 
   let newProjectID: string | undefined;
@@ -260,6 +263,7 @@ async function recoverExpiredDatabase(
         "project-id": expiredProjectID,
         region,
         error: errorMessage,
+        ...retryProperties,
       },
       request
     );
@@ -280,6 +284,7 @@ async function recoverExpiredDatabase(
         "expired-project-id": expiredProjectID,
         region,
         error: transferResult.error!,
+        ...retryProperties,
       },
       request
     );
@@ -307,6 +312,7 @@ async function recoverExpiredDatabase(
       region,
       "workspace-id": workspaceId,
       "database-id": databaseId,
+      ...retryProperties,
     },
     request
   );

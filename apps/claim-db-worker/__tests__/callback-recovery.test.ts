@@ -255,6 +255,73 @@ describe("expired database", () => {
     expect(redirectToError).not.toHaveBeenCalled();
   });
 
+  it("does not create a replacement when the account lookup fails", async () => {
+    vi.mocked(validateProject).mockRejectedValue(PROJECT_GONE);
+    mockFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes("proxyhog")) {
+        return { ok: true, json: async () => ({}) };
+      }
+      return { ok: false, status: 500, json: async () => ({}) };
+    });
+
+    const request = callback("projectID=proj_old&recover=1");
+    await GET(request);
+
+    expect(createTemporaryDatabase).not.toHaveBeenCalled();
+    expect(redirectToExpired).not.toHaveBeenCalled();
+    expect(redirectToError).toHaveBeenCalledWith(
+      request,
+      "Unexpected Error",
+      expect.any(String),
+      expect.stringContaining("Status: 500")
+    );
+  });
+
+  it("shows the error page when the replacement transfer throws", async () => {
+    vi.mocked(validateProject).mockRejectedValue(PROJECT_GONE);
+    vi.mocked(createTemporaryDatabase).mockResolvedValue({
+      response: {},
+      projectId: "proj_new",
+      region: "us-east-1",
+      name: "n",
+    });
+    vi.mocked(transferProject).mockRejectedValue(new Error("socket hang up"));
+    projectNotInAccount();
+
+    const request = callback("projectID=proj_old&recover=1");
+    await expect(GET(request)).resolves.toBeInstanceOf(Response);
+
+    expect(redirectToError).toHaveBeenCalledWith(
+      request,
+      "Unexpected Error",
+      expect.any(String),
+      "socket hang up"
+    );
+  });
+
+  it("marks a recovery that came from the second sign-in", async () => {
+    vi.mocked(validateProject).mockRejectedValue(PROJECT_GONE);
+    vi.mocked(createTemporaryDatabase).mockResolvedValue({
+      response: {},
+      projectId: "proj_new",
+      region: "us-east-1",
+      name: "n",
+    });
+    vi.mocked(transferProject).mockResolvedValue({
+      success: true,
+      transferResponse: {},
+    });
+    projectNotInAccount();
+
+    await GET(callback("projectID=proj_old&recover=1&retry=1"));
+
+    const events = sentEvents();
+    expect(events.map((e) => e.event)).toEqual([
+      "create_db:claim_expired_recovered",
+    ]);
+    expect(events[0]!.properties["sign-in-retry"]).toBe(true);
+  });
+
   it("uses the default region when the claim URL named none", async () => {
     vi.mocked(validateProject).mockRejectedValue(PROJECT_GONE);
     vi.mocked(createTemporaryDatabase).mockResolvedValue({
