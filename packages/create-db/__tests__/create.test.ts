@@ -73,6 +73,7 @@ describe("CLI database creation", () => {
       const parsed = JSON.parse(result.stdout.trim());
       expect(parsed.success).toBe(true);
       expect(parsed.nextStep).toContain(parsed.claimUrl);
+      expect(parsed.finalStep.endsWith(parsed.claimUrl)).toBe(true);
 
       const content = fs.readFileSync(envPath, "utf8");
       expect(content).toContain(`CLAIM_URL="${parsed.claimUrl}"`);
