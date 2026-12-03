@@ -223,6 +223,38 @@ describe("expired database", () => {
     expect(events[0]!.distinct_id).toBe("project:proj_new");
   });
 
+  it("still reports the recovered claim when the lookups after it fail", async () => {
+    vi.mocked(validateProject).mockRejectedValue(PROJECT_GONE);
+    vi.mocked(createTemporaryDatabase).mockResolvedValue({
+      response: {},
+      projectId: "proj_new",
+      region: "us-east-1",
+      name: "n",
+    });
+    vi.mocked(transferProject).mockResolvedValue({
+      success: true,
+      transferResponse: {},
+    });
+    mockFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes("proxyhog")) {
+        return { ok: true, json: async () => ({}) };
+      }
+      if (String(url).includes("proj_new")) {
+        throw new Error("network down");
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+
+    const request = callback("projectID=proj_old&recover=1");
+    await GET(request);
+
+    expect(sentEvents().map((e) => e.event)).toEqual([
+      "create_db:claim_expired_recovered",
+    ]);
+    expect(redirectToSuccess).toHaveBeenCalledWith(request, "new", "", "");
+    expect(redirectToError).not.toHaveBeenCalled();
+  });
+
   it("uses the default region when the claim URL named none", async () => {
     vi.mocked(validateProject).mockRejectedValue(PROJECT_GONE);
     vi.mocked(createTemporaryDatabase).mockResolvedValue({

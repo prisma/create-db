@@ -291,10 +291,13 @@ async function recoverExpiredDatabase(
     );
   }
 
+  // The new database is claimed at this point: a failed lookup must not lose
+  // the event or show an error. The success page links to the Console's
+  // start page without the ids.
   const { workspaceId, databaseId } = await readClaimedProject(
     newProjectID,
     accessToken
-  );
+  ).catch(() => ({ workspaceId: "", databaseId: "" }));
 
   await sendAnalyticsEvent(
     "create_db:claim_expired_recovered",
