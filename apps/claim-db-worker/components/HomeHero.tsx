@@ -157,7 +157,7 @@ export function HomeHero() {
                     href={step.link.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="group mt-auto flex w-fit items-center gap-1.5 pt-5 text-sm font-semibold text-foreground transition-colors hover:text-prism-cyan-700"
+                    className="group mt-auto flex w-fit items-center gap-1.5 pt-5 text-sm font-semibold text-foreground"
                   >
                     {step.link.label}
                     <ArrowRight
