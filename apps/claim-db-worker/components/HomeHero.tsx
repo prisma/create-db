@@ -17,10 +17,10 @@ const Code = ({ children }: { children: React.ReactNode }) => (
 );
 
 // Everything is said once on the page. The hero covers: free, instant, no
-// account, card or config, browser or terminal (its two controls) and a
-// standard connection string. The steps carry the rest, including the
-// 72-hour claim window in "Keep it". Step 1 has no link because the
-// controls above it are that link.
+// account, card or config, browser or terminal (its two controls), and that
+// the database is temporary and can be claimed. The steps carry the rest,
+// including the 72-hour deletion in "Keep it". Step 1 has no link because
+// the controls above it are that link.
 const STEPS: {
   title: string;
   description: React.ReactNode;
@@ -45,8 +45,8 @@ const STEPS: {
     title: "Keep it",
     description: (
       <>
-        Claim it within <Window /> to move it into your Prisma account, data included. From then on
-        it works like any other Prisma Postgres database.
+        Unclaimed databases are deleted after <Window />. Claim it to move it into your Prisma
+        account, data included.
       </>
     ),
     link: {
@@ -117,7 +117,8 @@ export function HomeHero() {
             Get a free, instant Prisma Postgres database
           </h1>
           <p className="mt-4 max-w-[52ch] text-balance text-base leading-relaxed text-muted-foreground sm:mt-5 sm:text-lg">
-            No account, card or config needed. You get a standard Postgres connection string.
+            No account, card or config needed. You get a temporary Postgres database you can claim
+            to keep.
           </p>
           <div className="mt-6 flex w-full flex-wrap items-center justify-center gap-2.5 sm:mt-8 sm:w-auto sm:gap-3">
             <SolidButton href="/web/connect" className="max-sm:w-full">
