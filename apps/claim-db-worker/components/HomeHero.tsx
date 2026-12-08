@@ -1,5 +1,5 @@
 import { ArrowRight } from "lucide-react";
-import { PrismButton } from "@/components/brand/PrismButton";
+import { SolidButton } from "@/components/brand/SolidButton";
 import { PrismRay, Texture } from "@/components/brand/Brand";
 import { GlassPrismSpin } from "@/components/brand/GlassPrismSpin";
 import { CodeSnippet } from "@/components/CodeSnippet";
@@ -120,10 +120,9 @@ export function HomeHero() {
             No account, card or config needed. You get a standard Postgres connection string.
           </p>
           <div className="mt-6 flex w-full flex-wrap items-center justify-center gap-2.5 sm:mt-8 sm:w-auto sm:gap-3">
-            <PrismButton href="/web/connect" size="lg" className="max-sm:w-full">
+            <SolidButton href="/web/connect" className="max-sm:w-full">
               Create a database
-              <ArrowRight className="size-5" aria-hidden />
-            </PrismButton>
+            </SolidButton>
             <CodeSnippet />
           </div>
         </div>
