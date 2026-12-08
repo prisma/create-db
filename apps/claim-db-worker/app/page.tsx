@@ -186,25 +186,6 @@ async function HomePageContent({ searchParams }: PageProps) {
               </div>
             ))}
           </div>
-
-          <div className="mx-auto mt-16 max-w-2xl text-left md:text-center">
-            <RoleKicker color="bg-prism-red-500" className="md:justify-center">
-              How it&apos;s made
-            </RoleKicker>
-            <p className="mt-4 text-pretty text-lg leading-relaxed text-muted-foreground">
-              create-db utilizes the power of the Prisma Postgres Management API to create and
-              manage your database. If you&apos;d like to build something similar, see the{" "}
-              <a
-                href="https://www.prisma.io/partners"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-semibold text-ink underline underline-offset-4 decoration-prism-cyan-400 decoration-2 hover:decoration-ink"
-              >
-                Prisma Partners page
-              </a>
-              .
-            </p>
-          </div>
         </div>
       </section>
     </div>

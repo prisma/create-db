@@ -127,16 +127,6 @@ function NavContent() {
       <Logo />
 
       <div className="flex items-center gap-3">
-        {/* In the slot of the site's search button: a 44px round icon button. */}
-        <a
-          target="_blank"
-          rel="noopener noreferrer"
-          href="https://github.com/prisma"
-          aria-label="Prisma on GitHub"
-          className="hidden size-11 items-center justify-center rounded-full transition-colors hover:bg-black/[0.04] sm:inline-flex"
-        >
-          <Image src="/github.svg" alt="" width={20} height={20} />
-        </a>
         <a
           target="_blank"
           rel="noopener noreferrer"

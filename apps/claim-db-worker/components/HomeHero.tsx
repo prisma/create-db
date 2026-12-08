@@ -44,7 +44,7 @@ export function HomeHero() {
           <div className="absolute inset-x-0 top-0 h-64 bg-gradient-to-t from-transparent via-white/60 to-white" />
         </div>
 
-        {/* The ray and the glass prism it passes through, in the space a demo
+        {/* The ray and the glass database it passes through, in the space a demo
             would take: centred between the copy's measure (~32.5rem) and the
             column's right edge, level with the copy block. lg up for the ray,
             xl up for the prism, so neither crowds the copy. */}
@@ -59,7 +59,10 @@ export function HomeHero() {
               className="absolute left-[var(--px)] top-[var(--py)] aspect-[4/3] w-[clamp(30rem,46vw,42rem)] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-60 blur-[72px] max-xl:hidden"
               style={{ backgroundImage: PRISM_SPECTRUM }}
             />
-            <GlassPrismSpin className="left-[var(--px)] top-[var(--py)] w-[clamp(26rem,40vw,36rem)] -translate-x-1/2 -translate-y-1/2 max-xl:hidden" />
+            <GlassPrismSpin
+              shape="database"
+              className="left-[var(--px)] top-[var(--py)] w-[clamp(26rem,40vw,36rem)] -translate-x-1/2 -translate-y-1/2 max-xl:hidden"
+            />
           </div>
         </div>
 
