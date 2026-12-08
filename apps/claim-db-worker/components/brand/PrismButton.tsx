@@ -180,10 +180,9 @@ export function PrismButton({
   );
 }
 
-// The outline pill's classes, for anything that should look like one (the
-// hero's command snippet). Effects arrive fast and leave a little slower
+// The outline pill's classes. Effects arrive fast and leave a little slower
 // (150ms in, 250ms out), and the pill presses in on click.
-export const OUTLINE_PILL =
+const OUTLINE_PILL =
   "spectrum-border flex items-center justify-center rounded-full border border-[#646567] transition-[border-color,transform] duration-[250ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-transparent hover:duration-150 active:scale-[0.98] active:duration-75 motion-reduce:active:scale-100";
 
 // Secondary pill: thin neutral border that reveals the moving spectrum
