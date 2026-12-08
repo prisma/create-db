@@ -1,116 +1,45 @@
+import { ArrowRight } from "lucide-react";
 import { HomeHero } from "@/components/HomeHero";
-import { RoleKicker } from "@/components/brand/Brand";
-import {
-  Globe,
-  Zap,
-  ArrowRightLeft,
-  Database,
-  Sparkles,
-  Terminal,
-  LayoutDashboard,
-  Laptop,
-} from "lucide-react";
 import { ClientRedirect } from "../components/ClientRedirect";
-import Link from "next/link";
 
-// The three prism colours, in brand order, for anything that comes in threes.
-const PRISM_DOTS = ["bg-prism-cyan-400", "bg-prism-yellow-300", "bg-prism-red-500"];
-const PRISM_BORDERS = [
-  "border-t-prism-cyan-400",
-  "border-t-prism-yellow-300",
-  "border-t-prism-red-500",
-];
+const Code = ({ children }: { children: React.ReactNode }) => (
+  <code className="font-mono text-[0.9em] font-semibold text-ink">{children}</code>
+);
 
-const steps = [
+// Everything is said once on the page. The hero covers: free, instant, no
+// account, card or config, browser or terminal (its two buttons), a standard
+// connection string, and 72 hours unless claimed. These steps carry only what
+// it doesn't.
+const STEPS = [
   {
-    title: "Create your database",
+    title: "Create it anywhere",
     description: (
       <>
-        Use the{" "}
-        <Link
-          href="/web/connect"
-          className="font-semibold text-ink underline-offset-4 hover:underline"
-        >
-          web interface
-        </Link>{" "}
-        or run{" "}
-        <code className="font-mono text-[0.9em] font-semibold text-ink">npx create-db@latest</code>{" "}
-        to get a Prisma Postgres database instantly. No account or setup required.
+        Run <Code>npx create-db</Code> from a script, a CI pipeline or an AI agent, and pick a
+        region with <Code>--region</Code>. In the browser, it&apos;s one click.
       </>
     ),
+    link: { label: "Create a database", href: "/web/connect", external: false },
   },
   {
-    title: "Connect and use",
+    title: "Build with it",
     description:
-      "Get your connection string and start building. Perfect for development, testing, prototypes, and AI applications.",
+      "Design tables in the schema editor and browse your data in Prisma Studio, both in the browser. Or connect any Postgres client or ORM.",
+    link: {
+      label: "Read the Prisma Postgres docs",
+      href: "https://www.prisma.io/docs/postgres",
+      external: true,
+    },
   },
   {
-    title: "Keep it forever",
-    description: (
-      <>
-        Claim your database to your Prisma account to keep it permanently. Unclaimed databases
-        expire after 72 hours.
-      </>
-    ),
-  },
-];
-
-const featuresTable = [
-  {
-    icon: Globe,
-    title: "Global deployment",
-    description: "Deploy in regions closest to your users for optimal performance",
-  },
-  {
-    icon: Zap,
-    title: "Instant provisioning",
-    description: "Get a fully configured PostgreSQL database in seconds",
-  },
-  {
-    icon: ArrowRightLeft,
-    title: "Seamless migration",
-    description: "One-click transfer to your Prisma account when ready",
-  },
-  {
-    icon: Sparkles,
-    title: "Zero configuration",
-    description: "No setup, no accounts, no credit cards required",
-  },
-];
-
-const features = [
-  {
-    icon: Zap,
-    title: "Instant database",
-    description: "Get a database with just one command",
-  },
-  {
-    icon: Terminal,
-    title: "Terminal ready",
-    description: "Perfect for scripts and CI/CD pipelines",
-  },
-  {
-    icon: Sparkles,
-    title: "No configuration needed",
-    description: "Zero setup required, just run and connect",
-  },
-];
-
-const featuresWebOnly = [
-  {
-    icon: Laptop,
-    title: "Interactive web interface",
-    description: "Interact with your database directly in the browser",
-  },
-  {
-    icon: Database,
-    title: "Visual schema editor",
-    description: "Design your database schema with the built-in editor",
-  },
-  {
-    icon: LayoutDashboard,
-    title: "Prisma Studio",
-    description: "Manage your data with the built-in database client",
+    title: "Keep it",
+    description:
+      "Claiming moves the database into your Prisma account, data included. From then on it works like any other Prisma Postgres database.",
+    link: {
+      label: "Create a Prisma account",
+      href: "https://console.prisma.io/sign-up?utm_campaign=create_db&utm_source=create_db_web",
+      external: true,
+    },
   },
 ];
 
@@ -118,7 +47,7 @@ interface PageProps {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }
 
-async function HomePageContent({ searchParams }: PageProps) {
+export default async function HomePage({ searchParams }: PageProps) {
   const resolvedSearchParams = await searchParams;
   return (
     <div className="w-full">
@@ -126,127 +55,44 @@ async function HomePageContent({ searchParams }: PageProps) {
 
       <HomeHero />
 
-      {/* Features */}
-      <section className="px-4 py-20 sm:px-8 sm:py-24">
-        <div className="mx-auto max-w-5xl">
-          <SectionHeader kicker="Features" title="Everything you need to start building" />
-          <div className="mt-12 grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <div className="space-y-4">
-              {features.map((feature) => (
-                <FeatureRow key={feature.title} {...feature} />
-              ))}
-            </div>
-            <div className="space-y-4">
-              {featuresWebOnly.map((feature) => (
-                <FeatureRow key={feature.title} {...feature} webOnly />
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* How it works */}
-      <section className="px-4 pb-20 sm:px-8 sm:pb-32">
-        <div className="mx-auto max-w-5xl">
-          <SectionHeader
-            kicker="How it works"
-            kickerColor="bg-prism-yellow-300"
-            title="Three steps, zero setup"
-          />
-          <div className="mt-12 grid gap-6 md:grid-cols-3">
-            {steps.map((step, index) => (
-              <div
-                key={step.title}
-                className={`rounded-2xl border border-black/[0.06] border-t-2 ${PRISM_BORDERS[index]} bg-white p-6`}
-              >
-                <p className="font-mono text-sm text-muted-foreground">0{index + 1}</p>
-                <h3 className="mt-3 text-xl">{step.title}</h3>
-                <p className="mt-2 leading-relaxed text-muted-foreground">{step.description}</p>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-2">
-            {featuresTable.map((feature, index) => (
-              <div
-                key={feature.title}
-                className="rounded-2xl border border-black/[0.06] bg-paper p-6 transition-colors hover:border-black/[0.12]"
-              >
-                <div className="flex items-center gap-3">
-                  <span
-                    aria-hidden
-                    className={`size-2 rounded-full ${PRISM_DOTS[index % PRISM_DOTS.length]}`}
-                  />
-                  <feature.icon className="h-5 w-5 text-ink" aria-hidden />
-                  <span className="font-semibold text-ink">{feature.title}</span>
-                </div>
-                <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                  {feature.description}
+      {/* The prisma.io /affiliates steps: an open sequence, not cards, each
+          step hanging from a neutral hairline. */}
+      <section aria-labelledby="how-it-works" className="px-4 pt-20 sm:px-8 sm:pt-24">
+        <div className="mx-auto max-w-site">
+          <h2 id="how-it-works" className="sr-only">
+            How it works
+          </h2>
+          <ol className="grid gap-x-12 gap-y-12 lg:grid-cols-3">
+            {STEPS.map((step, i) => (
+              <li key={step.title} className="flex flex-col border-t border-black/[0.08] pt-7">
+                <h3 className="flex items-baseline gap-3 text-[clamp(1.25rem,1.6vw,1.5rem)] leading-[1.2]">
+                  {/* the visible number is decoration; screen readers get
+                      "Step 1: Create it anywhere" */}
+                  <span aria-hidden className="tabular-nums text-muted-foreground">
+                    {i + 1}
+                  </span>
+                  <span className="sr-only">Step {i + 1}: </span>
+                  {step.title}
+                </h3>
+                <p className="mt-3 max-w-[44ch] text-pretty text-base leading-relaxed text-muted-foreground">
+                  {step.description}
                 </p>
-              </div>
+                <a
+                  href={step.link.href}
+                  {...(step.link.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                  className="group mt-auto flex w-fit items-center gap-1.5 pt-6 text-sm font-semibold text-foreground transition-colors hover:text-prism-cyan-700"
+                >
+                  {step.link.label}
+                  <ArrowRight
+                    className="size-4 transition-transform duration-300 group-hover:translate-x-1 motion-reduce:transition-none"
+                    aria-hidden
+                  />
+                </a>
+              </li>
             ))}
-          </div>
+          </ol>
         </div>
       </section>
     </div>
   );
-}
-
-function SectionHeader({
-  kicker,
-  kickerColor = "bg-prism-cyan-400",
-  title,
-}: {
-  kicker: string;
-  kickerColor?: string;
-  title: string;
-}) {
-  return (
-    <div className="flex flex-col items-start text-left md:items-center md:text-center">
-      <RoleKicker color={kickerColor}>{kicker}</RoleKicker>
-      <h2 className="mt-4 max-w-[24ch] text-balance text-[clamp(1.75rem,3.2vw,2.5rem)] leading-[1.1]">
-        {title}
-      </h2>
-    </div>
-  );
-}
-
-function FeatureRow({
-  icon: Icon,
-  title,
-  description,
-  webOnly = false,
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  title: string;
-  description: string;
-  webOnly?: boolean;
-}) {
-  return (
-    <div className="flex items-start gap-4 rounded-2xl border border-black/[0.06] bg-white p-5">
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-paper text-ink">
-        <Icon className="h-5 w-5" />
-      </div>
-      <div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h3 className="text-base">{title}</h3>
-          {webOnly && (
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground/70">
-              <span aria-hidden className="size-1.5 rounded-full bg-prism-cyan-400" />
-              Web only
-            </span>
-          )}
-        </div>
-        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-      </div>
-    </div>
-  );
-}
-
-export default async function HomePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
-}) {
-  return <HomePageContent searchParams={searchParams} />;
 }

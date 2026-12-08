@@ -52,12 +52,12 @@ function makePentagon(): V3[][] {
   return faces;
 }
 
-// The database: three separate 10-sided glass discs stacked on the vertical
-// (y) axis with a gap between them, sized to fill the same box as the
-// pentagon. Ten sides keep the faceted look of the prism and let the turn
-// read (a smooth cylinder spinning on its axis would look still). Screen y
-// grows downward, so the first disc is the top one.
-const DISC = { sides: 10, radius: 50, height: 28, gap: 12, count: 3 };
+// The database: three separate round glass discs stacked on the vertical (y)
+// axis with a gap between them, sized to fill the same box as the pentagon.
+// 64 sides read as circles; only the rims are stroked, so the sides shade
+// smoothly instead of showing facet lines. Screen y grows downward, so the
+// first disc is the top one.
+const DISC = { sides: 64, radius: 50, height: 28, gap: 12, count: 3 };
 
 function makeDatabase(): V3[][] {
   const { sides, radius, height, gap, count } = DISC;
@@ -81,17 +81,49 @@ function makeDatabase(): V3[][] {
   return faces;
 }
 
-const SHAPES = { pentagon: makePentagon, database: makeDatabase } as const;
+type Solid = {
+  faces: V3[][];
+  /** Which faces get the white edge stroke. */
+  stroked: boolean[];
+  /**
+   * Precess instead of only spinning: a round solid turning on its own axis
+   * looks still, so the tilt drifts slowly with the turn and the light moves
+   * across the glass.
+   */
+  wobble: boolean;
+};
+
+const SHAPES: Record<"pentagon" | "database", () => Solid> = {
+  pentagon: () => {
+    const faces = makePentagon();
+    return { faces, stroked: faces.map(() => true), wobble: false };
+  },
+  database: () => {
+    const faces = makeDatabase();
+    // per disc: top cap, bottom cap, then its sides
+    const perDisc = 2 + DISC.sides;
+    return { faces, stroked: faces.map((_, i) => i % perDisc < 2), wobble: true };
+  },
+};
+
+const WOBBLE_X = 0.14;
+const WOBBLE_Z = 0.1;
+
+function tilts(theta: number, wobble: boolean) {
+  return wobble
+    ? { x: TILT_X + WOBBLE_X * Math.sin(theta), z: TILT_Z + WOBBLE_Z * Math.cos(theta) }
+    : { x: TILT_X, z: TILT_Z };
+}
 
 // Rotate Ry(theta) → Rx → Rz, project with perspective, shade by how much the
 // face points at the viewer. Returns one entry per face.
-function pose(faces: V3[][], theta: number) {
+function pose(faces: V3[][], theta: number, tiltX = TILT_X, tiltZ = TILT_Z) {
   const sy = Math.sin(theta);
   const cyr = Math.cos(theta);
-  const sx = Math.sin(TILT_X);
-  const cx = Math.cos(TILT_X);
-  const sz = Math.sin(TILT_Z);
-  const cz = Math.cos(TILT_Z);
+  const sx = Math.sin(tiltX);
+  const cx = Math.cos(tiltX);
+  const sz = Math.sin(tiltZ);
+  const cz = Math.cos(tiltZ);
 
   return faces.map((verts) => {
     const rot = verts.map(([x, y, z]): V3 => {
@@ -159,8 +191,11 @@ export function GlassPrismSpin({
   initialAngle?: number;
   className?: string;
 }) {
-  const faces = useMemo(() => SHAPES[shape](), [shape]);
-  const first = useMemo(() => pose(faces, initialAngle), [faces, initialAngle]);
+  const { faces, stroked, wobble } = useMemo(() => SHAPES[shape](), [shape]);
+  const first = useMemo(() => {
+    const t = tilts(initialAngle, wobble);
+    return pose(faces, initialAngle, t.x, t.z);
+  }, [faces, initialAngle, wobble]);
   const groupRef = useRef<SVGGElement>(null);
   const elapsedRef = useRef(0);
 
@@ -179,7 +214,8 @@ export function GlassPrismSpin({
       if (previous !== null) elapsedRef.current += now - previous;
       previous = now;
       const theta = initialAngle + (elapsedRef.current / 1000 / period) * Math.PI * 2;
-      const posed = pose(faces, theta);
+      const t = tilts(theta, wobble);
+      const posed = pose(faces, theta, t.x, t.z);
       posed.forEach(({ points, facing }, i) => {
         polys[i].setAttribute("points", points);
         polys[i].setAttribute("fill", fill(facing));
@@ -198,7 +234,7 @@ export function GlassPrismSpin({
       previous = null;
       if (active) raf = requestAnimationFrame(tick);
     });
-  }, [faces, period, initialAngle]);
+  }, [faces, period, initialAngle, wobble]);
 
   return (
     <svg
@@ -216,7 +252,7 @@ export function GlassPrismSpin({
               data-i={i}
               points={f.points}
               fill={fill(f.facing)}
-              stroke={STROKE}
+              stroke={stroked[i] ? STROKE : "none"}
               strokeWidth={1}
               vectorEffect="non-scaling-stroke"
               strokeLinejoin="round"

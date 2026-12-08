@@ -11,7 +11,7 @@ export function Footer() {
   return (
     // mt-auto pins the footer to the bottom on short pages; the wrapper's
     // padding keeps it off the panels above on tall ones.
-    <div className="mt-auto w-full pt-24">
+    <div className="mt-auto w-full pt-16 sm:pt-20">
       <footer className="w-full border-t border-border bg-white">
         <div className="mx-auto flex w-full max-w-7xl flex-col items-center justify-between gap-6 px-4 pt-10 text-center sm:flex-row sm:gap-0 sm:px-8">
           <a target="_blank" rel="noopener noreferrer" href="https://prisma.io">

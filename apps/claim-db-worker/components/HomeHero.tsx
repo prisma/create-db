@@ -1,23 +1,17 @@
-import { ArrowRight, Check } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { PrismButton } from "@/components/brand/PrismButton";
 import { PrismRay, Texture } from "@/components/brand/Brand";
 import { GlassPrismSpin } from "@/components/brand/GlassPrismSpin";
 import { CodeSnippet } from "@/components/CodeSnippet";
 
-// Spectral bloom behind the glass prism (as on the prisma.io homepage).
+// Spectral bloom behind the glass solid (as on the prisma.io homepage).
 const PRISM_SPECTRUM =
   "conic-gradient(var(--color-prism-yellow-300), var(--color-prism-red-500) 32%, var(--color-prism-cyan-400) 64%, var(--color-prism-yellow-300))";
 
-const CHECKS = [
-  { label: "Ready in seconds, with no account or card", color: "text-prism-cyan-500" },
-  { label: "A standard Postgres connection string", color: "text-prism-yellow-400" },
-  { label: "Claim it within 72 hours to keep it for free", color: "text-prism-red-500" },
-];
-
 // The prisma.io copy-only product hero (ProductHero with hideVisual and
 // fullHeight, as on /affiliates): a full-height wrapped panel with the copy
-// on the left, and the ray and turning glass prism crossing the empty right
-// side. The home navbar sits over the top of this panel (see Navbar).
+// on the left, and the ray and a turning glass database crossing the empty
+// right side. The home navbar sits over the top of this panel (see Navbar).
 export function HomeHero() {
   return (
     <section className="w-full px-3 pt-3 sm:px-4 sm:pt-4">
@@ -76,8 +70,8 @@ export function HomeHero() {
                 Get a free, instant Prisma Postgres database
               </h1>
               <p className="mt-6 max-w-[46ch] text-pretty text-lg leading-relaxed text-muted-foreground">
-                No account or config needed. Create one in the browser or from your terminal, build
-                with it right away, and claim it when you want to keep it.
+                No account, card or config needed. You get a standard Postgres connection string
+                that lasts 72 hours, or for good once you claim it.
               </p>
               <div className="mt-8 flex w-full flex-wrap items-center gap-4">
                 <PrismButton href="/web/connect" size="lg" className="max-sm:w-full">
@@ -86,21 +80,6 @@ export function HomeHero() {
                 </PrismButton>
                 <CodeSnippet />
               </div>
-              <ul className="mt-8 flex w-full flex-col gap-2.5 border-t border-black/[0.07] pt-7">
-                {CHECKS.map(({ label, color }) => (
-                  <li
-                    key={label}
-                    className="flex items-start gap-2 text-[0.9375rem] font-semibold text-foreground"
-                  >
-                    <Check
-                      className={`mt-0.5 size-4 shrink-0 ${color}`}
-                      strokeWidth={3}
-                      aria-hidden
-                    />
-                    {label}
-                  </li>
-                ))}
-              </ul>
             </div>
           </div>
         </div>
