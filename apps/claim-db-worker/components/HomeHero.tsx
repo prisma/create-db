@@ -4,15 +4,23 @@ import { PrismRay, Texture } from "@/components/brand/Brand";
 import { GlassPrismSpin } from "@/components/brand/GlassPrismSpin";
 import { CodeSnippet } from "@/components/CodeSnippet";
 
+// The claim window, the one deadline on the page: ink, semibold, and a thin
+// brand-yellow underline (yellow is the brand's attention colour).
+const Window = () => (
+  <strong className="font-semibold text-ink underline decoration-prism-yellow-300 decoration-2 underline-offset-4">
+    72 hours
+  </strong>
+);
+
 const Code = ({ children }: { children: React.ReactNode }) => (
   <code className="font-mono text-[0.9em] font-semibold text-ink">{children}</code>
 );
 
-// Everything is said once on the page. The hero copy covers: free, instant,
-// no account, card or config, browser or terminal (its two controls), a
-// standard connection string, and 72 hours unless claimed. The steps carry
-// only what it doesn't, and step 1 has no link because the controls above it
-// are that link.
+// Everything is said once on the page, except the 72-hour claim window,
+// which the hero and "Keep it" both carry on purpose: it is the one thing a
+// visitor must not miss. The steps otherwise carry only what the hero
+// doesn't, and step 1 has no link because the controls above it are that
+// link.
 const STEPS: {
   title: string;
   description: React.ReactNode;
@@ -35,8 +43,12 @@ const STEPS: {
   },
   {
     title: "Keep it",
-    description:
-      "Claiming moves the database into your Prisma account, data included. From then on it works like any other Prisma Postgres database.",
+    description: (
+      <>
+        Claim it within <Window /> to move it into your Prisma account, data included. From then on
+        it works like any other Prisma Postgres database.
+      </>
+    ),
     link: {
       label: "Create a Prisma account",
       href: "https://console.prisma.io/sign-up?utm_campaign=create_db&utm_source=create_db_web",
@@ -106,7 +118,7 @@ export function HomeHero() {
           </h1>
           <p className="mt-4 max-w-[52ch] text-pretty text-base leading-relaxed text-muted-foreground sm:mt-5 sm:text-lg">
             No account, card or config needed. You get a standard Postgres connection string that
-            lasts 72 hours, or for good once you claim it.
+            lasts <Window />, or for good once you claim it.
           </p>
           <div className="mt-6 flex w-full flex-wrap items-center justify-center gap-2.5 sm:mt-8 sm:w-auto sm:gap-3">
             <PrismButton href="/web/connect" size="lg" className="max-sm:w-full">
