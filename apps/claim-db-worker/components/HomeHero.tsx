@@ -16,11 +16,11 @@ const Code = ({ children }: { children: React.ReactNode }) => (
   <code className="font-mono text-[0.9em] font-semibold text-ink">{children}</code>
 );
 
-// Everything is said once on the page, except the 72-hour claim window,
-// which the hero and "Keep it" both carry on purpose: it is the one thing a
-// visitor must not miss. The steps otherwise carry only what the hero
-// doesn't, and step 1 has no link because the controls above it are that
-// link.
+// Everything is said once on the page. The hero covers: free, instant, no
+// account, card or config, browser or terminal (its two controls) and a
+// standard connection string. The steps carry the rest, including the
+// 72-hour claim window in "Keep it". Step 1 has no link because the
+// controls above it are that link.
 const STEPS: {
   title: string;
   description: React.ReactNode;
@@ -116,9 +116,8 @@ export function HomeHero() {
           <h1 className="max-w-[18ch] text-balance text-[clamp(2.25rem,4vw,3.5rem)] leading-[1.05]">
             Get a free, instant Prisma Postgres database
           </h1>
-          <p className="mt-4 max-w-[52ch] text-pretty text-base leading-relaxed text-muted-foreground sm:mt-5 sm:text-lg">
-            No account, card or config needed. You get a standard Postgres connection string that
-            lasts <Window />, or for good once you claim it.
+          <p className="mt-4 max-w-[52ch] text-balance text-base leading-relaxed text-muted-foreground sm:mt-5 sm:text-lg">
+            No account, card or config needed. You get a standard Postgres connection string.
           </p>
           <div className="mt-6 flex w-full flex-wrap items-center justify-center gap-2.5 sm:mt-8 sm:w-auto sm:gap-3">
             <PrismButton href="/web/connect" size="lg" className="max-sm:w-full">
