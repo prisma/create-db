@@ -7,7 +7,7 @@ import { OUTLINE_PILL } from "@/components/brand/PrismButton";
 
 export const COMMAND_COPIED_EVENT = "create_db:command_copied";
 
-export function CodeSnippet() {
+export function CodeSnippet({ className = "max-sm:w-full" }: { className?: string }) {
   const handleCopy = async () => {
     const command = "npx create-db@latest";
     try {
@@ -30,7 +30,7 @@ export function CodeSnippet() {
       onClick={handleCopy}
       aria-label="Copy command"
       aria-describedby="create-db-command"
-      className={`${OUTLINE_PILL} group cursor-pointer gap-3 bg-white/70 py-[15px] pl-[30px] pr-[22px] font-mono text-[15px] leading-[25.5px] text-ink backdrop-blur-sm max-sm:w-full`}
+      className={`${OUTLINE_PILL} group cursor-pointer gap-3 bg-white/70 py-[15px] pl-5 pr-4 font-mono text-sm sm:pl-[30px] sm:pr-[22px] sm:text-[15px] leading-[25.5px] text-ink backdrop-blur-sm ${className}`}
     >
       <span className="text-muted-foreground" aria-hidden>
         $

@@ -4,18 +4,61 @@ import { PrismRay, Texture } from "@/components/brand/Brand";
 import { GlassPrismSpin } from "@/components/brand/GlassPrismSpin";
 import { CodeSnippet } from "@/components/CodeSnippet";
 
-// Spectral bloom behind the glass solid (as on the prisma.io homepage).
-const PRISM_SPECTRUM =
-  "conic-gradient(var(--color-prism-yellow-300), var(--color-prism-red-500) 32%, var(--color-prism-cyan-400) 64%, var(--color-prism-yellow-300))";
+const Code = ({ children }: { children: React.ReactNode }) => (
+  <code className="font-mono text-[0.9em] font-semibold text-ink">{children}</code>
+);
 
-// The prisma.io copy-only product hero (ProductHero with hideVisual and
-// fullHeight, as on /affiliates): a full-height wrapped panel with the copy
-// on the left, and the ray and a turning glass database crossing the empty
-// right side. The home navbar sits over the top of this panel (see Navbar).
+// Everything is said once on the page. The hero copy covers: free, instant,
+// no account, card or config, browser or terminal (its two controls), a
+// standard connection string, and 72 hours unless claimed. The steps carry
+// only what it doesn't, and step 1 has no link because the controls above it
+// are that link.
+const STEPS: {
+  title: string;
+  description: React.ReactNode;
+  link?: { label: string; href: string };
+}[] = [
+  {
+    title: "Create it anywhere",
+    description: (
+      <>
+        Run <Code>npx create-db</Code> from a script, a CI pipeline or an AI agent, and pick a
+        region with <Code>--region</Code>. In the browser, it&apos;s one click.
+      </>
+    ),
+  },
+  {
+    title: "Build with it",
+    description:
+      "Design tables in the schema editor and browse your data in Prisma Studio, both in the browser. Or connect any Postgres client or ORM.",
+    link: { label: "Read the Prisma Postgres docs", href: "https://www.prisma.io/docs/postgres" },
+  },
+  {
+    title: "Keep it",
+    description:
+      "Claiming moves the database into your Prisma account, data included. From then on it works like any other Prisma Postgres database.",
+    link: {
+      label: "Create a Prisma account",
+      href: "https://console.prisma.io/sign-up?utm_campaign=create_db&utm_source=create_db_web",
+    },
+  },
+];
+
+// The home hero, laid out the way railway.com lays out its own: one centred
+// column (headline, one-line subheadline, the two controls side by side),
+// and the steps as the panel's base, a full-bleed strip of three cells split
+// by hairlines like Railway's logo grid. The ray and the glass database sit
+// in the background on the right. The prisma.io header sits over the top of
+// the panel (see Navbar).
+//
+// The panel is at least one screen tall at every size and the lead centres
+// in the space above the strip, so everything sits above the fold. Below lg
+// the steps become a horizontal swipe row to stay inside one screen. On a
+// screen too short even for that, the panel grows rather than clipping.
 export function HomeHero() {
   return (
     <section className="w-full px-3 pt-3 sm:px-4 sm:pt-4">
-      <div className="relative mx-auto flex min-h-[min(calc(100svh-1.5rem),56rem)] max-w-[96rem] flex-col justify-center overflow-hidden rounded-[1.5rem] border border-black/[0.06] bg-white sm:min-h-[min(calc(100svh-2rem),56rem)]">
+      <div className="relative mx-auto flex max-w-[96rem] flex-col overflow-hidden rounded-[1.5rem] border border-black/[0.06] bg-white min-h-[calc(100svh-1.5rem)] sm:min-h-[calc(100svh-2rem)]">
         {/* Spectral bottom: wash and beam fan dispersing to white above
             (same values as the site's hero). */}
         <div
@@ -38,51 +81,85 @@ export function HomeHero() {
           <div className="absolute inset-x-0 top-0 h-64 bg-gradient-to-t from-transparent via-white/60 to-white" />
         </div>
 
-        {/* The ray and the glass database it passes through, in the space a demo
-            would take: centred between the copy's measure (~32.5rem) and the
-            column's right edge, level with the copy block. lg up for the ray,
-            xl up for the prism, so neither crowds the copy. */}
-        <div aria-hidden className="pointer-events-none absolute inset-0 px-8 max-lg:hidden">
-          <div className="relative mx-auto h-full max-w-site [--px:calc((100%_+_32.5rem)/2)] [--py:calc(50%_+_2rem)]">
-            <PrismRay
-              className="left-[var(--px)] top-[var(--py)] h-24 w-[64rem] -translate-x-1/2 -translate-y-1/2"
-              angle={-50}
-              intensity="hero"
-            />
-            <div
-              className="absolute left-[var(--px)] top-[var(--py)] aspect-[4/3] w-[clamp(30rem,46vw,42rem)] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-60 blur-[72px] max-xl:hidden"
-              style={{ backgroundImage: PRISM_SPECTRUM }}
-            />
-            <GlassPrismSpin
-              shape="database"
-              className="left-[var(--px)] top-[var(--py)] w-[clamp(26rem,40vw,36rem)] -translate-x-1/2 -translate-y-1/2 max-xl:hidden"
-            />
-          </div>
+        {/* Background: the ray and the glass database it passes through,
+            on the empty right side beside the centred copy (as /affiliates
+            places them). xl up only: narrower screens have no free side. */}
+        <div aria-hidden className="pointer-events-none absolute inset-0 max-xl:hidden">
+          <PrismRay
+            className="left-[calc(50%+31rem)] top-[42%] h-20 w-[56rem] -translate-x-1/2 -translate-y-1/2"
+            angle={-50}
+            intensity="hero"
+          />
+          <GlassPrismSpin
+            shape="database"
+            className="left-[calc(50%+31rem)] top-[42%] w-[22rem] -translate-x-1/2 -translate-y-1/2"
+          />
         </div>
 
         <Texture opacity={0.06} />
 
-        <div className="relative px-4 sm:px-8">
-          {/* top padding clears the navbar laid over the panel */}
-          <div className="mx-auto max-w-site pb-12 pt-28 md:pb-16 md:pt-32">
-            <div className="flex max-w-[36rem] flex-col items-start">
-              <h1 className="text-balance text-[clamp(2.5rem,4vw,3.5rem)] leading-[1.06]">
-                Get a free, instant Prisma Postgres database
-              </h1>
-              <p className="mt-6 max-w-[46ch] text-pretty text-lg leading-relaxed text-muted-foreground">
-                No account, card or config needed. You get a standard Postgres connection string
-                that lasts 72 hours, or for good once you claim it.
-              </p>
-              <div className="mt-8 flex w-full flex-wrap items-center gap-4">
-                <PrismButton href="/web/connect" size="lg" className="max-sm:w-full">
-                  Create a database
-                  <ArrowRight className="size-5" aria-hidden />
-                </PrismButton>
-                <CodeSnippet />
-              </div>
-            </div>
+        {/* The lead: one centred column. Top padding clears the header laid
+            over the panel. */}
+        <div className="relative flex flex-1 flex-col items-center justify-center px-4 pb-8 pt-24 text-center sm:px-8 sm:pb-12 sm:pt-28 lg:pb-16 lg:pt-32">
+          <h1 className="max-w-[18ch] text-balance text-[clamp(2.25rem,4vw,3.5rem)] leading-[1.05]">
+            Get a free, instant Prisma Postgres database
+          </h1>
+          <p className="mt-4 max-w-[52ch] text-pretty text-base leading-relaxed text-muted-foreground sm:mt-5 sm:text-lg">
+            No account, card or config needed. You get a standard Postgres connection string that
+            lasts 72 hours, or for good once you claim it.
+          </p>
+          <div className="mt-6 flex w-full flex-wrap items-center justify-center gap-2.5 sm:mt-8 sm:w-auto sm:gap-3">
+            <PrismButton href="/web/connect" size="lg" className="max-sm:w-full">
+              Create a database
+              <ArrowRight className="size-5" aria-hidden />
+            </PrismButton>
+            <CodeSnippet />
           </div>
         </div>
+
+        {/* The base: the steps as one strip of hairline-divided cells. */}
+        <section aria-labelledby="how-it-works" className="relative border-t border-black/[0.06]">
+          <h2 id="how-it-works" className="sr-only">
+            How it works
+          </h2>
+          {/* Below lg the three cells can't stack and still fit one screen, so
+              they become a swipe row: one cell in view, the next peeking. */}
+          <ol className="scrollbar-hide flex snap-x snap-mandatory divide-x divide-black/[0.06] overflow-x-auto bg-white/70 lg:grid lg:grid-cols-3 lg:overflow-visible">
+            {STEPS.map((step, i) => (
+              <li
+                key={step.title}
+                className="flex w-[82%] shrink-0 snap-start flex-col px-6 py-6 sm:w-[55%] sm:px-8 lg:w-auto lg:py-10 xl:px-10"
+              >
+                <h3 className="flex items-baseline gap-3 text-[clamp(1.125rem,1.4vw,1.375rem)] leading-[1.2]">
+                  {/* the visible number is decoration; screen readers get
+                      "Step 1: Create it anywhere" */}
+                  <span aria-hidden className="tabular-nums text-muted-foreground">
+                    {i + 1}
+                  </span>
+                  <span className="sr-only">Step {i + 1}: </span>
+                  {step.title}
+                </h3>
+                <p className="mt-3 max-w-[48ch] text-pretty text-[0.9375rem] leading-relaxed text-muted-foreground">
+                  {step.description}
+                </p>
+                {step.link ? (
+                  <a
+                    href={step.link.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group mt-auto flex w-fit items-center gap-1.5 pt-5 text-sm font-semibold text-foreground transition-colors hover:text-prism-cyan-700"
+                  >
+                    {step.link.label}
+                    <ArrowRight
+                      className="size-4 transition-transform duration-300 group-hover:translate-x-1 motion-reduce:transition-none"
+                      aria-hidden
+                    />
+                  </a>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        </section>
       </div>
     </section>
   );
