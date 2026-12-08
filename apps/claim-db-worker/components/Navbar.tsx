@@ -151,7 +151,7 @@ function NavContent() {
           href="https://console.prisma.io/sign-up?utm_campaign=create_db&utm_source=create_db_web"
           className={`${NAV_BUTTON} bg-ink text-paper hover:scale-[1.04] motion-reduce:hover:scale-100`}
         >
-          Sign up
+          Get Started
         </a>
       </div>
     </>
