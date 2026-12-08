@@ -3,6 +3,7 @@
 import { Copy } from "lucide-react";
 import { customToast } from "@/lib/custom-toast";
 import { sendAnalyticsEvent } from "@/lib/analytics-client";
+import { OUTLINE_PILL } from "@/components/brand/PrismButton";
 
 export const COMMAND_COPIED_EVENT = "create_db:command_copied";
 
@@ -20,19 +21,27 @@ export function CodeSnippet() {
     }
   };
 
+  // The hero's second path, built as the site's large outline pill (same
+  // box, border, spectrum ring on hover and press on click) holding the
+  // command instead of a label. The whole pill copies.
   return (
-    <div className="flex h-full w-full items-center gap-2 rounded-full border border-border bg-code py-2 pl-5 pr-2 font-mono text-ink sm:gap-3">
-      <span className="text-sm text-muted-foreground sm:text-base">$</span>
-      <span className="flex-1 text-start text-sm font-semibold sm:text-base">
+    <button
+      type="button"
+      onClick={handleCopy}
+      aria-label="Copy command"
+      aria-describedby="create-db-command"
+      className={`${OUTLINE_PILL} group cursor-pointer gap-3 bg-white/70 py-[15px] pl-[30px] pr-[22px] font-mono text-[15px] leading-[25.5px] text-ink backdrop-blur-sm max-sm:w-full`}
+    >
+      <span className="text-muted-foreground" aria-hidden>
+        $
+      </span>
+      <span id="create-db-command" className="flex-1 whitespace-nowrap text-start font-semibold">
         npx create-db<span className="font-normal text-muted-foreground">@latest</span>
       </span>
-      <button
-        onClick={handleCopy}
-        className="flex items-center rounded-full p-2.5 text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-ink"
-        aria-label="Copy command"
-      >
-        <Copy className="h-4 w-4 sm:h-5 sm:w-5" />
-      </button>
-    </div>
+      <Copy
+        aria-hidden
+        className="ml-1 size-[18px] text-muted-foreground transition-colors group-hover:text-ink"
+      />
+    </button>
   );
 }

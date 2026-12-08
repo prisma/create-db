@@ -1,14 +1,11 @@
-import { PrismaPostgresLogo } from "@/components/PrismaPostgresLogo";
-import { CodeSnippet } from "@/components/CodeSnippet";
-import { PrismButton } from "@/components/brand/PrismButton";
-import { PrismRay, RoleKicker, SpectralWash, Texture } from "@/components/brand/Brand";
+import { HomeHero } from "@/components/HomeHero";
+import { RoleKicker } from "@/components/brand/Brand";
 import {
   Globe,
   Zap,
   ArrowRightLeft,
   Database,
   Sparkles,
-  ArrowRight,
   Terminal,
   LayoutDashboard,
   Laptop,
@@ -30,10 +27,14 @@ const steps = [
     description: (
       <>
         Use the{" "}
-        <Link href="/web/connect" className="font-semibold text-ink underline-offset-4 hover:underline">
+        <Link
+          href="/web/connect"
+          className="font-semibold text-ink underline-offset-4 hover:underline"
+        >
           web interface
         </Link>{" "}
-        or run <code className="font-mono text-[0.9em] font-semibold text-ink">npx create-db@latest</code>{" "}
+        or run{" "}
+        <code className="font-mono text-[0.9em] font-semibold text-ink">npx create-db@latest</code>{" "}
         to get a Prisma Postgres database instantly. No account or setup required.
       </>
     ),
@@ -123,56 +124,7 @@ async function HomePageContent({ searchParams }: PageProps) {
     <div className="w-full">
       <ClientRedirect searchParams={resolvedSearchParams} />
 
-      {/* Hero: the site's wrapped prismatic panel — spectral wash along the
-          bottom, grain, and the triple-band ray passing behind the console. */}
-      <section className="px-3 sm:px-4">
-        <div className="relative mx-auto max-w-[96rem] overflow-hidden rounded-[1.5rem] border border-black/[0.06] bg-white">
-          <SpectralWash />
-          <Texture />
-
-          <div className="relative mx-auto flex max-w-5xl flex-col items-center px-4 pb-20 pt-16 text-center sm:px-8 md:pb-28 md:pt-24">
-            <div className="flex animate-hero-rise flex-col items-center motion-reduce:animate-none">
-              <PrismaPostgresLogo />
-              <h1 className="max-w-[18ch] text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06]">
-                Get a free, instant Prisma Postgres database
-              </h1>
-              <p className="mt-6 max-w-[48ch] text-pretty text-lg leading-relaxed text-muted-foreground">
-                No account or config needed. Spin one up in the browser or from your terminal, and
-                claim it when you want to keep it.
-              </p>
-            </div>
-
-            <div className="relative mt-12 w-full max-w-4xl">
-              <PrismRay
-                className="hidden sm:block left-1/2 top-1/2 h-12 w-[48rem] -translate-x-1/2 -translate-y-1/2 md:h-20 md:w-[72rem]"
-                intensity="hero"
-              />
-              <div className="relative grid grid-cols-1 gap-8 rounded-2xl border border-black/[0.06] bg-white p-6 text-left shadow-sm sm:p-8 md:grid-cols-2">
-                <div>
-                  <RoleKicker color="bg-prism-cyan-400">Web interface</RoleKicker>
-                  <div className="mt-4 h-14">
-                    <PrismButton href="/web/connect" fullWidth className="h-full">
-                      <span className="sm:hidden">Use the web interface</span>
-                      <span className="hidden sm:inline">Create with the web interface</span>
-                      <ArrowRight className="h-5 w-5" aria-hidden />
-                    </PrismButton>
-                  </div>
-                </div>
-                <div>
-                  <RoleKicker color="bg-prism-yellow-300">Command line</RoleKicker>
-                  <div className="mt-4 h-14">
-                    <CodeSnippet />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <p className="relative mt-6 text-sm text-muted-foreground">
-              Databases are deleted after 72 hours unless claimed.
-            </p>
-          </div>
-        </div>
-      </section>
+      <HomeHero />
 
       {/* Features */}
       <section className="px-4 py-20 sm:px-8 sm:py-24">
@@ -196,7 +148,11 @@ async function HomePageContent({ searchParams }: PageProps) {
       {/* How it works */}
       <section className="px-4 pb-20 sm:px-8 sm:pb-32">
         <div className="mx-auto max-w-5xl">
-          <SectionHeader kicker="How it works" kickerColor="bg-prism-yellow-300" title="Three steps, zero setup" />
+          <SectionHeader
+            kicker="How it works"
+            kickerColor="bg-prism-yellow-300"
+            title="Three steps, zero setup"
+          />
           <div className="mt-12 grid gap-6 md:grid-cols-3">
             {steps.map((step, index) => (
               <div
