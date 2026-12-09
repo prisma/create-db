@@ -120,7 +120,7 @@ function ClaimSplitButton({
         className={`${SPLIT_PART} whitespace-nowrap rounded-l-full pl-4 pr-3 text-sm font-semibold`}
       >
         {/* Under 360px the pill is wider than the room beside the logo. */}
-        Claim<span className="max-[359px]:sr-only">&nbsp;database</span>
+        Claim<span className="max-[360px]:sr-only">&nbsp;database</span>
       </button>
       <span aria-hidden className="my-2 w-px bg-white/20" />
       <button
