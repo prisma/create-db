@@ -57,7 +57,7 @@ const featuresTable = [
   {
     icon: Sparkles,
     title: "Free to start",
-    description: "No account or credit card. Claimed, it runs on the free plan: 200k operations a month, 2 GB",
+    description: "No account or credit card. Claimed, it joins your free workspace: 200k operations a month and 2 GB, shared by its databases",
   },
   {
     icon: Zap,
@@ -67,7 +67,7 @@ const featuresTable = [
   {
     icon: Terminal,
     title: "Built for agents",
-    description: "An agent can create one with npx create-db and manage it through the Prisma MCP server",
+    description: "An agent can create one with npx create-db, and manage it through the Prisma MCP server once you claim it",
   },
   {
     icon: ArrowRightLeft,
