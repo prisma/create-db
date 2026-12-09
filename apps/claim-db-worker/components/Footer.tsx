@@ -101,8 +101,9 @@ const GoogleG = () => (
 
 export function Footer() {
   return (
-    // mt-auto pins the footer to the bottom on short pages.
-    <footer className="mt-auto w-full overflow-hidden bg-white pt-16">
+    // mt-auto pins the footer to the bottom on short pages. The top padding
+    // is double the site's, since the panel above has no bottom padding.
+    <footer className="mt-auto w-full overflow-hidden bg-white pt-24 sm:pt-32">
       <div className="mx-auto max-w-[96rem] px-6 sm:px-10">
         <div className="grid items-start gap-12 lg:grid-cols-[1.1fr_2.4fr] lg:gap-20">
           <div className="flex max-w-xs flex-col items-start">
