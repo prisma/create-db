@@ -24,6 +24,8 @@ const Code = ({ children }: { children: React.ReactNode }) => (
 const STEPS: {
   title: string;
   description: React.ReactNode;
+  /** One short line, shown instead of the description below lg. */
+  short: React.ReactNode;
   link?: { label: string; href: string };
 }[] = [
   {
@@ -34,11 +36,13 @@ const STEPS: {
         region with <Code>--region</Code>. In the browser, it&apos;s one click.
       </>
     ),
+    short: "From a script, CI or an AI agent, in any region.",
   },
   {
     title: "Build with it",
     description:
       "Design tables in the schema editor and browse your data in Prisma Studio, both in the browser. Or connect any Postgres client or ORM.",
+    short: "Design tables and browse data in the browser.",
     link: { label: "Read the Prisma Postgres docs", href: "https://www.prisma.io/docs/postgres" },
   },
   {
@@ -47,6 +51,11 @@ const STEPS: {
       <>
         Unclaimed databases are deleted after <Window />. Claim it to move it into your Prisma
         account, data included.
+      </>
+    ),
+    short: (
+      <>
+        Deleted after <Window /> unless you claim it.
       </>
     ),
     link: {
@@ -65,8 +74,9 @@ const STEPS: {
 //
 // The panel is at least one screen tall at every size and the lead centres
 // in the space above the strip, so everything sits above the fold. Below lg
-// the steps become a horizontal swipe row to stay inside one screen. On a
-// screen too short even for that, the panel grows rather than clipping.
+// the steps stack as compact rows (title and one short line) so all three
+// show without swiping. On a screen too short for that, the panel grows
+// rather than clipping.
 export function HomeHero() {
   return (
     <section className="w-full px-3 pt-3 sm:px-4 sm:pt-4">
@@ -112,7 +122,7 @@ export function HomeHero() {
 
         {/* The lead: one centred column. Top padding clears the header laid
             over the panel. */}
-        <div className="relative flex flex-1 flex-col items-center justify-center px-4 pb-8 pt-24 text-center sm:px-8 sm:pb-12 sm:pt-28 lg:pb-16 lg:pt-32">
+        <div className="relative flex flex-1 flex-col items-center justify-center px-4 pb-6 pt-24 text-center sm:px-8 sm:pb-12 sm:pt-28 lg:pb-16 lg:pt-32">
           <h1 className="max-w-[18ch] text-balance text-[clamp(2.25rem,4vw,3.5rem)] leading-[1.05]">
             Get a free, instant Prisma Postgres database
           </h1>
@@ -133,15 +143,15 @@ export function HomeHero() {
           <h2 id="how-it-works" className="sr-only">
             How it works
           </h2>
-          {/* Below lg the three cells can't stack and still fit one screen, so
-              they become a swipe row: one cell in view, the next peeking. */}
-          <ol className="scrollbar-hide flex snap-x snap-mandatory divide-x divide-black/[0.06] overflow-x-auto bg-white/70 lg:grid lg:grid-cols-3 lg:overflow-visible">
+          {/* Below lg the cells stack as compact rows; lg up they sit side
+              by side with the full description. */}
+          <ol className="divide-y divide-black/[0.06] bg-white/70 lg:grid lg:grid-cols-3 lg:divide-x lg:divide-y-0">
             {STEPS.map((step, i) => (
               <li
                 key={step.title}
-                className="flex w-[82%] shrink-0 snap-start flex-col px-6 py-6 sm:w-[55%] sm:px-8 lg:w-auto lg:py-10 xl:px-10"
+                className="flex flex-col px-5 py-3.5 sm:px-8 sm:py-4 lg:py-10 xl:px-10"
               >
-                <h3 className="flex items-baseline gap-3 text-[clamp(1.125rem,1.4vw,1.375rem)] leading-[1.2]">
+                <h3 className="flex items-baseline gap-3 text-base leading-[1.2] lg:text-[clamp(1.125rem,1.4vw,1.375rem)]">
                   {/* the visible number is decoration; screen readers get
                       "Step 1: Create it anywhere" */}
                   <span aria-hidden className="tabular-nums text-muted-foreground">
@@ -150,15 +160,18 @@ export function HomeHero() {
                   <span className="sr-only">Step {i + 1}: </span>
                   {step.title}
                 </h3>
-                <p className="mt-3 max-w-[48ch] text-pretty text-[0.9375rem] leading-relaxed text-muted-foreground">
+                <p className="mt-3 hidden max-w-[48ch] text-pretty text-[0.9375rem] leading-relaxed text-muted-foreground lg:block">
                   {step.description}
+                </p>
+                <p className="mt-1 text-sm leading-snug text-muted-foreground lg:hidden">
+                  {step.short}
                 </p>
                 {step.link ? (
                   <a
                     href={step.link.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="group mt-auto flex w-fit items-center gap-1.5 pt-5 text-sm font-semibold text-foreground"
+                    className="group mt-auto flex w-fit items-center gap-1.5 pt-1.5 text-sm font-semibold text-foreground lg:pt-5"
                   >
                     {step.link.label}
                     <ArrowRight
