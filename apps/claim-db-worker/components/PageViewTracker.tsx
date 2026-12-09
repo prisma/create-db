@@ -3,6 +3,7 @@
 import { Suspense, useEffect } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { sendAnalyticsEvent } from "@/lib/analytics-client";
+import { acqSourceProperties, rememberAcqSource } from "@/lib/acq-source";
 
 function PageViewTrackerContent() {
   const pathname = usePathname();
@@ -13,7 +14,9 @@ function PageViewTrackerContent() {
     if (!pathname || typeof window === "undefined") return;
 
     const fullPath = search ? `${pathname}?${search}` : pathname;
+    const source = rememberAcqSource(window.location.search);
     void sendAnalyticsEvent("create_db:claim_page_viewed", {
+      ...acqSourceProperties(source),
       path: pathname,
       full_path: fullPath,
       url: window.location.href,
