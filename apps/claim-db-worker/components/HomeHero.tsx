@@ -13,14 +13,17 @@ const Window = () => (
 );
 
 const Code = ({ children }: { children: React.ReactNode }) => (
-  <code className="font-mono text-[0.9em] font-semibold text-ink">{children}</code>
+  <code className="whitespace-nowrap font-mono text-[0.9em] font-semibold text-ink">
+    {children}
+  </code>
 );
 
 // Everything is said once on the page. The hero covers: free, instant, no
 // account, card or config, browser or terminal (its two controls), and that
 // the database is temporary and can be claimed. The steps carry the rest,
 // including the 72-hour deletion in "Keep it". Step 1 has no link because
-// the controls above it are that link.
+// the controls above it are that link; it names the CLI's one requirement
+// (Node.js 20.12+, per the create-db docs) instead of repeating the button.
 const STEPS: {
   title: string;
   description: React.ReactNode;
@@ -33,7 +36,7 @@ const STEPS: {
     description: (
       <>
         Run <Code>npx create-db</Code> from a script, a CI pipeline or an AI agent, and pick a
-        region with <Code>--region</Code>. In the browser, it&apos;s one click.
+        region with <Code>--region</Code>. Needs Node.js 20.12 or newer.
       </>
     ),
     short: "From a script, CI or an AI agent, in any region.",
