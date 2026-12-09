@@ -5,7 +5,6 @@ import dynamic from "next/dynamic";
 import type { OnMount } from "@monaco-editor/react";
 import type { editor as MonacoEditor } from "monaco-editor";
 import Modal from "@/components/Modal";
-import { PrismButtonOutline } from "@/components/brand/PrismButton";
 import { useDatabase } from "../DatabaseContext";
 import { formatPrismaSchema } from "@/lib/prismaSchemaEditor/prismaSchemaUtils";
 import {
@@ -22,6 +21,7 @@ import {
   pullSchema,
   forcePushSchema,
 } from "@/lib/prismaSchemaEditor/schemaApi";
+import { button } from "../buttons";
 import { DEFAULT_PRISMA_SCHEMA, EXAMPLE_PRISMA_SCHEMA } from "@/lib/prismaSchemaEditor/defaultSchema";
 import { PRISMA_EDITOR_OPTIONS } from "@/lib/prismaSchemaEditor/editorOptions";
 import InitOverlay from "@/components/prismaSchemaEditor/InitOverlay";
@@ -284,6 +284,13 @@ export default function SchemaPage() {
     }
   };
 
+  const cancelForceReset = () => {
+    setShowForceResetModal(false);
+    setPendingSchema("");
+    // Nothing is paused any more. A push already on its way reports itself.
+    if (!isPushing) setOutput(IDLE_OUTPUT);
+  };
+
   const hasModels = MODEL_PATTERN.test(schemaContent);
   const status: { label: string; tone: "warn" | "ok" | "muted" } = busy
     ? { label: isPushing ? "Pushing" : "Pulling", tone: "muted" }
@@ -292,9 +299,6 @@ export default function SchemaPage() {
       : !hasModels
         ? { label: "No models yet", tone: "muted" }
         : { label: "Not pushed", tone: "warn" };
-
-  const toolbarButton =
-    "flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--studio-primary) disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:h-11";
 
   return (
     <div className="flex min-h-[calc(100vh-200px)] flex-col rounded-xl border border-(--studio-border) bg-(--studio-panel) p-4 text-(--studio-fg) shadow-[0_1px_2px_rgba(0,0,0,0.05)] sm:p-8 lg:px-10">
@@ -340,7 +344,7 @@ export default function SchemaPage() {
               onClick={handleFormat}
               disabled={isFormatting || busy || !isMounted}
               title="Format the schema (Shift+Alt+F)"
-              className={`${toolbarButton} text-(--studio-muted-fg) hover:bg-(--studio-muted) hover:text-(--studio-ink)`}
+              className={button.ghost}
             >
               <Braces className="size-4" aria-hidden />
               Format
@@ -350,7 +354,7 @@ export default function SchemaPage() {
               onClick={handlePullFromDb}
               disabled={busy || !hasConnection || !isMounted}
               title="Replace the editor with the database's schema (prisma db pull)"
-              className={`${toolbarButton} flex-1 border border-(--studio-border) bg-white text-(--studio-ink) hover:bg-(--studio-muted) sm:flex-none`}
+              className={`${button.secondary} flex-1 sm:flex-none`}
             >
               <ArrowDownToLine className="size-4" aria-hidden />
               <span className="sm:hidden">Pull</span>
@@ -361,7 +365,7 @@ export default function SchemaPage() {
               onClick={handlePushToDb}
               disabled={busy || !hasConnection || !isMounted || !hasModels}
               title="Create or change tables to match this schema (prisma db push)"
-              className={`${toolbarButton} flex-1 bg-(--studio-primary) text-(--studio-primary-fg) hover:bg-(--studio-primary-hover) sm:flex-none`}
+              className={`${button.primary} flex-1 sm:flex-none`}
             >
               <ArrowUpToLine className="size-4" aria-hidden />
               <span className="sm:hidden">Push</span>
@@ -385,7 +389,7 @@ export default function SchemaPage() {
                   setEditorValue(EXAMPLE_PRISMA_SCHEMA);
                   setOutput({ kind: "ok", text: `Inserted an example. ${describeSchema(EXAMPLE_PRISMA_SCHEMA)}` });
                 }}
-                className={`${toolbarButton} h-7 border border-(--studio-border) bg-white text-[13px] text-(--studio-ink) hover:bg-(--studio-muted)`}
+                className={button.secondary}
               >
                 Insert example: User and Post
               </button>
@@ -393,7 +397,7 @@ export default function SchemaPage() {
                 href="https://www.prisma.io/docs/orm/prisma-schema/data-model/models"
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`${toolbarButton} h-7 text-[13px] text-(--studio-muted-fg) hover:bg-(--studio-muted) hover:text-(--studio-ink)`}
+                className={button.ghost}
               >
                 <BookOpen className="size-3.5" aria-hidden />
                 Schema reference
@@ -458,43 +462,31 @@ export default function SchemaPage() {
         </div>
       </section>
 
-      <Modal
-        isOpen={showForceResetModal}
-        onClose={() => {
-          setShowForceResetModal(false);
-          setPendingSchema("");
-        }}
-        title="Confirm Data Loss"
-      >
-        <div className="text-muted-foreground mb-6">
+      <Modal isOpen={showForceResetModal} onClose={cancelForceReset} title="Delete this data?">
+        <p className="mb-4 text-sm text-(--studio-muted-fg)">
           Pushing this schema deletes the data stored in:
-        </div>
-        <div className="bg-prism-red-50 p-4 rounded-xl border border-prism-red-200 mb-6">
-          <ul className="text-sm text-prism-red-800 font-mono list-disc pl-5">
+        </p>
+        <div className="mb-6 rounded-lg border border-prism-red-200 bg-prism-red-50 p-4">
+          <ul className="list-disc pl-5 font-mono text-sm break-all text-prism-red-800">
             {dataLoss.map((subject) => (
               <li key={subject}>{subject}</li>
             ))}
           </ul>
-          <p className="text-sm text-prism-red-800 mt-3">
-            Everything else is kept. This action cannot be undone.
+          <p className="mt-3 text-sm text-prism-red-800">
+            Everything else is kept. This cannot be undone.
           </p>
         </div>
-        <div className="flex gap-3 justify-end">
-          <PrismButtonOutline
-            size="sm"
-            onClick={() => {
-              setShowForceResetModal(false);
-              setPendingSchema("");
-            }}
-          >
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <button type="button" onClick={cancelForceReset} className={button.secondary}>
             Cancel
-          </PrismButtonOutline>
+          </button>
           <button
+            type="button"
             onClick={handleForceReset}
             disabled={isPushing}
-            className="rounded-full bg-prism-red-600 px-4 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-prism-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className={button.danger}
           >
-            {isPushing ? "Pushing..." : "Delete and Push"}
+            {isPushing ? "Pushing..." : "Delete and push"}
           </button>
         </div>
       </Modal>
