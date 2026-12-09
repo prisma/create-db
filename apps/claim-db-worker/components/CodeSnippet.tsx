@@ -13,7 +13,7 @@ const shortcut = () =>
     ? "\u2318C"
     : "Ctrl+C";
 
-export function CodeSnippet({ className = "max-sm:w-full" }: { className?: string }) {
+export function CodeSnippet({ className = "" }: { className?: string }) {
   // The result under the pill: "copied" after a copy, "manual" when the
   // browser blocks the clipboard and the command is selected instead. It
   // keeps its text while fading out, so only `visible` resets.
@@ -57,7 +57,9 @@ export function CodeSnippet({ className = "max-sm:w-full" }: { className?: strin
   // highlight and a soft shadow beneath. It never moves on hover; the same
   // tight ink glow comes up around it, fainter than on the ink button so the
   // white pill doesn't turn grey. On press it gives slightly. Same
-  // 57.5px height as the Create button. The whole pill copies, and the
+  // 57.5px height as the Create button. On phones, where the two stack, it
+  // drops the pill and becomes a plain command line under the Create
+  // button, so that stays the one thing to tap. The whole control copies, and the
   // result shows as plain text just under the pill (positioned outside the
   // flow, so nothing moves).
   return (
@@ -66,7 +68,7 @@ export function CodeSnippet({ className = "max-sm:w-full" }: { className?: strin
       onClick={handleCopy}
       aria-label="Copy command"
       aria-describedby="create-db-command"
-      className={`group relative inline-flex cursor-pointer items-center justify-center gap-3 whitespace-nowrap rounded-full border border-black/[0.14] bg-[linear-gradient(180deg,#ffffff_0%,#f4f5f7_100%)] py-[15px] pl-5 pr-4 font-mono text-sm leading-[25.5px] text-ink shadow-[inset_0_1px_0_rgba(255,255,255,1),0_1px_2px_rgba(21,21,21,0.08),0_8px_20px_-8px_rgba(21,21,21,0.18),0_0_6px_0_rgba(21,21,21,0)] outline-none transition-[scale,box-shadow] duration-300 ease-out hover:shadow-[inset_0_1px_0_rgba(255,255,255,1),0_1px_2px_rgba(21,21,21,0.08),0_8px_20px_-8px_rgba(21,21,21,0.18),0_0_6px_0_rgba(21,21,21,0.18)] focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-ink active:scale-[0.985] active:duration-75 motion-reduce:transition-none motion-reduce:active:scale-100 sm:pl-[30px] sm:pr-[22px] sm:text-[15px] ${className}`}
+      className={`group relative inline-flex cursor-pointer items-center justify-center gap-3 whitespace-nowrap rounded-full border border-black/[0.14] bg-[linear-gradient(180deg,#ffffff_0%,#f4f5f7_100%)] py-[15px] pl-5 pr-4 font-mono text-sm leading-[25.5px] text-ink shadow-[inset_0_1px_0_rgba(255,255,255,1),0_1px_2px_rgba(21,21,21,0.08),0_8px_20px_-8px_rgba(21,21,21,0.18),0_0_6px_0_rgba(21,21,21,0)] outline-none transition-[scale,box-shadow] duration-300 ease-out hover:shadow-[inset_0_1px_0_rgba(255,255,255,1),0_1px_2px_rgba(21,21,21,0.08),0_8px_20px_-8px_rgba(21,21,21,0.18),0_0_6px_0_rgba(21,21,21,0.18)] focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-ink active:scale-[0.985] active:duration-75 motion-reduce:transition-none motion-reduce:active:scale-100 max-sm:gap-2 max-sm:border-transparent max-sm:bg-none max-sm:px-1 max-sm:py-1.5 max-sm:shadow-none max-sm:hover:shadow-none sm:pl-[30px] sm:pr-[22px] sm:text-[15px] ${className}`}
     >
       <span className="text-muted-foreground" aria-hidden>
         $
