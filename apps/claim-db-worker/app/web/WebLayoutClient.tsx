@@ -3,13 +3,14 @@
 import React, { useState, useEffect, Suspense } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useDropContext } from "../contexts/DropContext";
-import { customToast } from "@/lib/custom-toast";
 import Modal from "@/components/Modal";
-import { Database, Code, Eye, PlusCircle, Copy } from "lucide-react";
+import { Code, Database, Eye, RotateCcw } from "lucide-react";
 import LoadingScreen from "@/components/LoadingScreen";
-import { LoadingMark, Mascot } from "@/components/brand/Brand";
+import { Mascot } from "@/components/brand/Brand";
 import { PrismButton, PrismButtonOutline } from "@/components/brand/PrismButton";
 import { DatabaseProvider, useDatabase } from "./DatabaseContext";
+import { STUDIO_THEME } from "./studio-theme";
+import styles from "./workspace.module.css";
 
 interface WebLayoutProps {
   children: React.ReactNode;
@@ -21,7 +22,6 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
   const {
     setTimeRemaining,
     setProjectId,
-    handleClaimDatabase,
     timeRemaining,
   } = useDropContext();
   const router = useRouter();
@@ -70,10 +70,13 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
 
   if (!loading && (timeRemaining === 0 || timeRemaining === null)) {
     return (
-      <div className="mx-auto w-full max-w-7xl px-2 py-8 sm:px-8 sm:py-12">
-        <div className="mb-4 flex h-[calc(100vh-200px)] w-full flex-col items-center justify-center rounded-2xl border border-border bg-paper p-4 text-center">
+      <div
+        className={`mx-auto w-full max-w-[96rem] px-2 py-8 sm:px-[65px] sm:py-12 lg:px-[49px] xl:px-[65px] ${styles.workspace}`}
+        style={STUDIO_THEME}
+      >
+        <div className="mb-4 flex h-[calc(100vh-200px)] w-full flex-col items-center justify-center rounded-xl border border-(--studio-border) bg-(--studio-panel) p-4 text-center shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
           <Mascot expression="sad" alt="Prismo, the Prisma mascot, looking sad" className="mb-6 w-28" />
-          <p className="max-w-[44ch] px-4 text-lg text-muted-foreground">
+          <p className="max-w-[44ch] px-4 text-base text-(--studio-muted-fg)">
             Your temporary database has expired or has been claimed. Please create a new one.
           </p>
           <div className="mt-8">
@@ -86,100 +89,50 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
 
   return (
     <>
-      <div className="w-full max-w-7xl mx-auto px-2 sm:px-8 py-8 sm:py-12">
-        <div className="flex-1 min-h-[calc(100vh-280px)]">
-          <div className="w-full h-full">
-            <div className="flex flex-col md:flex-row-reverse justify-between">
-              <div className="flex lg:hidden flex-row gap-1 mb-4 lg:mb-0 lg:justify-end lg:items-center">
-                <PrismButton size="sm" fullWidth className="flex-1" onClick={handleClaimDatabase}>
-                  Claim database
-                </PrismButton>
-                <button
-                  onClick={handleCreateNewDatabase}
-                  className="flex items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-black/[0.04] hover:text-ink border border-border md:border-0"
-                >
-                  <PlusCircle className="w-4 h-4" />
-                  <span className="hidden md:inline">Create new database</span>
-                  <span className="md:hidden">New DB</span>
-                </button>
-                <button
-                  onClick={() => {
-                    const claimUrl = `${window.location.origin}/claim?projectID=${dbInfo.projectId}`;
-                    navigator.clipboard.writeText(claimUrl);
-                    customToast("success", "Claim URL copied to clipboard");
-                  }}
-                  className="hidden md:flex flex items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-black/[0.04] hover:text-ink"
-                >
-                  <Copy className="w-4 h-4" />
-                  <span className="hidden md:inline">Copy claim URL</span>
-                </button>
-              </div>
+      <div
+        className={`w-full max-w-[96rem] mx-auto px-2 sm:px-[65px] lg:px-[49px] xl:px-[65px] py-8 sm:py-12 ${styles.workspace}`}
+        style={STUDIO_THEME}
+      >
+        {/* The workspace, framed like Prisma Console: the grey-blue canvas
+            carries the navigation, and each tab's content is a panel inside
+            it. The bar holds the tabs (navigation) on the left; the
+            database's status and New database (an action, confirmed in a
+            dialog) on the right. Claim and its link are in the site navbar. */}
+        <div className="flex min-h-[calc(100vh-280px)] flex-col rounded-xl border border-(--studio-border) bg-(--studio-canvas) p-1.5 sm:p-2">
+          <div className="flex flex-col gap-1.5 pb-1.5 sm:pb-2 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+            <nav aria-label="Database tools" className="flex gap-1">
+              <TabHeader activeTab={currentTab} onTabChange={handleTabChange} tabName="connect" label="Connect" icon="database" />
+              <TabHeader activeTab={currentTab} onTabChange={handleTabChange} tabName="schema" label="Schema" icon="code" />
+              <TabHeader activeTab={currentTab} onTabChange={handleTabChange} tabName="studio" label="Studio" icon="eye" />
+            </nav>
 
-              <div className="flex w-full">
-                <div className="flex min-w-full lg:min-w-0 lg:w-full gap-0.5 lg:justify-between lg:items-center">
-                  <div className="flex gap-0.5 w-full max-w-[866px]">
-                    <TabHeader
-                      activeTab={currentTab}
-                      onTabChange={handleTabChange}
-                      tabName="connect"
-                      buttonText="Connect to your database"
-                      icon="database"
-                      buttonTextMobile="Connect"
-                    />
-                    <TabHeader
-                      activeTab={currentTab}
-                      onTabChange={handleTabChange}
-                      tabName="schema"
-                      buttonText="Modify your schema"
-                      icon="code"
-                      buttonTextMobile="Schema"
-                    />
-                    <TabHeader
-                      activeTab={currentTab}
-                      onTabChange={handleTabChange}
-                      tabName="studio"
-                      buttonText="View your database"
-                      icon="eye"
-                      buttonTextMobile="Database"
-                    />
-                  </div>
-
-                  <div className="hidden lg:flex gap-1 p-1">
-                    <button
-                      onClick={handleCreateNewDatabase}
-                      className="flex items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-black/[0.04] hover:text-ink"
-                    >
-                      <span>Create new database</span>
-                      <PlusCircle className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => {
-                        const claimUrl = `${window.location.origin}/claim?projectID=${dbInfo.projectId}`;
-                        navigator.clipboard.writeText(claimUrl);
-                        customToast("success", "Claim URL copied to clipboard");
-                      }}
-                      className="flex items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-black/[0.04] hover:text-ink"
-                    >
-                      <span>Copy claim URL</span>
-                      <Copy className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {loading ? (
-              <div className="w-full h-[calc(100vh-200px)] mx-auto">
-                <LoadingScreen />
-              </div>
-            ) : (
-              <div
-                className={`w-full ${pathname.includes("/connect") ? "" : "h-[calc(100vh-200px)]"}`}
+            <div className="flex min-w-0 items-center justify-between gap-4 lg:justify-end lg:gap-6">
+              <DatabaseStatus secondsLeft={timeRemaining} expiresAt={dbInfo.expirationTime} />
+              <button
+                type="button"
+                onClick={handleCreateNewDatabase}
+                title="Delete this database and start again with a new one"
+                className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-(--studio-border) bg-white px-2.5 pointer-coarse:h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center text-sm font-medium text-(--studio-ink) transition-colors hover:bg-(--studio-muted) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--studio-primary)"
               >
-                {children}
-              </div>
-            )}
+                <RotateCcw className="size-3.5" aria-hidden />
+                <span className="max-sm:sr-only">New database</span>
+              </button>
+            </div>
           </div>
+
+          {loading ? (
+            <div className="w-full h-[calc(100vh-200px)] mx-auto">
+              <LoadingScreen />
+            </div>
+          ) : (
+            <div
+              // Only Studio needs a fixed height (it scrolls inside itself);
+              // Connect and Schema grow with their content.
+              className={`w-full ${pathname.includes("/studio") ? "h-[calc(100vh-200px)]" : ""}`}
+            >
+              {children}
+            </div>
+          )}
         </div>
       </div>
 
@@ -209,65 +162,134 @@ interface TabHeaderProps {
   activeTab: string;
   onTabChange: (tab: string) => void;
   tabName: string;
-  buttonText: string;
-  icon: string;
-  buttonTextMobile: string;
+  label: string;
+  icon: "database" | "code" | "eye";
 }
 
-const TabHeader = ({
-  activeTab,
-  onTabChange,
-  tabName,
-  buttonText,
-  icon,
-  buttonTextMobile,
-}: TabHeaderProps) => {
-  const isActive = activeTab === tabName;
+const TAB_ICONS = { database: Database, code: Code, eye: Eye };
 
-  const getIcon = () => {
-    switch (icon) {
-      case "database":
-        return <Database className="w-4 h-4" />;
-      case "code":
-        return <Code className="w-4 h-4" />;
-      case "eye":
-        return <Eye className="w-4 h-4" />;
-      default:
-        return <Database className="w-4 h-4" />;
-    }
-  };
+// Console's navigation item: muted text on the canvas, the selected one
+// filled (--studio-sidebar-active) in ink.
+const TabHeader = ({ activeTab, onTabChange, tabName, label, icon }: TabHeaderProps) => {
+  const isActive = activeTab === tabName;
+  const Icon = TAB_ICONS[icon];
 
   return (
     <button
-      className={`relative flex-1 px-3 py-2.5 rounded-t-xl border border-b-0 flex justify-center items-center gap-2 transition-colors whitespace-nowrap min-w-0 overflow-hidden ${
+      type="button"
+      className={`flex h-8 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-md px-3 text-sm pointer-coarse:h-11 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--studio-primary) lg:flex-none ${
         isActive
-          ? "bg-paper border-border text-ink"
-          : "bg-white border-transparent text-muted-foreground hover:text-ink hover:bg-black/[0.03]"
+          ? "bg-(--studio-sidebar-active) font-medium text-(--studio-ink)"
+          : "text-(--studio-muted-fg) hover:bg-(--studio-sidebar-active)/60 hover:text-(--studio-ink)"
       }`}
       aria-current={isActive ? "page" : undefined}
       onClick={() => onTabChange(tabName)}
     >
-      {/* The prism bands mark where you are. */}
-      {isActive && (
-        <span
-          aria-hidden
-          className="absolute inset-x-0 top-0 h-[3px]"
-          style={{
-            background:
-              "linear-gradient(to right, var(--color-prism-cyan-400) 0% 33%, var(--color-prism-yellow-300) 33% 66%, var(--color-prism-red-500) 66% 100%)",
-          }}
-        />
-      )}
-      <div className="text-center justify-center text-sm leading-tight flex-shrink-0">
-        {getIcon()}
-      </div>
-      <div className="text-center justify-center text-sm font-semibold leading-tight hidden md:block">
-        {buttonText}
-      </div>
-      <div className="text-center justify-center text-sm font-semibold leading-tight md:hidden">
-        {buttonTextMobile}
-      </div>
+      <Icon className="size-4 shrink-0" aria-hidden />
+      {label}
     </button>
+  );
+};
+
+/** "71h 49m", for the tooltip. */
+function formatLeft(seconds: number) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return `${hours}h ${minutes.toString().padStart(2, "0")}m`;
+}
+
+/** The ticking countdown, split into parts so each digit can roll on its own. */
+function countdownParts(seconds: number) {
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  return [
+    { value: String(Math.floor(seconds / 3600)), unit: "h" },
+    { value: pad(Math.floor((seconds % 3600) / 60)), unit: "m" },
+    { value: pad(seconds % 60), unit: "s" },
+  ];
+}
+
+// A small clock whose hand sweeps steadily round. The angle keeps
+// growing as the time left shrinks, so the hand never swings back at 60.
+const TickingClock = ({ secondsLeft }: { secondsLeft: number }) => (
+  <svg aria-hidden viewBox="0 0 14 14" className="size-3.5 shrink-0 text-(--studio-ink)">
+    <circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    <line
+      x1="7"
+      y1="7"
+      x2="7"
+      y2="3.2"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      className={styles.clockHand}
+      style={{ transform: `rotate(${-secondsLeft * 6}deg)` }}
+    />
+    <circle cx="7" cy="7" r="1" fill="var(--color-prism-yellow-400)" />
+  </svg>
+);
+
+// Each digit is keyed by its value, so only a digit that changes remounts
+// and fades up into place.
+const RollingNumber = ({ value }: { value: string }) => (
+  <span className="inline-flex overflow-hidden tabular-nums">
+    {value.split("").map((digit, i) => (
+      <span key={`${value.length - i}-${digit}`} className={styles.digit}>
+        {digit}
+      </span>
+    ))}
+  </span>
+);
+
+// The database's status: a plan-style "Temporary" badge, then "Deleted in"
+// with a ticking clock and the live countdown in a flat grey pill. Details (the exact
+// deletion time, and not storing sensitive data) are in its tooltip and,
+// for screen readers, in a hidden sentence that doesn't tick.
+const DatabaseStatus = ({
+  secondsLeft,
+  expiresAt,
+}: {
+  secondsLeft: number | null;
+  expiresAt: number | null;
+}) => {
+  if (!secondsLeft || secondsLeft <= 0) return null;
+  const when = expiresAt
+    ? new Intl.DateTimeFormat("en-GB", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(expiresAt)
+    : null;
+  const detail = `Temporary database. Deleted in ${formatLeft(secondsLeft)}${
+    when ? ` (${when})` : ""
+  } unless you claim it. Don't store sensitive data in it.`;
+
+  return (
+    <span title={detail} className="flex min-w-0 items-center gap-3 px-1 whitespace-nowrap sm:gap-5">
+      <span className="sr-only">{detail}</span>
+      {/* The plan-style badge, as Console marks a workspace's plan. */}
+      <span
+        aria-hidden
+        className={`${styles.label} rounded-[4px] border border-prism-yellow-200 bg-prism-yellow-50 px-1.5 leading-[18px] text-prism-yellow-800! max-sm:hidden`}
+      >
+        Temporary
+      </span>
+      <span aria-hidden className="flex items-center gap-2.5 text-[13px] text-(--studio-muted-fg)">
+        <TickingClock secondsLeft={secondsLeft} />
+        Deleted in
+        {/* A value, not a control: a flat grey pill with no border or shadow,
+            so it doesn't read as a button beside New database. */}
+        <span className="ml-0.5 inline-flex h-7 items-center gap-2.5 rounded-md bg-(--studio-sidebar-active) px-3 font-mono text-[13px] text-(--studio-ink)">
+          {countdownParts(secondsLeft).map((part) => (
+            <span key={part.unit} className="inline-flex items-baseline">
+              <RollingNumber value={part.value} />
+              <span className="ml-0.5 text-(--studio-muted-fg)">{part.unit}</span>
+            </span>
+          ))}
+        </span>
+      </span>
+    </span>
   );
 };
 
@@ -276,9 +298,12 @@ const WebLayout = ({ children }: WebLayoutProps) => {
     <DatabaseProvider>
       <Suspense
         fallback={
-          <div className="w-full max-w-7xl mx-auto px-2 sm:px-8 pb-8 sm:pb-16">
-            <div className="mb-4 flex min-h-[calc(100vh-280px)] w-full flex-col items-center justify-center rounded-2xl border border-border bg-paper p-4">
-              <LoadingMark label="Loading..." />
+          <div
+            className={`w-full max-w-[96rem] mx-auto px-2 sm:px-[65px] lg:px-[49px] xl:px-[65px] py-8 sm:py-12 ${styles.workspace}`}
+            style={STUDIO_THEME}
+          >
+            <div className="flex min-h-[calc(100vh-280px)] flex-col rounded-xl border border-(--studio-border) bg-(--studio-canvas) p-1.5 sm:p-2">
+              <LoadingScreen label="Loading..." />
             </div>
           </div>
         }

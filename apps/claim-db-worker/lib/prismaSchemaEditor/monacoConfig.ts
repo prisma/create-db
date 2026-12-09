@@ -70,7 +70,7 @@ export const createPrismaTheme = (monaco: Monaco) => {
       { token: "annotation", foreground: "965100" }, // prism-yellow-700
       { token: "string", foreground: "7a4200" }, // prism-yellow-800
       { token: "string.escape", foreground: "965100" },
-      { token: "comment", foreground: "646567", fontStyle: "italic" }, // text secondary
+      { token: "comment", foreground: "5d5d58" }, // workspace secondary; DM Mono has no italic loaded
       { token: "number", foreground: "d02344" }, // prism-red-600
       { token: "number.float", foreground: "d02344" },
       { token: "variable.env", foreground: "006772" },
@@ -84,8 +84,8 @@ export const createPrismaTheme = (monaco: Monaco) => {
     colors: {
       "editor.background": "#ffffff",
       "editor.foreground": "#151515",
-      "editorLineNumber.foreground": "#a3a4a6",
-      "editorLineNumber.activeForeground": "#3a3b3c",
+      "editorLineNumber.foreground": "#b3b3ad",
+      "editorLineNumber.activeForeground": "#5d5d58",
       "editor.selectionBackground": "#b3f4f9", // prism-cyan-200
       "editor.inactiveSelectionBackground": "#dcfdff",
       "editor.selectionHighlightBackground": "#dcfdff",
@@ -94,8 +94,8 @@ export const createPrismaTheme = (monaco: Monaco) => {
       "editorCursor.foreground": "#151515",
       "editorBracketMatch.background": "#dcfdff",
       "editorBracketMatch.border": "#01d7e4", // prism-cyan-400
-      "editor.lineHighlightBackground": "#f9faf5", // paper
-      "editor.lineHighlightBorder": "#f9faf5",
+      "editor.lineHighlightBackground": "#f7f8fa", // a step off white, toward the cool grey
+      "editor.lineHighlightBorder": "#f7f8fa",
       "editorGutter.background": "#ffffff",
       "editorWhitespace.foreground": "#e5e5e5",
       "editorIndentGuide.background": "#ececec",

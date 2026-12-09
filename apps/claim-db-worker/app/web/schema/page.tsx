@@ -4,7 +4,6 @@ import React, { useRef, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { OnMount } from "@monaco-editor/react";
 import type { editor as MonacoEditor } from "monaco-editor";
-import { customToast } from "@/lib/custom-toast";
 import Modal from "@/components/Modal";
 import { PrismButtonOutline } from "@/components/brand/PrismButton";
 import { useDatabase } from "../DatabaseContext";
@@ -23,17 +22,56 @@ import {
   pullSchema,
   forcePushSchema,
 } from "@/lib/prismaSchemaEditor/schemaApi";
-import { DEFAULT_PRISMA_SCHEMA } from "@/lib/prismaSchemaEditor/defaultSchema";
+import { DEFAULT_PRISMA_SCHEMA, EXAMPLE_PRISMA_SCHEMA } from "@/lib/prismaSchemaEditor/defaultSchema";
 import { PRISMA_EDITOR_OPTIONS } from "@/lib/prismaSchemaEditor/editorOptions";
-import SidebarActions from "@/components/prismaSchemaEditor/SidebarActions";
-import BusyPanel from "@/components/prismaSchemaEditor/BusyPanel";
 import InitOverlay from "@/components/prismaSchemaEditor/InitOverlay";
-import InfoNote from "@/components/prismaSchemaEditor/InfoNote";
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  BookOpen,
+  Braces,
+  CircleAlert,
+  LoaderCircle,
+  X,
+} from "lucide-react";
+import styles from "../workspace.module.css";
 
 const Editor = dynamic(() => import("@monaco-editor/react"), {
   ssr: false,
   loading: () => null,
 });
+
+type Output = {
+  kind: "idle" | "busy" | "ok" | "error";
+  text: string;
+  details?: string;
+};
+
+const IDLE_OUTPUT: Output = {
+  kind: "idle",
+  text: "Edit the schema, then push it to create the tables.",
+};
+
+// [^\S\n] is "spaces, not newlines", so a match never starts on a blank line.
+const MIN_EDITOR_HEIGHT = 420;
+
+const MODEL_PATTERN = /^[^\S\n]*(model|enum|view)\s+\w+/m;
+
+/** "2 models, 7 fields": a quick count for the output line. */
+function describeSchema(schema: string) {
+  const models = schema.match(/^[^\S\n]*model\s+\w+/gm)?.length ?? 0;
+  const blocks = schema.match(/^[^\S\n]*model\s+\w+\s*\{[\s\S]*?^[^\S\n]*\}/gm) ?? [];
+  const fields = blocks.reduce(
+    (count, block) =>
+      count +
+      block
+        .split("\n")
+        .slice(1, -1)
+        .filter((line) => /^\s*\w+\s+\w/.test(line) && !/^\s*\/\//.test(line)).length,
+    0
+  );
+  return `${models} ${models === 1 ? "model" : "models"}, ${fields} ${fields === 1 ? "field" : "fields"}.`;
+}
 
 export default function SchemaPage() {
   const { dbInfo } = useDatabase();
@@ -44,8 +82,12 @@ export default function SchemaPage() {
   const [completionDisposable, setCompletionDisposable] = useState<{
     dispose: () => void;
   } | null>(null);
-  const [showErrorModal, setShowErrorModal] = useState(false);
-  const [errorDetails, setErrorDetails] = useState<string>("");
+  // The last thing that happened, shown in the output line under the editor
+  // instead of toasts, a spinner swap and an error modal.
+  const [output, setOutput] = useState<Output>(IDLE_OUTPUT);
+  const [editorHeight, setEditorHeight] = useState(MIN_EDITOR_HEIGHT);
+  // The schema as last pushed or pulled, to tell whether the editor is in sync.
+  const [syncedSchema, setSyncedSchema] = useState<string | null>(null);
   const [showForceResetModal, setShowForceResetModal] = useState(false);
   const [pendingSchema, setPendingSchema] = useState<string>("");
   const [dataLoss, setDataLoss] = useState<string[]>([]);
@@ -90,6 +132,12 @@ export default function SchemaPage() {
   const handleEditorDidMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
 
+    // The editor is as tall as the schema (never shorter than MIN), so only
+    // the page scrolls, not a window inside it.
+    const fit = () => setEditorHeight(Math.max(MIN_EDITOR_HEIGHT, editor.getContentHeight()));
+    editor.onDidContentSizeChange(fit);
+    fit();
+
     createPrismaLanguageConfig(monaco);
     createPrismaTheme(monaco);
     monaco.editor.setTheme("prisma-light");
@@ -112,33 +160,50 @@ export default function SchemaPage() {
     createEditorActions(monaco, editor, handleFormat);
   };
 
+  const busy = isPushing || isPulling;
+  const hasConnection = Boolean(dbInfo.connectionString);
+
+  // The editor stays on screen during a push or pull, read-only.
+  useEffect(() => {
+    editorRef.current?.updateOptions({ readOnly: busy });
+  }, [busy]);
+
+  const fail = (action: string, error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    // The API prefixes its own "Push failed:"; the output line already says so.
+    const details = message.replace(/^\w+ failed:\s*/i, "");
+    setOutput({ kind: "error", text: `${action} failed`, details });
+  };
+
+  const setEditorValue = (value: string) => {
+    setSchemaContent(value);
+    editorRef.current?.setValue(value);
+  };
+
   const handleFormat = async () => {
     if (!editorRef.current) return;
 
     setIsFormatting(true);
 
     try {
-      const currentValue = editorRef.current.getValue();
-      const formattedSchema = await formatSchema(currentValue);
-      editorRef.current.setValue(formattedSchema);
-      setSchemaContent(formattedSchema);
+      const formattedSchema = await formatSchema(editorRef.current.getValue());
+      setEditorValue(formattedSchema);
+      setOutput({ kind: "ok", text: `Formatted. ${describeSchema(formattedSchema)}` });
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      setErrorDetails(`Network error during format: ${errorMessage}`);
-      setShowErrorModal(true);
+      fail("Format", error);
     } finally {
       setIsFormatting(false);
     }
   };
 
   const handlePushToDb = async () => {
-    if (!dbInfo.connectionString) {
-      customToast("error", "No connection string available");
+    if (!hasConnection) {
+      setOutput({ kind: "error", text: "No connection string available" });
       return;
     }
 
     setIsPushing(true);
+    setOutput({ kind: "busy", text: "Pushing the schema to your database..." });
 
     try {
       const currentValue = editorRef.current?.getValue() || schemaContent;
@@ -148,46 +213,42 @@ export default function SchemaPage() {
         setPendingSchema(currentValue);
         setDataLoss(result.dataLoss ?? []);
         setShowForceResetModal(true);
+        setOutput({ kind: "idle", text: "Push paused: it would delete data. Confirm or cancel." });
         return;
       }
 
-      customToast("success", "Schema pushed to database successfully");
+      setSyncedSchema(currentValue);
+      setOutput({ kind: "ok", text: `Pushed. ${describeSchema(currentValue)}` });
     } catch (error) {
-      console.error("Error pushing to database:", error);
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      setErrorDetails(errorMessage);
-      setShowErrorModal(true);
+      fail("Push", error);
     } finally {
       setIsPushing(false);
     }
   };
 
   const handlePullFromDb = async () => {
-    if (!dbInfo.connectionString) return;
+    if (!hasConnection) return;
 
     setIsPulling(true);
+    setOutput({ kind: "busy", text: "Pulling the schema from your database..." });
 
     try {
       const result = await pullSchema(dbInfo.connectionString);
 
       if (result.schema) {
-        if (!result.isEmpty) {
-          customToast("success", "Schema pulled from database successfully");
-        }
-        setSchemaContent(result.schema);
-        if (editorRef.current) {
-          editorRef.current.setValue(result.schema);
-        }
+        setEditorValue(result.schema);
+        setSyncedSchema(result.schema);
+        setOutput({
+          kind: "ok",
+          text: result.isEmpty
+            ? "Pulled. The database has no tables yet."
+            : `Pulled. ${describeSchema(result.schema)}`,
+        });
       } else {
-        setErrorDetails("Pull succeeded but no schema returned");
-        setShowErrorModal(true);
+        setOutput({ kind: "error", text: "Pull returned no schema" });
       }
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      setErrorDetails(errorMessage);
-      setShowErrorModal(true);
+      fail("Pull", error);
     } finally {
       setIsPulling(false);
     }
@@ -197,6 +258,7 @@ export default function SchemaPage() {
     if (!dbInfo.connectionString || !pendingSchema) return;
 
     setIsPushing(true);
+    setOutput({ kind: "busy", text: "Pushing the schema to your database..." });
 
     try {
       const result = await forcePushSchema(
@@ -207,80 +269,194 @@ export default function SchemaPage() {
       if (result.requiresForceReset) {
         // The database changed since the user confirmed; show the new list.
         setDataLoss(result.dataLoss ?? []);
+        setOutput({ kind: "idle", text: "Push paused: it would delete data. Confirm or cancel." });
         return;
       }
-      customToast("success", "Schema pushed to database successfully");
+      setSyncedSchema(pendingSchema);
+      setOutput({ kind: "ok", text: `Pushed. ${describeSchema(pendingSchema)}` });
       setShowForceResetModal(false);
       setPendingSchema("");
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      setErrorDetails(errorMessage);
-      setShowErrorModal(true);
       setShowForceResetModal(false);
+      fail("Push", error);
     } finally {
       setIsPushing(false);
     }
   };
 
+  const hasModels = MODEL_PATTERN.test(schemaContent);
+  const status: { label: string; tone: "warn" | "ok" | "muted" } = busy
+    ? { label: isPushing ? "Pushing" : "Pulling", tone: "muted" }
+    : syncedSchema !== null && syncedSchema === schemaContent
+      ? { label: "In sync", tone: "ok" }
+      : !hasModels
+        ? { label: "No models yet", tone: "muted" }
+        : { label: "Not pushed", tone: "warn" };
+
+  const toolbarButton =
+    "flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--studio-primary) disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:h-11";
+
   return (
-    <div className="flex flex-col h-[calc(100vh-200px)] lg:flex-row bg-paper border border-border rounded-2xl rounded-tl-none p-2 gap-2">
-      {/* Sidebar - responsive layout */}
-      <SidebarActions
-        onPush={handlePushToDb}
-        onPull={handlePullFromDb}
-        onFormat={handleFormat}
-        isPushing={isPushing}
-        isPulling={isPulling}
-        isFormatting={isFormatting}
-        hasConnectionString={Boolean(dbInfo.connectionString)}
-        isMounted={isMounted}
-      />
+    <div className="flex min-h-[calc(100vh-200px)] flex-col rounded-xl border border-(--studio-border) bg-(--studio-panel) p-4 text-(--studio-fg) shadow-[0_1px_2px_rgba(0,0,0,0.05)] sm:p-8 lg:px-10">
+      <div>
+        <h1 className="text-xl leading-7 text-(--studio-ink)">Design your schema</h1>
+        <p className="mt-1 text-sm text-(--studio-muted-fg)">
+          Write Prisma models, then push them to create the tables. Pull replaces the editor
+          with what&apos;s in the database.
+        </p>
+      </div>
 
-      {isPulling || isPushing ? (
-        <BusyPanel isPulling={isPulling} />
-      ) : (
-        <div className="flex flex-col h-full w-full">
-          <div className="flex-1 p-1 bg-white border border-border flex flex-col rounded-xl relative overflow-hidden">
-            <div className="flex-1 w-full h-full">
-              <Editor
-                language="prisma"
-                value={schemaContent}
-                onChange={(newValue) => setSchemaContent(newValue || "")}
-                onMount={handleEditorDidMount}
-                theme="prisma-light"
-                options={PRISMA_EDITOR_OPTIONS}
-              />
-            </div>
-
-            {!isMounted && <InitOverlay />}
-          </div>
-          <InfoNote />
-        </div>
-      )}
-
-      <Modal
-        isOpen={showErrorModal}
-        onClose={() => setShowErrorModal(false)}
-        title="Schema Push Failed"
+      {/* One card, Console's anatomy: a header with the file and its state
+          and the actions in order of weight (Format, Pull, Push), the
+          editor, and an output line for whatever just happened. */}
+      <section
+        aria-label="schema.prisma"
+        className="mt-4 flex flex-col rounded-xl bg-white shadow-[0_0_0_1px_var(--studio-border),0_1px_2px_rgba(0,0,0,0.04)]"
       >
-        <div className="text-muted-foreground mb-6">
-          Failed to push schema to database. Please check your schema for
-          errors.
-        </div>
-        {errorDetails && (
-          <div className="bg-code p-4 rounded-xl border border-border mb-6">
-            <pre className="font-mono text-sm text-foreground whitespace-pre-wrap break-words">
-              {errorDetails}
-            </pre>
+        {/* Sticky, so Push stays in reach on a long schema. */}
+        <div className="sticky top-0 z-10 flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-t-xl border-b border-(--studio-border) bg-white py-2 pl-4 pr-2">
+          <div className="flex items-center gap-3">
+            <code className="text-[13px] text-(--studio-ink)">schema.prisma</code>
+            <span
+              className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs ${
+                status.tone === "ok"
+                  ? "bg-prism-cyan-50 text-prism-cyan-800"
+                  : status.tone === "warn"
+                    ? "bg-prism-yellow-50 text-prism-yellow-800"
+                    : "bg-(--studio-sidebar-active) text-(--studio-muted-fg)"
+              }`}
+            >
+              {busy ? (
+                <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />
+              ) : (
+                <span aria-hidden className="size-1.5 rounded-full bg-current" />
+              )}
+              {status.label}
+            </span>
           </div>
-        )}
-        <div className="flex gap-3 justify-end">
-          <PrismButtonOutline size="sm" onClick={() => setShowErrorModal(false)}>
-            Close
-          </PrismButtonOutline>
+          <div className="flex w-full gap-1.5 sm:w-auto">
+            <button
+              type="button"
+              onClick={handleFormat}
+              disabled={isFormatting || busy || !isMounted}
+              title="Format the schema (Shift+Alt+F)"
+              className={`${toolbarButton} text-(--studio-muted-fg) hover:bg-(--studio-muted) hover:text-(--studio-ink)`}
+            >
+              <Braces className="size-4" aria-hidden />
+              Format
+            </button>
+            <button
+              type="button"
+              onClick={handlePullFromDb}
+              disabled={busy || !hasConnection || !isMounted}
+              title="Replace the editor with the database's schema (prisma db pull)"
+              className={`${toolbarButton} flex-1 border border-(--studio-border) bg-white text-(--studio-ink) hover:bg-(--studio-muted) sm:flex-none`}
+            >
+              <ArrowDownToLine className="size-4" aria-hidden />
+              <span className="sm:hidden">Pull</span>
+              <span className="max-sm:hidden">Pull from database</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePushToDb}
+              disabled={busy || !hasConnection || !isMounted || !hasModels}
+              title="Create or change tables to match this schema (prisma db push)"
+              className={`${toolbarButton} flex-1 bg-(--studio-primary) text-(--studio-primary-fg) hover:bg-(--studio-primary-hover) sm:flex-none`}
+            >
+              <ArrowUpToLine className="size-4" aria-hidden />
+              <span className="sm:hidden">Push</span>
+              <span className="max-sm:hidden">Push to database</span>
+            </button>
+          </div>
         </div>
-      </Modal>
+
+        {/* No models yet: say so, and offer a starting point. */}
+        {!hasModels && isMounted ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-(--studio-border) bg-(--studio-canvas) px-4 py-2.5">
+            <p className="text-[13px] text-(--studio-muted-fg)">
+              <span className="font-medium text-(--studio-ink)">No models yet.</span> Write one
+              below, or start from an example you can edit before pushing.
+            </p>
+            {/* Wraps: side by side, the two are wider than a phone. */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditorValue(EXAMPLE_PRISMA_SCHEMA);
+                  setOutput({ kind: "ok", text: `Inserted an example. ${describeSchema(EXAMPLE_PRISMA_SCHEMA)}` });
+                }}
+                className={`${toolbarButton} h-7 border border-(--studio-border) bg-white text-[13px] text-(--studio-ink) hover:bg-(--studio-muted)`}
+              >
+                Insert example: User and Post
+              </button>
+              <a
+                href="https://www.prisma.io/docs/orm/prisma-schema/data-model/models"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`${toolbarButton} h-7 text-[13px] text-(--studio-muted-fg) hover:bg-(--studio-muted) hover:text-(--studio-ink)`}
+              >
+                <BookOpen className="size-3.5" aria-hidden />
+                Schema reference
+              </a>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="relative" style={{ height: editorHeight }}>
+          <Editor
+            language="prisma"
+            value={schemaContent}
+            onChange={(newValue) => setSchemaContent(newValue || "")}
+            onMount={handleEditorDidMount}
+            theme="prisma-light"
+            options={PRISMA_EDITOR_OPTIONS}
+          />
+          {!isMounted && <InitOverlay />}
+        </div>
+
+        {/* The output line: the last result, or a push error with Prisma's
+            own explanation (often the line it's on). */}
+        <div className="sticky bottom-0 z-10 rounded-b-xl border-t border-(--studio-border) bg-(--studio-canvas)">
+          <div role="status" className="flex min-h-9 items-center gap-2.5 px-4 py-1.5 text-xs">
+            <span className={styles.label}>Output</span>
+            {output.kind === "busy" ? (
+              <LoaderCircle className="size-3.5 animate-spin text-(--studio-muted-fg) motion-reduce:animate-none" aria-hidden />
+            ) : output.kind === "ok" ? (
+              <span aria-hidden className="text-prism-cyan-700">
+                ✓
+              </span>
+            ) : output.kind === "error" ? (
+              <CircleAlert className="size-3.5 text-prism-red-600" aria-hidden />
+            ) : null}
+            <span
+              className={`min-w-0 flex-1 truncate font-mono ${
+                output.kind === "error" ? "text-prism-red-700" : "text-(--studio-muted-fg)"
+              }`}
+            >
+              {output.text}
+            </span>
+            {output.kind === "error" ? (
+              <button
+                type="button"
+                onClick={() => setOutput(IDLE_OUTPUT)}
+                aria-label="Dismiss the error"
+                className="flex size-6 items-center justify-center rounded-md text-(--studio-muted-fg) hover:bg-(--studio-sidebar-active) hover:text-(--studio-ink) pointer-coarse:size-11"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            ) : (
+              <span className="font-mono text-(--studio-muted-fg) max-sm:hidden">
+                Push runs prisma db push
+              </span>
+            )}
+          </div>
+          {output.kind === "error" && output.details ? (
+            <pre className="max-h-40 overflow-auto border-t border-(--studio-border) px-4 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-prism-red-800">
+              {output.details}
+            </pre>
+          ) : null}
+        </div>
+      </section>
 
       <Modal
         isOpen={showForceResetModal}
