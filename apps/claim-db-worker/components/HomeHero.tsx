@@ -49,8 +49,16 @@ const STEPS: {
     title: "Keep it",
     description: (
       <>
-        Unclaimed databases are deleted after <Window />, data included. Claim it to keep it on the
-        Free plan: 2 GB and 200,000 operations a month, no card.
+        Unclaimed databases are deleted after <Window />, data included. Claim it to keep it on the{" "}
+        <a
+          href="https://www.prisma.io/postgres/free-postgresql-hosting?utm_campaign=create_db&utm_source=create_db_web"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-ink underline decoration-black/25 underline-offset-4 transition-colors hover:decoration-ink"
+        >
+          Free plan
+        </a>
+        : 2 GB and 200,000 operations a month, no card.
       </>
     ),
     short: (
