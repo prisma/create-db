@@ -7,7 +7,7 @@ import Modal from "@/components/Modal";
 import { Code, Database, Eye, RotateCcw } from "lucide-react";
 import LoadingScreen from "@/components/LoadingScreen";
 import { Mascot } from "@/components/brand/Brand";
-import { PrismButton, PrismButtonOutline } from "@/components/brand/PrismButton";
+import { button } from "./buttons";
 import { DatabaseProvider, useDatabase } from "./DatabaseContext";
 import { STUDIO_THEME } from "./studio-theme";
 import styles from "./workspace.module.css";
@@ -80,7 +80,9 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
             Your temporary database has expired or has been claimed. Please create a new one.
           </p>
           <div className="mt-8">
-            <PrismButton onClick={confirmCreateNewDatabase}>Create new database</PrismButton>
+            <button type="button" onClick={confirmCreateNewDatabase} className={button.primary}>
+              Create new database
+            </button>
           </div>
         </div>
       </div>
@@ -112,7 +114,7 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
                 type="button"
                 onClick={handleCreateNewDatabase}
                 title="Delete this database and start again with a new one"
-                className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-(--studio-border) bg-white px-2.5 pointer-coarse:h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center text-sm font-medium text-(--studio-ink) transition-colors hover:bg-(--studio-muted) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--studio-primary)"
+                className={`${button.secondary} shrink-0 pointer-coarse:min-w-11`}
               >
                 <RotateCcw className="size-3.5" aria-hidden />
                 <span className="max-sm:sr-only">New database</span>
@@ -136,24 +138,31 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
         </div>
       </div>
 
-      <Modal
-        isOpen={showNewDbConfirm}
-        onClose={() => setShowNewDbConfirm(false)}
-        title="Create New Database?"
-      >
-        <p className="text-muted-foreground mb-6">
-          This will delete your current database and create a new one. Your
-          current connection strings and data will be lost.
-        </p>
-        <div className="flex flex-col sm:flex-row gap-3 justify-end">
-          <PrismButtonOutline size="sm" onClick={() => setShowNewDbConfirm(false)}>
-            Cancel
-          </PrismButtonOutline>
-          <PrismButton size="sm" onClick={confirmCreateNewDatabase}>
-            Create new database
-          </PrismButton>
-        </div>
-      </Modal>
+      {/* The dialog is outside the workspace's element, so it gets the theme itself. */}
+      <div className={styles.workspace} style={STUDIO_THEME}>
+        <Modal
+          isOpen={showNewDbConfirm}
+          onClose={() => setShowNewDbConfirm(false)}
+          title="Start a new database?"
+        >
+          <p className="mb-6 text-sm text-(--studio-muted-fg)">
+            You lose this database, its data and its connection strings, and get a new
+            empty one. This cannot be undone.
+          </p>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={() => setShowNewDbConfirm(false)}
+              className={button.secondary}
+            >
+              Cancel
+            </button>
+            <button type="button" onClick={confirmCreateNewDatabase} className={button.primary}>
+              Create new database
+            </button>
+          </div>
+        </Modal>
+      </div>
     </>
   );
 };

@@ -1,5 +1,8 @@
-const API_URL = "https://create-db-schema-api-routes.vercel.app/api/schema";
-// const API_URL = "http://localhost:4141/api/schema";
+// Set NEXT_PUBLIC_SCHEMA_API_URL to http://localhost:4141/api/schema to use a
+// local `schema-api-routes`.
+const API_URL =
+  process.env.NEXT_PUBLIC_SCHEMA_API_URL ??
+  "https://create-db-schema-api-routes.vercel.app/api/schema";
 
 /** An error carrying the API's own explanation, such as the line a schema error is on. */
 const responseError = async (action: string, response: Response) => {
