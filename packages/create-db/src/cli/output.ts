@@ -5,6 +5,7 @@ import pc from "picocolors";
 import terminalLink from "terminal-link";
 
 import type { DatabaseResult } from "../types.js";
+import { claimMessageVariant } from "../utils/claim-variant.js";
 
 type OperationResult = { success: true } | { success: false; error: string };
 
@@ -82,13 +83,19 @@ export function printDatabaseResult(result: DatabaseResult) {
   }
 
   log.success(pc.bold("Claim Your Database"));
-  log.message(pc.cyan("  Keep your database for free:"));
-  log.message("  " + pc.yellow(clickableUrl));
-  log.message(
-    pc.italic(
-      pc.dim(`  Database will be deleted on ${expiryFormatted} if not claimed.`)
-    )
-  );
+  if (claimMessageVariant(result.projectId) === "b") {
+    log.message(pc.cyan(`  Unclaimed, this database is deleted on ${expiryFormatted}. Keep it:`));
+    log.message("  " + pc.yellow(clickableUrl));
+    log.message(pc.italic(pc.dim("  Claiming is free, no card.")));
+  } else {
+    log.message(pc.cyan("  Keep your database for free:"));
+    log.message("  " + pc.yellow(clickableUrl));
+    log.message(
+      pc.italic(
+        pc.dim(`  Database will be deleted on ${expiryFormatted} if not claimed.`)
+      )
+    );
+  }
   log.message(
     pc.italic(
       pc.dim("  Deploying or sharing an app with it? Claim it first: an unclaimed database is deleted and the app stops working.")
@@ -125,6 +132,9 @@ export function withOutputMode(
  * @returns The message, with the claim URL and deletion time
  */
 export function formatUserMessage(result: DatabaseResult) {
+  if (claimMessageVariant(result.projectId) === "b") {
+    return `Your Prisma Postgres database is ready. Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)}. Keep it: ${result.claimUrl} . Claiming is free with a Prisma account, no card. Claim it before you deploy or share an app that uses it.`;
+  }
   return `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)}. Claim it before you deploy or share an app that uses it.`;
 }
 
@@ -169,7 +179,10 @@ export function printClaimReminder(
   stream: "stdout" | "stderr" = "stdout"
 ) {
   const expiryFormatted = formatDeletionDate(result.deletionDate);
-  const line = `Keep your database for free: ${result.claimUrl} (deleted on ${expiryFormatted} if not claimed)`;
+  const line =
+    claimMessageVariant(result.projectId) === "b"
+      ? `Unclaimed, this database is deleted on ${expiryFormatted}. Keep it: ${result.claimUrl} (claiming is free, no card)`
+      : `Keep your database for free: ${result.claimUrl} (deleted on ${expiryFormatted} if not claimed)`;
   if (stream === "stderr") {
     console.error(line);
   } else {

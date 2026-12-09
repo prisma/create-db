@@ -15,6 +15,7 @@ import {
 } from "@/lib/claimed-project";
 import { createTemporaryDatabase } from "@/lib/create-database";
 import { sendAnalyticsEvent } from "@/lib/analytics";
+import { claimMessageVariant } from "@/lib/claim-variant";
 import {
   redirectToError,
   redirectToExpired,
@@ -190,6 +191,7 @@ export async function GET(request: NextRequest) {
           "project-id": projectID,
           "workspace-id": workspaceId,
           "database-id": databaseId,
+          "claim-message-variant": claimMessageVariant(projectID),
           ...retryProperties,
         },
         request
