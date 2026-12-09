@@ -1,5 +1,11 @@
 # create-db
 
+## 1.5.1
+
+### Patch Changes
+
+- 47b88ee: Test a second claim message: half of new databases (split by project id) show the deletion time first, then the claim URL, then "claiming is free, no card". `create_db:database_created` and `create_db:claim_successful` carry `claim-message-variant` (`a` or `b`).
+
 ## 1.5.0
 
 ### Minor Changes
