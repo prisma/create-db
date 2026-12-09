@@ -26,7 +26,7 @@ const DESCRIPTION =
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://create-db.prisma.io/"),
-  title: "Free, instant Prisma Postgres database | Create DB",
+  title: "Free, instant Prisma Postgres database | npx create-db",
   description: DESCRIPTION,
   openGraph: {
     title: "Get a free, instant Prisma Postgres database",
