@@ -12,6 +12,10 @@
   --muted-foreground: #646567; /* brand text secondary */
   --border: #e5e5e5;
   --code: #f6f7f2;
+  /* The top of the solid ink buttons' falloff (Eclipse's #2a2a2a), and the
+     cool grey the brand prefers for light backgrounds. */
+  --ink-raised: #2a2a2a;
+  --cool-grey: #f4f5f7;
 }
 
 @theme inline {
@@ -22,6 +26,8 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-border: var(--border);
   --color-code: var(--code);
+  --color-ink-raised: var(--ink-raised);
+  --color-cool-grey: var(--cool-grey);
 
   /* The site's content width (max-w-site), from prisma.io globals.css. */
   --container-site: 87.5rem;

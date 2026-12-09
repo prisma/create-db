@@ -11,7 +11,7 @@ export const STUDIO_THEME = {
   "--studio-ink": "#1a1a19",
   "--studio-fg": "#1a1a19",
   "--studio-muted-fg": "#5d5d58",
-  "--studio-canvas": "#f4f5f7", // chrome around the panel; code wells
+  "--studio-canvas": "var(--cool-grey)", // #f4f5f7: chrome around the panel; code wells
   "--studio-sidebar-active": "#ececea", // the selected nav item
   "--studio-panel": "#fdfdfd", // the inset main panel
   "--studio-muted": "#f5f5f5", // tracks and hovers

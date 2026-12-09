@@ -1,12 +1,18 @@
 import type { editor } from "monaco-editor";
 
 export const PRISMA_EDITOR_OPTIONS: editor.IStandaloneEditorConstructionOptions = {
-  minimap: { enabled: true },
-  fontSize: 14,
-  fontFamily:
-    "'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace",
-  fontLigatures: true,
+  // The workspace's mono (DM Mono, loaded in app/web/layout.tsx), no minimap
+  // (schemas are short), and the size of the code on the Connect tab.
+  minimap: { enabled: false },
+  fontSize: 13,
+  lineHeight: 22,
+  fontFamily: "var(--font-dm-mono), ui-monospace, Menlo, Monaco, Consolas, monospace",
+  fontLigatures: false,
+  // The editor grows to fit the schema (app/web/schema/page.tsx), so it has
+  // no vertical scrollbar and the mouse wheel scrolls the page.
   scrollbar: {
+    vertical: "hidden",
+    handleMouseWheel: false,
     alwaysConsumeMouseWheel: false,
   },
   lineNumbers: "on",

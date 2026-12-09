@@ -1,13 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useSyncExternalStore, Suspense } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useDropContext } from "../contexts/DropContext";
-import { customToast } from "@/lib/custom-toast";
 import Modal from "@/components/Modal";
-import { Check, Code, Copy, Database, Eye, RotateCcw } from "lucide-react";
+import { Code, Database, Eye, RotateCcw } from "lucide-react";
 import LoadingScreen from "@/components/LoadingScreen";
-import { LoadingMark, Mascot } from "@/components/brand/Brand";
+import { Mascot } from "@/components/brand/Brand";
 import { PrismButton, PrismButtonOutline } from "@/components/brand/PrismButton";
 import { DatabaseProvider, useDatabase } from "./DatabaseContext";
 import { STUDIO_THEME } from "./studio-theme";
@@ -23,7 +22,6 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
   const {
     setTimeRemaining,
     setProjectId,
-    handleClaimDatabase,
     timeRemaining,
   } = useDropContext();
   const router = useRouter();
@@ -72,10 +70,13 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
 
   if (!loading && (timeRemaining === 0 || timeRemaining === null)) {
     return (
-      <div className="mx-auto w-full max-w-7xl px-2 py-8 sm:px-8 sm:py-12">
-        <div className="mb-4 flex h-[calc(100vh-200px)] w-full flex-col items-center justify-center rounded-2xl border border-border bg-paper p-4 text-center">
+      <div
+        className={`mx-auto w-full max-w-[96rem] px-2 py-8 sm:px-[65px] sm:py-12 lg:px-[49px] xl:px-[65px] ${styles.workspace}`}
+        style={STUDIO_THEME}
+      >
+        <div className="mb-4 flex h-[calc(100vh-200px)] w-full flex-col items-center justify-center rounded-xl border border-(--studio-border) bg-(--studio-panel) p-4 text-center shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
           <Mascot expression="sad" alt="Prismo, the Prisma mascot, looking sad" className="mb-6 w-28" />
-          <p className="max-w-[44ch] px-4 text-lg text-muted-foreground">
+          <p className="max-w-[44ch] px-4 text-base text-(--studio-muted-fg)">
             Your temporary database has expired or has been claimed. Please create a new one.
           </p>
           <div className="mt-8">
@@ -89,22 +90,14 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
   return (
     <>
       <div
-        className={`w-full max-w-7xl mx-auto px-2 sm:px-8 py-8 sm:py-12 ${styles.workspace}`}
+        className={`w-full max-w-[96rem] mx-auto px-2 sm:px-[65px] lg:px-[49px] xl:px-[65px] py-8 sm:py-12 ${styles.workspace}`}
         style={STUDIO_THEME}
       >
-        {/* Claim is the page's main action. From lg it sits in the site
-            navbar; below lg it gets its own row here. */}
-        <div className="mb-3 flex lg:hidden md:justify-end">
-          <PrismButton size="sm" fullWidth className="flex-1 md:w-auto md:flex-none" onClick={handleClaimDatabase}>
-            Claim database
-          </PrismButton>
-        </div>
-
         {/* The workspace, framed like Prisma Console: the grey-blue canvas
             carries the navigation, and each tab's content is a panel inside
-            it. The row keeps three kinds of control visibly apart: the tabs
-            (navigation), the claim link (a link you copy) and New database
-            (an action, confirmed in a dialog). */}
+            it. The bar holds the tabs (navigation) on the left; the
+            database's status and New database (an action, confirmed in a
+            dialog) on the right. Claim and its link are in the site navbar. */}
         <div className="flex min-h-[calc(100vh-280px)] flex-col rounded-xl border border-(--studio-border) bg-(--studio-canvas) p-1.5 sm:p-2">
           <div className="flex flex-col gap-1.5 pb-1.5 sm:pb-2 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
             <nav aria-label="Database tools" className="flex gap-1">
@@ -113,13 +106,13 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
               <TabHeader activeTab={currentTab} onTabChange={handleTabChange} tabName="studio" label="Studio" icon="eye" />
             </nav>
 
-            <div className="flex min-w-0 items-center gap-1.5">
-              <ClaimLink projectId={dbInfo.projectId} />
+            <div className="flex min-w-0 items-center justify-between gap-4 lg:justify-end lg:gap-6">
+              <DatabaseStatus secondsLeft={timeRemaining} expiresAt={dbInfo.expirationTime} />
               <button
                 type="button"
                 onClick={handleCreateNewDatabase}
                 title="Delete this database and start again with a new one"
-                className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-(--studio-border) bg-white px-2.5 text-sm font-medium text-(--studio-ink) transition-colors hover:bg-(--studio-muted) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--studio-primary)"
+                className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-(--studio-border) bg-white px-2.5 pointer-coarse:h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center text-sm font-medium text-(--studio-ink) transition-colors hover:bg-(--studio-muted) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--studio-primary)"
               >
                 <RotateCcw className="size-3.5" aria-hidden />
                 <span className="max-sm:sr-only">New database</span>
@@ -128,12 +121,14 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
           </div>
 
           {loading ? (
-            <div className="w-full h-[calc(100vh-200px)] mx-auto overflow-hidden rounded-xl border border-(--studio-border) bg-white">
+            <div className="w-full h-[calc(100vh-200px)] mx-auto">
               <LoadingScreen />
             </div>
           ) : (
             <div
-              className={`w-full ${pathname.includes("/connect") ? "" : "h-[calc(100vh-200px)]"}`}
+              // Only Studio needs a fixed height (it scrolls inside itself);
+              // Connect and Schema grow with their content.
+              className={`w-full ${pathname.includes("/studio") ? "h-[calc(100vh-200px)]" : ""}`}
             >
               {children}
             </div>
@@ -182,7 +177,7 @@ const TabHeader = ({ activeTab, onTabChange, tabName, label, icon }: TabHeaderPr
   return (
     <button
       type="button"
-      className={`flex h-8 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-md px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--studio-primary) lg:flex-none ${
+      className={`flex h-8 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-md px-3 text-sm pointer-coarse:h-11 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--studio-primary) lg:flex-none ${
         isActive
           ? "bg-(--studio-sidebar-active) font-medium text-(--studio-ink)"
           : "text-(--studio-muted-fg) hover:bg-(--studio-sidebar-active)/60 hover:text-(--studio-ink)"
@@ -196,61 +191,105 @@ const TabHeader = ({ activeTab, onTabChange, tabName, label, icon }: TabHeaderPr
   );
 };
 
-const noopSubscribe = () => () => {};
+/** "71h 49m", for the tooltip. */
+function formatLeft(seconds: number) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return `${hours}h ${minutes.toString().padStart(2, "0")}m`;
+}
 
-// The claim link, shown as what it is: a link with a copy button. Anyone who
-// opens it can claim this database into their Prisma account.
-const ClaimLink = ({ projectId }: { projectId: string }) => {
-  // The origin is only known in the browser; the server renders "".
-  const origin = useSyncExternalStore(
-    noopSubscribe,
-    () => window.location.origin,
-    () => ""
-  );
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(t);
-  }, [copied]);
+/** The ticking countdown, split into parts so each digit can roll on its own. */
+function countdownParts(seconds: number) {
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  return [
+    { value: String(Math.floor(seconds / 3600)), unit: "h" },
+    { value: pad(Math.floor((seconds % 3600) / 60)), unit: "m" },
+    { value: pad(seconds % 60), unit: "s" },
+  ];
+}
 
-  const url = `${origin}/claim?projectID=${projectId}`;
-  const shown = url.replace(/^https?:\/\//, "");
+// A small clock whose hand sweeps steadily round. The angle keeps
+// growing as the time left shrinks, so the hand never swings back at 60.
+const TickingClock = ({ secondsLeft }: { secondsLeft: number }) => (
+  <svg aria-hidden viewBox="0 0 14 14" className="size-3.5 shrink-0 text-(--studio-ink)">
+    <circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    <line
+      x1="7"
+      y1="7"
+      x2="7"
+      y2="3.2"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      className={styles.clockHand}
+      style={{ transform: `rotate(${-secondsLeft * 6}deg)` }}
+    />
+    <circle cx="7" cy="7" r="1" fill="var(--color-prism-yellow-400)" />
+  </svg>
+);
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-    } catch {
-      customToast("error", "Couldn't copy the claim link.");
-    }
-  };
+// Each digit is keyed by its value, so only a digit that changes remounts
+// and fades up into place.
+const RollingNumber = ({ value }: { value: string }) => (
+  <span className="inline-flex overflow-hidden tabular-nums">
+    {value.split("").map((digit, i) => (
+      <span key={`${value.length - i}-${digit}`} className={styles.digit}>
+        {digit}
+      </span>
+    ))}
+  </span>
+);
+
+// The database's status: a plan-style "Temporary" badge, then "Deleted in"
+// with a ticking clock and the live countdown in a flat grey pill. Details (the exact
+// deletion time, and not storing sensitive data) are in its tooltip and,
+// for screen readers, in a hidden sentence that doesn't tick.
+const DatabaseStatus = ({
+  secondsLeft,
+  expiresAt,
+}: {
+  secondsLeft: number | null;
+  expiresAt: number | null;
+}) => {
+  if (!secondsLeft || secondsLeft <= 0) return null;
+  const when = expiresAt
+    ? new Intl.DateTimeFormat("en-GB", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(expiresAt)
+    : null;
+  const detail = `Temporary database. Deleted in ${formatLeft(secondsLeft)}${
+    when ? ` (${when})` : ""
+  } unless you claim it. Don't store sensitive data in it.`;
 
   return (
-    <div className="flex h-8 min-w-0 flex-1 items-center overflow-hidden rounded-md border border-(--studio-border) bg-white lg:w-[22rem] lg:flex-none">
-      <span className={`${styles.label} shrink-0 border-r border-(--studio-border) px-2.5`}>
-        Claim link
-      </span>
-      <code className="min-w-0 flex-1 truncate px-2.5 text-xs text-(--studio-muted-fg)" title={url}>
-        {origin ? shown : "Loading..."}
-      </code>
-      <button
-        type="button"
-        onClick={copy}
-        disabled={!origin || !projectId}
-        aria-label={copied ? "Claim link copied" : "Copy claim link"}
-        title="Copy the link. Opening it claims this database into a Prisma account."
-        className={`flex h-full shrink-0 items-center gap-1.5 border-l border-(--studio-border) px-2.5 text-sm font-medium transition-colors hover:bg-(--studio-muted) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--studio-primary) disabled:opacity-50 ${
-          copied ? "text-(--studio-ink)" : "text-(--studio-muted-fg) hover:text-(--studio-ink)"
-        }`}
+    <span title={detail} className="flex min-w-0 items-center gap-3 px-1 whitespace-nowrap sm:gap-5">
+      <span className="sr-only">{detail}</span>
+      {/* The plan-style badge, as Console marks a workspace's plan. */}
+      <span
+        aria-hidden
+        className={`${styles.label} rounded-[4px] border border-prism-yellow-200 bg-prism-yellow-50 px-1.5 leading-[18px] text-prism-yellow-800! max-sm:hidden`}
       >
-        {copied ? <Check className="size-3.5" strokeWidth={2.5} aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-        <span className="max-sm:sr-only">{copied ? "Copied" : "Copy"}</span>
-      </button>
-      <span role="status" className="sr-only">
-        {copied ? "Claim link copied" : ""}
+        Temporary
       </span>
-    </div>
+      <span aria-hidden className="flex items-center gap-2.5 text-[13px] text-(--studio-muted-fg)">
+        <TickingClock secondsLeft={secondsLeft} />
+        Deleted in
+        {/* A value, not a control: a flat grey pill with no border or shadow,
+            so it doesn't read as a button beside New database. */}
+        <span className="ml-0.5 inline-flex h-7 items-center gap-2.5 rounded-md bg-(--studio-sidebar-active) px-3 font-mono text-[13px] text-(--studio-ink)">
+          {countdownParts(secondsLeft).map((part) => (
+            <span key={part.unit} className="inline-flex items-baseline">
+              <RollingNumber value={part.value} />
+              <span className="ml-0.5 text-(--studio-muted-fg)">{part.unit}</span>
+            </span>
+          ))}
+        </span>
+      </span>
+    </span>
   );
 };
 
@@ -259,9 +298,12 @@ const WebLayout = ({ children }: WebLayoutProps) => {
     <DatabaseProvider>
       <Suspense
         fallback={
-          <div className="w-full max-w-7xl mx-auto px-2 sm:px-8 pb-8 sm:pb-16">
-            <div className="mb-4 flex min-h-[calc(100vh-280px)] w-full flex-col items-center justify-center rounded-2xl border border-border bg-paper p-4">
-              <LoadingMark label="Loading..." />
+          <div
+            className={`w-full max-w-[96rem] mx-auto px-2 sm:px-[65px] lg:px-[49px] xl:px-[65px] py-8 sm:py-12 ${styles.workspace}`}
+            style={STUDIO_THEME}
+          >
+            <div className="flex min-h-[calc(100vh-280px)] flex-col rounded-xl border border-(--studio-border) bg-(--studio-canvas) p-1.5 sm:p-2">
+              <LoadingScreen label="Loading..." />
             </div>
           </div>
         }
