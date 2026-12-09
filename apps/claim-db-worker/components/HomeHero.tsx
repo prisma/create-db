@@ -21,8 +21,8 @@ const Code = ({ children }: { children: React.ReactNode }) => (
 // Everything is said once on the page. The hero covers: free, instant, no
 // account, card or config, browser or terminal (its two controls), and that
 // the database is temporary and can be claimed. The steps carry the rest,
-// including the 72-hour deletion in "Keep it". Step 1 has no link because
-// the controls above it are that link; it names the CLI's one requirement
+// including the 72-hour deletion in "Keep it". Step 1 links the create-db
+// docs (flags, regions, --ttl, --json) and names the CLI's one requirement
 // (Node.js 20.12+, per the create-db docs) instead of repeating the button.
 const STEPS: {
   title: string;
@@ -40,6 +40,10 @@ const STEPS: {
       </>
     ),
     short: "From a script, CI or an AI agent, in any region.",
+    link: {
+      label: "Read the create-db docs",
+      href: "https://www.prisma.io/docs/postgres/npx-create-db",
+    },
   },
   {
     title: "Build with it",
@@ -133,7 +137,7 @@ export function HomeHero() {
 
         {/* The lead: one centred column. Top padding clears the header laid
             over the panel. */}
-        <div className="relative flex flex-1 flex-col items-center justify-center px-4 pb-9 pt-24 text-center sm:px-8 sm:pb-12 sm:pt-28 lg:pb-16 lg:pt-32">
+        <div className="relative flex flex-1 flex-col items-center justify-center px-4 pb-8 pt-24 text-center sm:px-8 sm:pb-12 sm:pt-28 lg:pb-16 lg:pt-32">
           <h1 className="max-w-[18ch] text-balance text-[clamp(2.25rem,4vw,3.5rem)] leading-[1.05]">
             Get a free, instant Prisma Postgres database
           </h1>
