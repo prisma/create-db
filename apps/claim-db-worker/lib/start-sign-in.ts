@@ -1,3 +1,4 @@
+import { readAcqSource } from "@/lib/acq-source";
 import { type ClaimCallback, claimCallbackUrl } from "@/lib/claim-callback";
 
 /**
@@ -19,6 +20,9 @@ export async function startClaimSignIn(
       redirectUri: redirectUri.toString(),
       // The CLI's tags on the claim page's URL; the server keeps known values only.
       utm,
+      // Where the visitor came from before prisma.io, if a prisma.io link
+      // brought them here; the server keeps known values only.
+      source: readAcqSource(),
     }),
   });
 
