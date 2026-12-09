@@ -166,7 +166,7 @@ void main(){
         vec3 userGradient = 2.0 * sampleGradient(tRay);
         vec3 spectral = (uColorCount > 0) ? userGradient : spectralDefault;
         vec3 base = (0.05 / (0.4 + stepLen))
-                  * smoothstep(5.0, 0.0, rad)
+                  * (1.0 - smoothstep(0.0, 5.0, rad))
                   * spectral;
 
         col += base * rayPattern;
@@ -216,6 +216,10 @@ export type PrismaticBurstProps = {
   mixBlendMode?: React.CSSProperties["mixBlendMode"] | "none";
 };
 
+// A stable default, so a parent re-render doesn't look like an offset change
+// and re-upload the gradient.
+const DEFAULT_OFFSET = { x: 0, y: 0 };
+
 export default function PrismaticBurst({
   intensity = 2,
   speed = 0.5,
@@ -223,7 +227,7 @@ export default function PrismaticBurst({
   colors,
   distort = 0,
   paused = false,
-  offset = { x: 0, y: 0 },
+  offset = DEFAULT_OFFSET,
   hoverDampness = 0,
   rayCount,
   mixBlendMode = "lighten",
@@ -258,6 +262,12 @@ export default function PrismaticBurst({
       renderer = new Renderer({ dpr, alpha: false, antialias: false });
     } catch {
       // The fill is decorative; buttons remain usable without WebGL.
+      return;
+    }
+    // OGL falls back to WebGL 1 without throwing, and WebGL 1 can't compile
+    // these #version 300 es shaders: skip the burst there too.
+    if (!renderer.isWebgl2) {
+      renderer.gl.getExtension("WEBGL_lose_context")?.loseContext();
       return;
     }
     rendererRef.current = renderer;
@@ -303,6 +313,21 @@ export default function PrismaticBurst({
         uRayCount: { value: 0 },
       },
     });
+    // A failed link leaves OGL's uniform map empty and the first draw would
+    // throw, so fall back to no burst instead.
+    if (!gl.getProgramParameter(program.program, gl.LINK_STATUS)) {
+      try {
+        container.removeChild(gl.canvas);
+        gl.deleteTexture(gradientTex.texture);
+        program.remove();
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+      } catch {
+        /* ignore */
+      }
+      rendererRef.current = null;
+      gradTexRef.current = null;
+      return;
+    }
     programRef.current = program;
 
     const triangle = new Triangle(gl);

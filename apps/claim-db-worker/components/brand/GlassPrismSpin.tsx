@@ -83,6 +83,12 @@ function makeDatabase(): V3[][] {
 
 type Solid = {
   faces: V3[][];
+  /**
+   * Per face, the centre of the solid it belongs to, used to orient its
+   * normal outward. The database's discs each have their own centre: from
+   * the stack's centre, the inner caps of the outer discs would face inward.
+   */
+  centers: V3[];
   /** Which faces get the white edge stroke. */
   stroked: boolean[];
   /**
@@ -96,13 +102,24 @@ type Solid = {
 const SHAPES: Record<"pentagon" | "database", () => Solid> = {
   pentagon: () => {
     const faces = makePentagon();
-    return { faces, stroked: faces.map(() => true), wobble: false };
+    return {
+      faces,
+      centers: faces.map((): V3 => [0, 0, 0]),
+      stroked: faces.map(() => true),
+      wobble: false,
+    };
   },
   database: () => {
     const faces = makeDatabase();
     // per disc: top cap, bottom cap, then its sides
     const perDisc = 2 + DISC.sides;
-    return { faces, stroked: faces.map((_, i) => i % perDisc < 2), wobble: true };
+    const { height, gap, count } = DISC;
+    const total = count * height + (count - 1) * gap;
+    const centers = faces.map((_, i): V3 => {
+      const k = Math.floor(i / perDisc);
+      return [0, -total / 2 + k * (height + gap) + height / 2, 0];
+    });
+    return { faces, centers, stroked: faces.map((_, i) => i % perDisc < 2), wobble: true };
   },
 };
 
@@ -117,7 +134,7 @@ function tilts(theta: number, wobble: boolean) {
 
 // Rotate Ry(theta) → Rx → Rz, project with perspective, shade by how much the
 // face points at the viewer. Returns one entry per face.
-function pose(faces: V3[][], theta: number, tiltX = TILT_X, tiltZ = TILT_Z) {
+function pose(faces: V3[][], centers: V3[], theta: number, tiltX = TILT_X, tiltZ = TILT_Z) {
   const sy = Math.sin(theta);
   const cyr = Math.cos(theta);
   const sx = Math.sin(tiltX);
@@ -125,21 +142,24 @@ function pose(faces: V3[][], theta: number, tiltX = TILT_X, tiltZ = TILT_Z) {
   const sz = Math.sin(tiltZ);
   const cz = Math.cos(tiltZ);
 
-  return faces.map((verts) => {
-    const rot = verts.map(([x, y, z]): V3 => {
-      let X = x * cyr + z * sy;
-      let Z = -x * sy + z * cyr;
-      let Y = y;
-      const Y2 = Y * cx - Z * sx;
-      Z = Y * sx + Z * cx;
-      Y = Y2;
-      const X2 = X * cz - Y * sz;
-      Y = X * sz + Y * cz;
-      X = X2;
-      return [X, Y, Z];
-    });
+  const rotate = ([x, y, z]: V3): V3 => {
+    let X = x * cyr + z * sy;
+    let Z = -x * sy + z * cyr;
+    let Y = y;
+    const Y2 = Y * cx - Z * sx;
+    Z = Y * sx + Z * cx;
+    Y = Y2;
+    const X2 = X * cz - Y * sz;
+    Y = X * sz + Y * cz;
+    X = X2;
+    return [X, Y, Z];
+  };
 
-    // Newell normal, oriented outward from the solid's centre
+  return faces.map((verts, f) => {
+    const rot = verts.map(rotate);
+    const [ox, oy, oz] = rotate(centers[f]);
+
+    // Newell normal, oriented outward from the centre of the face's solid
     let nx = 0;
     let ny = 0;
     let nz = 0;
@@ -156,7 +176,7 @@ function pose(faces: V3[][], theta: number, tiltX = TILT_X, tiltZ = TILT_Z) {
       my += y1 / rot.length;
       mz += z1 / rot.length;
     }
-    if (nx * mx + ny * my + nz * mz < 0) {
+    if (nx * (mx - ox) + ny * (my - oy) + nz * (mz - oz) < 0) {
       nx = -nx;
       ny = -ny;
       nz = -nz;
@@ -191,11 +211,11 @@ export function GlassPrismSpin({
   initialAngle?: number;
   className?: string;
 }) {
-  const { faces, stroked, wobble } = useMemo(() => SHAPES[shape](), [shape]);
+  const { faces, centers, stroked, wobble } = useMemo(() => SHAPES[shape](), [shape]);
   const first = useMemo(() => {
     const t = tilts(initialAngle, wobble);
-    return pose(faces, initialAngle, t.x, t.z);
-  }, [faces, initialAngle, wobble]);
+    return pose(faces, centers, initialAngle, t.x, t.z);
+  }, [faces, centers, initialAngle, wobble]);
   const groupRef = useRef<SVGGElement>(null);
   const elapsedRef = useRef(0);
 
@@ -210,12 +230,9 @@ export function GlassPrismSpin({
 
     let raf = 0;
     let previous: number | null = null;
-    const tick = (now: number) => {
-      if (previous !== null) elapsedRef.current += now - previous;
-      previous = now;
-      const theta = initialAngle + (elapsedRef.current / 1000 / period) * Math.PI * 2;
+    const render = (theta: number) => {
       const t = tilts(theta, wobble);
-      const posed = pose(faces, theta, t.x, t.z);
+      const posed = pose(faces, centers, theta, t.x, t.z);
       posed.forEach(({ points, facing }, i) => {
         polys[i].setAttribute("points", points);
         polys[i].setAttribute("fill", fill(facing));
@@ -227,14 +244,26 @@ export function GlassPrismSpin({
           group.insertBefore(polys[i], group.children[index] ?? null);
         }
       });
+    };
+    const tick = (now: number) => {
+      if (previous !== null) elapsedRef.current += now - previous;
+      previous = now;
+      render(initialAngle + (elapsedRef.current / 1000 / period) * Math.PI * 2);
       raf = requestAnimationFrame(tick);
     };
     return observeAnimationActivity(svg, (active) => {
       cancelAnimationFrame(raf);
       previous = null;
-      if (active) raf = requestAnimationFrame(tick);
+      if (active) {
+        raf = requestAnimationFrame(tick);
+      } else if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        // Reduced motion switched on mid-spin: go back to the first pose, as a
+        // fresh load would show. Leaving the viewport only pauses.
+        elapsedRef.current = 0;
+        render(initialAngle);
+      }
     });
-  }, [faces, period, initialAngle, wobble]);
+  }, [faces, centers, period, initialAngle, wobble]);
 
   return (
     <svg

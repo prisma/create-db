@@ -17,8 +17,12 @@ export function observeAnimationActivity(
     onChange(active);
   };
 
-  const observer = new IntersectionObserver(([entry]) => {
-    inView = entry.isIntersecting;
+  // One element is observed, but a batch can hold an enter and a later exit:
+  // the last record is the current state.
+  const observer = new IntersectionObserver((entries) => {
+    const latest = entries[entries.length - 1];
+    if (!latest) return;
+    inView = latest.isIntersecting;
     update();
   });
   observer.observe(element);

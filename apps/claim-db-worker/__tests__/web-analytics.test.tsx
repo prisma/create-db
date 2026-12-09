@@ -135,5 +135,7 @@ describe("copy command analytics", () => {
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalled());
     expect(sentEvents()).toHaveLength(0);
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/to copy/));
+    // the recovery itself: the command is selected for a manual copy
+    expect(window.getSelection()?.toString()).toBe("npx create-db@latest");
   });
 });
