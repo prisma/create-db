@@ -108,7 +108,7 @@ function HomeHeader() {
             : "mt-5 h-16 max-w-[96rem] border-transparent bg-white/0 px-10 shadow-[0_1px_2px_rgba(21,21,21,0),0_8px_24px_-8px_rgba(21,21,21,0)] backdrop-blur-0 sm:mt-7 sm:h-[4.5rem] sm:px-16 lg:px-12 xl:px-16"
         }`}
       >
-        <NavContent />
+        <NavContent home />
       </div>
     </header>
   );
@@ -117,11 +117,13 @@ function HomeHeader() {
 // The site's navbar buttons (its ui/button at the default size: a 36px pill,
 // 14px semibold): Log in is the ghost variant with the spectrum sweeping
 // through its text on hover, the sign-up CTA the solid ink pill that grows
-// 4% on hover.
+// 4% on hover. On the home page the CTA is a black outline labelled "Sign
+// up", so "Create a database" stays the one solid button and the header
+// doesn't compete with it (the database itself needs no account).
 const NAV_BUTTON =
   "relative inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold outline-none transition-all focus-visible:ring-[3px] focus-visible:ring-ink/50";
 
-function NavContent() {
+function NavContent({ home = false }: { home?: boolean }) {
   return (
     <>
       <Logo />
@@ -139,9 +141,11 @@ function NavContent() {
           target="_blank"
           rel="noopener noreferrer"
           href="https://console.prisma.io/sign-up?utm_campaign=create_db&utm_source=create_db_web"
-          className={`${NAV_BUTTON} bg-ink text-paper hover:scale-[1.04] motion-reduce:hover:scale-100`}
+          className={`${NAV_BUTTON} ${
+            home ? "border border-ink bg-white text-ink" : "bg-ink text-paper"
+          } hover:scale-[1.04] motion-reduce:hover:scale-100`}
         >
-          Get Started
+          {home ? "Sign up" : "Get Started"}
         </a>
       </div>
     </>
