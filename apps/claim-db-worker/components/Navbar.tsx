@@ -117,7 +117,7 @@ function HomeHeader() {
 // The site's navbar buttons (its ui/button at the default size: a 36px pill,
 // 14px semibold): Log in is the ghost variant with the spectrum sweeping
 // through its text on hover, the sign-up CTA the solid ink pill that grows
-// 4% on hover. On the home page the CTA is a black outline labelled "Sign
+// 4% on hover. On the home page the CTA is a grey outline labelled "Sign
 // up", so "Create a database" stays the one solid button and the header
 // doesn't compete with it (the database itself needs no account).
 const NAV_BUTTON =
@@ -142,7 +142,9 @@ function NavContent({ home = false }: { home?: boolean }) {
           rel="noopener noreferrer"
           href="https://console.prisma.io/sign-up?utm_campaign=create_db&utm_source=create_db_web"
           className={`${NAV_BUTTON} ${
-            home ? "border border-ink bg-white text-ink" : "bg-ink text-paper"
+            home
+              ? "border border-black/20 bg-white/50 text-ink backdrop-blur-sm"
+              : "bg-ink text-paper"
           } hover:scale-[1.04] motion-reduce:hover:scale-100`}
         >
           {home ? "Sign up" : "Get Started"}
