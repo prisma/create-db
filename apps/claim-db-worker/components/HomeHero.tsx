@@ -122,7 +122,7 @@ export function HomeHero() {
 
         {/* The lead: one centred column. Top padding clears the header laid
             over the panel. */}
-        <div className="relative flex flex-1 flex-col items-center justify-center px-4 pb-6 pt-24 text-center sm:px-8 sm:pb-12 sm:pt-28 lg:pb-16 lg:pt-32">
+        <div className="relative flex flex-1 flex-col items-center justify-center px-4 pb-9 pt-24 text-center sm:px-8 sm:pb-12 sm:pt-28 lg:pb-16 lg:pt-32">
           <h1 className="max-w-[18ch] text-balance text-[clamp(2.25rem,4vw,3.5rem)] leading-[1.05]">
             Get a free, instant Prisma Postgres database
           </h1>

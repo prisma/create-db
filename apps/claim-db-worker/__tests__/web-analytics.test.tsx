@@ -121,6 +121,7 @@ describe("copy command analytics", () => {
       event: COMMAND_COPIED_EVENT,
       properties: { distinct_id: "browser-abc" },
     });
+    expect(screen.getByRole("status")).toHaveTextContent("Copied");
   });
 
   it("reports nothing when the copy failed", async () => {
@@ -131,9 +132,8 @@ describe("copy command analytics", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
 
-    await waitFor(() =>
-      expect(navigator.clipboard.writeText).toHaveBeenCalled()
-    );
+    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalled());
     expect(sentEvents()).toHaveLength(0);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/to copy/));
   });
 });

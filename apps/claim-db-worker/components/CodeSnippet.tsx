@@ -1,22 +1,53 @@
 "use client";
 
-import { Copy } from "lucide-react";
-import { customToast } from "@/lib/custom-toast";
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { sendAnalyticsEvent } from "@/lib/analytics-client";
 
 export const COMMAND_COPIED_EVENT = "create_db:command_copied";
 
+const COMMAND = "npx create-db@latest";
+
+const shortcut = () =>
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
+    ? "\u2318C"
+    : "Ctrl+C";
+
 export function CodeSnippet({ className = "max-sm:w-full" }: { className?: string }) {
+  // The result under the pill: "copied" after a copy, "manual" when the
+  // browser blocks the clipboard and the command is selected instead. It
+  // keeps its text while fading out, so only `visible` resets.
+  const [result, setResult] = useState<"copied" | "manual" | null>(null);
+  const [visible, setVisible] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const show = (next: "copied" | "manual") => {
+    setResult(next);
+    setVisible(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setVisible(false), next === "copied" ? 2000 : 4000);
+  };
+
   const handleCopy = async () => {
-    const command = "npx create-db@latest";
     try {
-      await navigator.clipboard.writeText(command);
-      customToast("success", "Copied to clipboard");
+      await navigator.clipboard.writeText(COMMAND);
+      show("copied");
       // Same anonymous browser id as the page view, so a copy can be counted
       // per landing URL. The command is fixed text; nothing else is sent.
       void sendAnalyticsEvent(COMMAND_COPIED_EVENT);
     } catch {
-      customToast("error", "Failed to copy to clipboard");
+      // Clipboard blocked: select the command so it can be copied by hand.
+      const text = document.getElementById("create-db-command");
+      const selection = window.getSelection();
+      if (text && selection) {
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      show("manual");
     }
   };
 
@@ -26,7 +57,9 @@ export function CodeSnippet({ className = "max-sm:w-full" }: { className?: strin
   // highlight and a soft shadow beneath. It never moves on hover; the same
   // tight ink glow comes up around it, fainter than on the ink button so the
   // white pill doesn't turn grey. On press it gives slightly. Same
-  // 57.5px height as the Create button. The whole pill copies.
+  // 57.5px height as the Create button. The whole pill copies, and the
+  // result shows as plain text just under the pill (positioned outside the
+  // flow, so nothing moves).
   return (
     <button
       type="button"
@@ -45,6 +78,21 @@ export function CodeSnippet({ className = "max-sm:w-full" }: { className?: strin
         aria-hidden
         className="ml-1 size-[18px] text-muted-foreground transition-colors group-hover:text-ink"
       />
+      <span
+        role="status"
+        className={`pointer-events-none absolute left-1/2 top-[calc(100%+0.5rem)] inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap font-sans text-sm font-medium leading-none text-ink transition-opacity duration-200 motion-reduce:transition-none ${
+          visible ? "opacity-100" : "opacity-0"
+        }`}
+      >
+        {result === "copied" ? (
+          <>
+            <Check aria-hidden className="size-4" strokeWidth={2.5} />
+            Copied
+          </>
+        ) : result === "manual" ? (
+          `Press ${shortcut()} to copy`
+        ) : null}
+      </span>
     </button>
   );
 }
