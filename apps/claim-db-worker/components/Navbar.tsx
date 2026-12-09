@@ -166,7 +166,7 @@ function ClaimSplitButton({
           hovering.current = false;
           schedule(false, CLOSE_DELAY);
         }}
-        className="invisible absolute right-0 top-[calc(100%+10px)] z-30 w-72 max-w-[calc(100vw-1.5rem)] origin-top-right translate-y-1 scale-[0.98] cursor-auto rounded-xl border border-black/[0.08] bg-white p-3 text-left text-xs leading-snug text-muted-foreground opacity-0 shadow-[0_1px_2px_rgba(21,21,21,0.06),0_12px_32px_-12px_rgba(21,21,21,0.3)] transition-[opacity,transform,visibility] duration-150 ease-out before:absolute before:inset-x-0 before:-top-3 before:h-3 before:content-[''] data-[open=true]:visible data-[open=true]:translate-y-0 data-[open=true]:scale-100 data-[open=true]:opacity-100 motion-reduce:translate-y-0 motion-reduce:scale-100 motion-reduce:transition-opacity"
+        className="invisible absolute right-0 top-[calc(100%+10px)] z-30 w-72 max-w-[calc(100vw-3.25rem)] origin-top-right translate-y-1 scale-[0.98] cursor-auto rounded-xl border border-black/[0.08] bg-white p-3 text-left text-xs leading-snug text-muted-foreground opacity-0 shadow-[0_1px_2px_rgba(21,21,21,0.06),0_12px_32px_-12px_rgba(21,21,21,0.3)] transition-[opacity,transform,visibility] duration-150 ease-out before:absolute before:inset-x-0 before:-top-3 before:h-3 before:content-[''] data-[open=true]:visible data-[open=true]:translate-y-0 data-[open=true]:scale-100 data-[open=true]:opacity-100 motion-reduce:translate-y-0 motion-reduce:scale-100 motion-reduce:transition-opacity"
       >
         {/* Caret, under the copy icon. */}
         <span
