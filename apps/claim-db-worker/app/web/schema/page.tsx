@@ -269,6 +269,7 @@ export default function SchemaPage() {
       if (result.requiresForceReset) {
         // The database changed since the user confirmed; show the new list.
         setDataLoss(result.dataLoss ?? []);
+        setOutput({ kind: "idle", text: "Push paused: it would delete data. Confirm or cancel." });
         return;
       }
       setSyncedSchema(pendingSchema);
@@ -376,7 +377,8 @@ export default function SchemaPage() {
               <span className="font-medium text-(--studio-ink)">No models yet.</span> Write one
               below, or start from an example you can edit before pushing.
             </p>
-            <div className="flex items-center gap-1.5">
+            {/* Wraps: side by side, the two are wider than a phone. */}
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
