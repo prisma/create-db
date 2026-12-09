@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useState, useEffect } fr
 import { useRouter } from "next/navigation";
 import { cookieUtils } from "@/lib/utils";
 import { sendAnalyticsEvent } from "@/lib/analytics-client";
+import { acqSourceProperties, readAcqSource } from "@/lib/acq-source";
 import { useDropContext } from "../contexts/DropContext";
 
 const DB_KEY = "temp_db_info";
@@ -132,6 +133,7 @@ export const DatabaseProvider = ({ children }: DatabaseProviderProps) => {
         if (newDbInfo.projectId) {
           void sendAnalyticsEvent(WEB_DATABASE_CREATED_EVENT, {
             "project-id": newDbInfo.projectId,
+            ...acqSourceProperties(readAcqSource()),
           });
         }
       }
