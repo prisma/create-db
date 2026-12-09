@@ -19,24 +19,26 @@ const inter = Inter({
   variable: "--font-inter",
 });
 
+// One description for search and link previews; the preview title matches
+// the home page headline.
+const DESCRIPTION =
+  "Create a temporary Postgres database in seconds, in your browser or with npx create-db. No account, card or config. Claim it to keep it for free.";
+
 export const metadata: Metadata = {
   metadataBase: new URL("https://create-db.prisma.io/"),
-  title: "Prisma Postgres Create DB",
-  description:
-    "Get a temporary Prisma Postgres database instantly. No account or config needed. Just run npx create-db.",
+  title: "Free, instant Prisma Postgres database | Create DB",
+  description: DESCRIPTION,
   openGraph: {
-    title: "Want a free, instant Prisma Postgres database?",
-    description:
-      "Get a temporary Prisma Postgres database instantly. No account or config needed. Just run npx create-db.",
+    title: "Get a free, instant Prisma Postgres database",
+    description: DESCRIPTION,
     images: ["/og-card.png"],
     type: "website",
     url: "https://create-db.prisma.io/",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Want a free, instant Prisma Postgres database?",
-    description:
-      "Get a temporary Prisma Postgres database instantly. No account or config needed. Just run npx create-db.",
+    title: "Get a free, instant Prisma Postgres database",
+    description: DESCRIPTION,
     images: ["/og-card.png"],
   },
 };
