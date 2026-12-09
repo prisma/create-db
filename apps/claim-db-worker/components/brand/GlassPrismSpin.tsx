@@ -251,18 +251,27 @@ export function GlassPrismSpin({
       render(initialAngle + (elapsedRef.current / 1000 / period) * Math.PI * 2);
       raf = requestAnimationFrame(tick);
     };
-    return observeAnimationActivity(svg, (active) => {
+    const stopActivity = observeAnimationActivity(svg, (active) => {
       cancelAnimationFrame(raf);
       previous = null;
-      if (active) {
-        raf = requestAnimationFrame(tick);
-      } else if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        // Reduced motion switched on mid-spin: go back to the first pose, as a
-        // fresh load would show. Leaving the viewport only pauses.
-        elapsedRef.current = 0;
-        render(initialAngle);
-      }
+      if (active) raf = requestAnimationFrame(tick);
     });
+    // Reduced motion switched on (even while off-screen or in a hidden tab):
+    // go back to the first pose, as a fresh load would show. Leaving the
+    // viewport only pauses.
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onMotionChange = () => {
+      if (!media.matches) return;
+      cancelAnimationFrame(raf);
+      previous = null;
+      elapsedRef.current = 0;
+      render(initialAngle);
+    };
+    media.addEventListener("change", onMotionChange);
+    return () => {
+      stopActivity();
+      media.removeEventListener("change", onMotionChange);
+    };
   }, [faces, centers, period, initialAngle, wobble]);
 
   return (
