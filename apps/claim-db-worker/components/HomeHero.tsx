@@ -49,8 +49,8 @@ const STEPS: {
     title: "Keep it",
     description: (
       <>
-        Unclaimed databases are deleted after <Window />. Claim it to move it into your Prisma
-        account, data included.
+        Unclaimed databases are deleted after <Window />, data included. Claim it to keep it on the
+        Free plan: 2 GB and 200,000 operations a month, no card.
       </>
     ),
     short: (
