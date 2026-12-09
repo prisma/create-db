@@ -71,7 +71,7 @@ export default function StudioClient({ connectionString }: { connectionString: s
   }, [connectionString]);
 
   return (
-    <div className="w-full h-full overflow-hidden rounded-2xl rounded-tl-none border border-border bg-white">
+    <div className="w-full h-full overflow-hidden rounded-xl rounded-tl-none border border-(--studio-border) bg-white">
       <div className="w-full h-full">
         <Studio theme={customTheme} adapter={adapter} />
       </div>

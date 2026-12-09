@@ -10,6 +10,7 @@ import LoadingScreen from "@/components/LoadingScreen";
 import { LoadingMark, Mascot } from "@/components/brand/Brand";
 import { PrismButton, PrismButtonOutline } from "@/components/brand/PrismButton";
 import { DatabaseProvider, useDatabase } from "./DatabaseContext";
+import { STUDIO_THEME } from "./studio-theme";
 
 interface WebLayoutProps {
   children: React.ReactNode;
@@ -86,12 +87,14 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
 
   return (
     <>
-      <div className="w-full max-w-7xl mx-auto px-2 sm:px-8 py-8 sm:py-12">
+      <div className="w-full max-w-7xl mx-auto px-2 sm:px-8 py-8 sm:py-12" style={STUDIO_THEME}>
         <div className="flex-1 min-h-[calc(100vh-280px)]">
           <div className="w-full h-full">
-            <div className="flex flex-col md:flex-row-reverse justify-between">
-              <div className="flex lg:hidden flex-row gap-1 mb-4 lg:mb-0 lg:justify-end lg:items-center">
-                <PrismButton size="sm" fullWidth className="flex-1" onClick={handleClaimDatabase}>
+            {/* Below lg the actions get their own row above the tabs (right
+                aligned from md); sharing a row pushed the tabs off screen. */}
+            <div className="flex flex-col justify-between">
+              <div className="flex lg:hidden flex-row gap-1 mb-4 md:justify-end md:items-center">
+                <PrismButton size="sm" fullWidth className="flex-1 md:w-auto md:flex-none" onClick={handleClaimDatabase}>
                   Claim database
                 </PrismButton>
                 <button
@@ -239,24 +242,17 @@ const TabHeader = ({
 
   return (
     <button
-      className={`relative flex-1 px-3 py-2.5 rounded-t-xl border border-b-0 flex justify-center items-center gap-2 transition-colors whitespace-nowrap min-w-0 overflow-hidden ${
+      className={`relative flex-1 px-3 py-2.5 rounded-t-xl border border-b-0 flex justify-center items-center gap-2 transition-colors whitespace-nowrap min-w-0 overflow-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--studio-primary) ${
         isActive
-          ? "bg-paper border-border text-ink"
-          : "bg-white border-transparent text-muted-foreground hover:text-ink hover:bg-black/[0.03]"
+          ? "bg-white border-(--studio-border) text-(--studio-ink)"
+          : "bg-transparent border-transparent text-(--studio-muted-fg) hover:text-(--studio-ink) hover:bg-(--studio-muted)"
       }`}
       aria-current={isActive ? "page" : undefined}
       onClick={() => onTabChange(tabName)}
     >
-      {/* The prism bands mark where you are. */}
+      {/* An ink bar marks where you are, as in Studio (see studio-theme.ts). */}
       {isActive && (
-        <span
-          aria-hidden
-          className="absolute inset-x-0 top-0 h-[3px]"
-          style={{
-            background:
-              "linear-gradient(to right, var(--color-prism-cyan-400) 0% 33%, var(--color-prism-yellow-300) 33% 66%, var(--color-prism-red-500) 66% 100%)",
-          }}
-        />
+        <span aria-hidden className="absolute inset-x-0 top-0 h-0.5 bg-(--studio-primary)" />
       )}
       <div className="text-center justify-center text-sm leading-tight flex-shrink-0">
         {getIcon()}

@@ -224,7 +224,7 @@ export default function SchemaPage() {
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-200px)] lg:flex-row bg-paper border border-border rounded-2xl rounded-tl-none p-2 gap-2">
+    <div className="flex flex-col h-[calc(100vh-200px)] lg:flex-row bg-white border border-(--studio-border) rounded-xl rounded-tl-none p-2 gap-2">
       {/* Sidebar - responsive layout */}
       <SidebarActions
         onPush={handlePushToDb}

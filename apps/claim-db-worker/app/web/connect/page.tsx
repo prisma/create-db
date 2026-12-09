@@ -1,257 +1,381 @@
 "use client";
 
-import { Check, Copy, Eye, EyeClosed, Lightbulb, Zap } from "lucide-react";
-import React, { useState } from "react";
+import { ArrowRight, Check, Copy, Eye, EyeOff, KeyRound } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
 import { useDatabase } from "../DatabaseContext";
 import { customToast } from "@/lib/custom-toast";
 
-const InlineCode = ({ children }: { children: React.ReactNode }) => (
-  <code className="bg-white border border-border px-1 py-0.5 sm:px-1.5 sm:py-0.5 rounded font-mono text-ink text-xs sm:text-sm">
-    {children}
-  </code>
-);
+// The connect tab: the connection string first, because every visitor needs
+// it, then the setup for their stack. Colours come from Prisma Studio (see
+// ../studio-theme.ts). Prisma ORM is the default; "Any
+// Postgres client" covers everyone else (psql, node-postgres).
 
-const StepNumber = ({ number }: { number: number }) => (
-  <div className="flex-shrink-0 w-6 h-6 sm:w-8 sm:h-8 bg-white border border-border rounded-full flex items-center justify-center font-mono text-ink text-xs sm:text-sm">
-    {number}
-  </div>
-);
+const MASK = "••••••••";
 
-type BuildStep = {
+/** Hides the user and password, keeping the scheme, host and options. */
+const maskCredentials = (url: string) => url.replace(/^([a-z+]+:\/\/)[^@/]+@/i, `$1${MASK}@`);
+
+const PLACEHOLDER = "<your-connection-string>";
+
+type Setup = "prisma" | "client";
+
+type Step = {
   title: string;
-  content: React.ReactNode;
-  code?: string;
+  description?: React.ReactNode;
+  blocks: { code: string; label?: string }[];
 };
 
-const buildSteps: BuildStep[] = [
-  {
-    title: "Install Dependencies",
-    content: null,
-    code: `npm pkg set type=module
+const Code = ({ children }: { children: React.ReactNode }) => (
+  <code className="font-mono text-[0.9em] text-(--studio-fg)">{children}</code>
+);
+
+const ENV_BLOCK = { label: ".env", code: `DATABASE_URL="${PLACEHOLDER}"` };
+
+const STEPS: Record<Setup, Step[]> = {
+  prisma: [
+    {
+      title: "Install Prisma",
+      blocks: [
+        {
+          code: `npm pkg set type=module
 npm install @prisma/orm-postgres dotenv
 npm install prisma @prisma/cli-engine @types/node --save-dev`,
-  },
-  {
-    title: "Initialize Prisma",
-    content: null,
-    code: "npx prisma orm init --target postgres --authoring psl --skip-install",
-  },
-  {
-    title: "Set connection string in .env",
-    content: null,
-    code: 'DATABASE_URL="<your-connection-string>"',
-  },
-  {
-    title: "Pull the database schema",
-    content: null,
-    code: "npx prisma contract infer",
-  },
-  {
-    title: "Emit the contract",
-    content: null,
-    code: "npx prisma contract emit",
-  },
-  {
-    title: "Start querying",
-    content: <span>Import the client from src/prisma/db.ts</span>,
-    code: `import { db } from "./src/prisma/db";
+        },
+      ],
+    },
+    {
+      title: "Initialize Prisma and add your connection string",
+      blocks: [
+        { code: "npx prisma orm init --target postgres --authoring psl --skip-install" },
+        ENV_BLOCK,
+      ],
+    },
+    {
+      title: "Pull the schema from your database",
+      blocks: [
+        {
+          code: `npx prisma contract infer
+npx prisma contract emit`,
+        },
+      ],
+    },
+    {
+      title: "Start querying",
+      description: (
+        <>
+          Import the client from <Code>src/prisma/db.ts</Code>.
+        </>
+      ),
+      blocks: [
+        {
+          code: `import { db } from "./src/prisma/db";
 
 // Each model in your schema is on db.orm.public, for example:
 const users = await db.orm.public.User.all();`,
-  },
-];
+        },
+      ],
+    },
+  ],
+  client: [
+    {
+      title: "Add your connection string",
+      blocks: [ENV_BLOCK],
+    },
+    {
+      title: "Connect with psql",
+      blocks: [{ code: `psql "${PLACEHOLDER}"` }],
+    },
+    {
+      title: "Or query from Node.js with node-postgres",
+      blocks: [
+        { code: "npm install pg" },
+        {
+          code: `import pg from "pg";
 
-const StepItem = ({
-  number,
-  title,
-  content,
-  code,
-  showPassword,
-  connectionString,
-}: {
-  number: number;
-  title: string;
-  content: React.ReactNode;
-  code?: string;
-  showPassword: boolean;
-  connectionString: string;
-}) => {
-  const displayCode = (() => {
-    if (!code) return "";
+const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+await client.connect();
 
-    let processedConnectionString = connectionString;
-    if (!showPassword) {
-      processedConnectionString = connectionString.replace(/./g, "•");
-    }
-
-    return code.replace("<your-connection-string>", processedConnectionString);
-  })();
-
-  return (
-    <div className="flex items-start gap-2 sm:gap-4 w-full">
-      <StepNumber number={number} />
-      <div className="leading-relaxed text-sm sm:text-base text-muted-foreground overflow-x-auto min-h-16">
-        <span className="text-ink font-semibold">{title}</span>
-        {content && <div className="mt-1">{content}</div>}
-        {code && (
-          <div className="mt-2">
-            <pre className="bg-white p-3 rounded-xl border border-border overflow-x-auto">
-              <code className="font-mono text-sm text-ink whitespace-pre">{displayCode}</code>
-            </pre>
-          </div>
-        )}
-      </div>
-    </div>
-  );
+const { rows } = await client.query("select now()");`,
+        },
+      ],
+    },
+  ],
 };
 
-export default function ConnectPage() {
-  const { dbInfo } = useDatabase();
-  const [copiedDirect, setCopiedDirect] = useState(false);
-  const [copiedAccel, setCopiedAccel] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
+const SETUPS: { id: Setup; label: string; short: string }[] = [
+  { id: "prisma", label: "Prisma ORM", short: "Prisma ORM" },
+  { id: "client", label: "Any Postgres client", short: "Any client" },
+];
 
-  const connectionString = dbInfo.directConnectionString;
+/** Copies text; on success flips `copied` for 2 s. */
+function useCopy() {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
 
-  const handleCopyConnectionString = async (
-    copyString: string,
-    setCopied: (copied: boolean) => void
-  ) => {
+  const copy = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(copyString);
+      await navigator.clipboard.writeText(text);
       setCopied(true);
-      customToast("success", "Connection string copied to clipboard");
-      setTimeout(() => setCopied(false), 2000);
-    } catch (error) {
-      console.error("Failed to copy:", error);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      customToast("error", "Couldn't copy. Show the string and copy it by hand.");
     }
   };
 
+  return { copied, copy };
+}
+
+function CodeBlock({
+  code,
+  label,
+  connectionString,
+  revealed,
+}: {
+  code: string;
+  label?: string;
+  connectionString: string;
+  revealed: boolean;
+}) {
+  const { copied, copy } = useCopy();
+  // What's on screen hides the credentials until "Show"; the copy always
+  // carries the real string, so the block works without revealing it.
+  const shown = code.replace(
+    PLACEHOLDER,
+    revealed ? connectionString : maskCredentials(connectionString)
+  );
+  const real = code.replace(PLACEHOLDER, connectionString);
+
   return (
-    <div className="bg-paper rounded-2xl rounded-tl-none p-4 sm:p-6 border border-border flex flex-col h-full min-h-[calc(100vh-200px)]">
-      {/* Connection type toggle */}
-      {/* <div className="flex flex-col sm:flex-row rounded-md p-1 w-full mb-3 gap-2">
-        {(["prisma", "direct"] as const).map((type) => (
-          <button
-            key={type}
-            className={`flex-1 px-3 py-2 sm:py-1 text-sm rounded-md transition-colors font-medium border ${
-              connectionType === type
-                ? "text-ink border-border bg-white"
-                : "text-muted-foreground hover:text-ink border-transparent hover:bg-black/[0.03]"
-            }`}
-            onClick={() => setConnectionType(type)}
-          >
-            {type === "prisma" ? "With Prisma ORM" : "With any other tool"}
-          </button>
-        ))}
-      </div> */}
-
-      {/* Connection string input */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 mb-6">
-        <div className="bg-white rounded-full font-mono text-sm flex-1 min-h-[48px] sm:h-12 border border-border min-w-0 flex items-center px-2">
-          <input
-            type={showPassword ? "text" : "password"}
-            value={connectionString || "Loading connection string..."}
-            readOnly
-            className="bg-transparent p-3 text-ink text-sm flex-1 outline-none font-mono w-full"
-            style={
-              {
-                WebkitTextSecurity: showPassword ? "none" : "disc",
-              } as React.CSSProperties
-            }
-          />
+    <div className="min-w-0 rounded-md border border-(--studio-border) bg-(--studio-canvas)">
+      {label ? (
+        <div className="border-b border-(--studio-border) px-3.5 py-1.5 font-mono text-xs text-(--studio-fg)">
+          {label}
         </div>
-        <div className="flex gap-2">
-          <button
-            className="flex items-center justify-center w-12 h-12 bg-white border border-border rounded-full transition-colors text-muted-foreground hover:text-ink hover:border-black/20"
-            onClick={() => setShowPassword(!showPassword)}
-            title={
-              showPassword ? "Hide connection string" : "Show connection string"
-            }
-          >
-            {showPassword ? (
-              <Eye className="h-5 w-5" />
-            ) : (
-              <EyeClosed className="h-5 w-5" />
-            )}
-          </button>
-          <button
-            className={`flex items-center justify-center w-12 h-12 bg-white border rounded-full transition-colors ${
-              copiedDirect
-                ? "text-prism-cyan-700 border-prism-cyan-400"
-                : "border-border text-muted-foreground hover:text-ink hover:border-black/20"
-            }`}
-            onClick={() =>
-              handleCopyConnectionString(
-                dbInfo.directConnectionString,
-                setCopiedDirect
-              )
-            }
-            title="Copy connection string"
-            disabled={!connectionString}
-          >
-            {copiedDirect ? (
-              <Check className="h-5 w-5" />
-            ) : (
-              <Copy className="h-5 w-5" />
-            )}
-          </button>
-          <button
-            className={`flex items-center justify-center w-12 h-12 bg-white border rounded-full transition-colors ${
-              copiedAccel
-                ? "text-prism-cyan-700 border-prism-cyan-400"
-                : "border-border text-muted-foreground hover:text-ink hover:border-black/20"
-            }`}
-            onClick={() =>
-              handleCopyConnectionString(
-                dbInfo.connectionString,
-                setCopiedAccel
-              )
-            }
-            title="Copy accelerate connection string"
-            disabled={!connectionString}
-          >
-            {copiedAccel ? (
-              <Check className="h-5 w-5" />
-            ) : (
-              <Zap className="h-5 w-5" />
-            )}
-          </button>
-        </div>
+      ) : null}
+      {/* The button sits in its own column, so long lines scroll beside it
+          rather than under it. */}
+      <div className="flex items-start">
+        <pre className="min-w-0 flex-1 overflow-x-auto py-3 pl-3.5 pr-2 text-[13px] leading-relaxed sm:text-sm">
+          <code className="whitespace-pre font-mono text-(--studio-fg)">{shown}</code>
+        </pre>
+        <button
+          type="button"
+          onClick={() => copy(real)}
+          aria-label={copied ? "Copied" : "Copy"}
+          title={copied ? "Copied" : "Copy"}
+          className={`m-2 flex size-8 shrink-0 items-center justify-center rounded-[3px] border bg-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--studio-primary) ${
+            copied
+              ? "border-(--studio-primary) text-(--studio-primary)"
+              : "border-(--studio-border) text-(--studio-muted-fg) hover:text-(--studio-fg)"
+          }`}
+        >
+          {copied ? (
+            <Check className="size-4" strokeWidth={2.5} aria-hidden />
+          ) : (
+            <Copy className="size-4" aria-hidden />
+          )}
+        </button>
       </div>
+    </div>
+  );
+}
 
-      <div className="flex-1 flex flex-col">
-        <div className="space-y-6">
-          <h3 className="text-xl mb-4">
-            Connect with Prisma ORM
-          </h3>
-          <div className="space-y-4">
-            {buildSteps.map((step, index) => (
-              <StepItem
-                key={index}
-                number={index + 1}
-                title={step.title}
-                content={step.content}
-                code={step.code}
-                showPassword={showPassword}
-                connectionString={connectionString || ""}
-              />
-            ))}
+function SetupSwitch({ value, onChange }: { value: Setup; onChange: (next: Setup) => void }) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const onKeyDown = (event: React.KeyboardEvent, index: number) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    const next = (index + (event.key === "ArrowRight" ? 1 : -1) + SETUPS.length) % SETUPS.length;
+    onChange(SETUPS[next].id);
+    refs.current[next]?.focus();
+  };
+
+  return (
+    <div
+      role="tablist"
+      aria-label="How you connect"
+      className="flex w-full rounded-md border border-(--studio-border) bg-(--studio-muted) p-1 sm:inline-flex sm:w-auto"
+    >
+      {SETUPS.map((setup, i) => {
+        const active = setup.id === value;
+        return (
+          <button
+            key={setup.id}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+            type="button"
+            role="tab"
+            id={`setup-tab-${setup.id}`}
+            aria-selected={active}
+            aria-controls="setup-panel"
+            tabIndex={active ? 0 : -1}
+            onClick={() => onChange(setup.id)}
+            onKeyDown={(e) => onKeyDown(e, i)}
+            className={`flex-1 whitespace-nowrap rounded-[3px] px-3.5 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--studio-primary) sm:flex-none ${
+              active
+                ? "bg-white text-(--studio-ink) shadow-[0_1px_2px_rgba(21,21,21,0.08)]"
+                : "text-(--studio-muted-fg) hover:text-(--studio-fg)"
+            }`}
+          >
+            <span className="sm:hidden">{setup.short}</span>
+            <span className="hidden sm:inline">{setup.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export default function ConnectPage() {
+  const { dbInfo } = useDatabase();
+  const [revealed, setRevealed] = useState(false);
+  const [setup, setSetup] = useState<Setup>("prisma");
+  const { copied, copy } = useCopy();
+
+  const connectionString = dbInfo.directConnectionString;
+  const ready = Boolean(connectionString);
+  const steps = STEPS[setup];
+
+  return (
+    <div className="flex h-full min-h-[calc(100vh-200px)] flex-col rounded-xl rounded-tl-none border border-(--studio-border) bg-white p-5 text-(--studio-fg) sm:p-8 lg:p-10">
+      {/* The connection string */}
+      <section aria-labelledby="connection-string">
+        <h1 id="connection-string" className="text-2xl leading-tight text-(--studio-ink) sm:text-[1.75rem]">
+          Your connection string
+        </h1>
+        <p className="mt-2 max-w-[60ch] text-pretty text-[0.9375rem] leading-relaxed text-(--studio-muted-fg)">
+          Put it in your app&apos;s <Code>.env</Code> as <Code>DATABASE_URL</Code>. It works with
+          any Postgres client or ORM.
+        </p>
+
+        <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:rounded-md sm:border sm:border-(--studio-border) sm:bg-(--studio-canvas) sm:p-1.5 sm:pl-3.5">
+          <div className="min-w-0 flex-1 rounded-md border border-(--studio-border) bg-(--studio-canvas) px-3.5 py-3 sm:border-0 sm:bg-transparent sm:p-0">
+            <code
+              aria-label={revealed ? "Connection string" : "Connection string, user and password hidden"}
+              className={`block font-mono text-[13px] text-(--studio-fg) sm:text-sm ${
+                revealed ? "break-all" : "truncate"
+              }`}
+            >
+              {ready
+                ? revealed
+                  ? connectionString
+                  : maskCredentials(connectionString)
+                : "Loading connection string..."}
+            </code>
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <button
+              type="button"
+              onClick={() => setRevealed((r) => !r)}
+              disabled={!ready}
+              aria-pressed={revealed}
+              className="flex h-9 items-center justify-center gap-2 rounded-md border border-(--studio-border) bg-white px-3.5 text-sm font-semibold text-(--studio-fg) transition-colors hover:bg-(--studio-muted) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--studio-primary) disabled:opacity-50"
+            >
+              {revealed ? (
+                <EyeOff className="size-4" aria-hidden />
+              ) : (
+                <Eye className="size-4" aria-hidden />
+              )}
+              {revealed ? "Hide" : "Show"}
+            </button>
+            <button
+              type="button"
+              onClick={() => copy(connectionString)}
+              disabled={!ready}
+              className="flex h-9 min-w-[6.5rem] flex-1 items-center justify-center gap-2 rounded-md bg-(--studio-primary) px-4 text-sm font-semibold text-(--studio-primary-fg) transition-colors hover:bg-(--studio-primary-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--studio-primary) disabled:opacity-50 sm:flex-none"
+            >
+              {copied ? (
+                <Check className="size-4" strokeWidth={2.5} aria-hidden />
+              ) : (
+                <Copy className="size-4" aria-hidden />
+              )}
+              {copied ? "Copied" : "Copy"}
+            </button>
+            <span role="status" className="sr-only">
+              {copied ? "Connection string copied" : ""}
+            </span>
           </div>
         </div>
 
-        <div className="mt-auto pt-6">
-          <div className="p-3 bg-prism-cyan-50 border border-prism-cyan-200 rounded-xl">
-            <p className="text-xs sm:text-sm text-prism-cyan-900">
-              <Lightbulb className="w-4 h-4 mr-1 inline-block text-prism-cyan-700" />
-              <strong>Tip:</strong> To create a DB on the fly from any terminal,
-              use{" "}
-              <InlineCode>
-                npx create-db<span className="text-muted-foreground">@latest</span>
-              </InlineCode>
-            </p>
-          </div>
+        <p className="mt-3 flex items-start gap-2 text-sm leading-relaxed text-(--studio-muted-fg)">
+          <KeyRound className="mt-0.5 size-4 shrink-0 text-prism-yellow-600" aria-hidden />
+          <span>
+            <strong className="font-semibold text-(--studio-ink)">Treat it like a password.</strong>{" "}
+            Anyone with it can read and change your data. Keep it in <Code>.env</Code> and out of
+            git.
+          </span>
+        </p>
+      </section>
+
+      {/* The setup for the visitor's stack */}
+      <section aria-labelledby="setup" className="mt-10 sm:mt-12">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h2 id="setup" className="text-xl leading-tight text-(--studio-ink)">
+            Set up your app
+          </h2>
+          <SetupSwitch value={setup} onChange={setSetup} />
         </div>
+
+        <ol
+          id="setup-panel"
+          role="tabpanel"
+          aria-labelledby={`setup-tab-${setup}`}
+          className="mt-4 divide-y divide-(--studio-border) border-t border-(--studio-border)"
+        >
+          {steps.map((step, i) => (
+            <li key={`${setup}-${step.title}`} className="py-5">
+              <h3 className="flex gap-3 text-base leading-6 text-(--studio-ink) sm:gap-5">
+                <span aria-hidden className="w-5 shrink-0 tabular-nums text-(--studio-muted-fg)">
+                  {i + 1}
+                </span>
+                <span className="sr-only">Step {i + 1}: </span>
+                {step.title}
+              </h3>
+              {/* Code is indented under the title from sm up; on phones it
+                  takes the full width. */}
+              <div className="min-w-0 sm:pl-10">
+                {step.description ? (
+                  <p className="mt-1 pl-8 text-sm text-(--studio-muted-fg) sm:pl-0">
+                    {step.description}
+                  </p>
+                ) : null}
+                <div className="mt-3 space-y-2">
+                  {step.blocks.map((block) => (
+                    <CodeBlock
+                      key={block.code}
+                      code={block.code}
+                      label={block.label}
+                      connectionString={connectionString}
+                      revealed={revealed}
+                    />
+                  ))}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-(--studio-border) pt-5">
+        <p className="text-sm text-(--studio-muted-fg)">
+          Drivers, frameworks and connection options are in the docs.
+        </p>
+        <a
+          href="https://www.prisma.io/docs/postgres"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="group flex items-center gap-1.5 rounded-sm text-sm font-semibold text-(--studio-ink) underline decoration-(--studio-border) underline-offset-4 hover:decoration-(--studio-ink) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--studio-primary)"
+        >
+          Read the Prisma Postgres docs
+          <ArrowRight
+            className="size-4 transition-transform duration-300 group-hover:translate-x-1 motion-reduce:transition-none"
+            aria-hidden
+          />
+        </a>
       </div>
     </div>
   );
