@@ -71,6 +71,7 @@ describe("create_db:database_created", () => {
       region: "eu-central-1",
       utm_source: "create-db",
       "project-id": "proj_1",
+      "claim-message-variant": "a",
       "cli-version": PACKAGE_VERSION,
       platform: process.platform,
       "has-json-flag": true,

@@ -1,0 +1,26 @@
+/**
+ * Claim message test (WTP E6, December 2026): which wording a database's
+ * claim message uses. The variant is a pure function of the project id, so
+ * the claim worker computes the same variant when the database is claimed
+ * and no new field has to travel with the claim URL. Keep this function in
+ * step with `apps/claim-db-worker/lib/claim-variant.ts`; both are checked
+ * against the same vectors in their tests.
+ *
+ * - `a`: the current claim-first message (control).
+ * - `b`: the deletion time first, then the claim URL, then "free, no card".
+ */
+export type ClaimMessageVariant = "a" | "b";
+
+/**
+ * FNV-1a over the project id; the top bit picks the variant, about 50/50.
+ * @param projectId - The project id, with or without the `proj_` prefix
+ */
+export function claimMessageVariant(projectId: string): ClaimMessageVariant {
+  const id = projectId.replace(/^proj_/, "");
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) {
+    hash ^= id.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 31 === 0 ? "a" : "b";
+}

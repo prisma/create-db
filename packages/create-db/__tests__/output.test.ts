@@ -291,3 +291,43 @@ describe("createSpinner", () => {
     }
   });
 });
+
+describe("claim message variants (WTP E6)", () => {
+  const variantA: DatabaseResult = { ...sampleResult, projectId: "proj_cmabc123" };
+  const variantB: DatabaseResult = {
+    ...sampleResult,
+    projectId: "proj_cmh0lvb3j00ab2vfz7y6q1k2e",
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("variant a keeps the claim-first user message", () => {
+    expect(formatUserMessage(variantA).startsWith("Your Prisma Postgres database is ready: free")).toBe(true);
+  });
+
+  it("variant b puts the deletion time before the claim URL and says no card", () => {
+    const message = formatUserMessage(variantB);
+    const deletion = formatDeletionDate(variantB.deletionDate);
+    expect(message.indexOf(deletion)).toBeLessThan(message.indexOf(variantB.claimUrl));
+    expect(message).toContain("no card");
+    expect(message).toContain("before you deploy or share");
+  });
+
+  it("variant b reminder leads with the deletion time and keeps the claim URL", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    printClaimReminder(variantB);
+    const line = String(log.mock.calls[0][0]);
+    expect(line.startsWith("Unclaimed, this database is deleted on")).toBe(true);
+    expect(line).toContain(variantB.claimUrl);
+    expect(line).toContain("no card");
+  });
+
+  it("nextStep still ends with the claim URL in both variants", () => {
+    for (const result of [variantA, variantB]) {
+      const json = formatJsonResult(result);
+      expect(json.nextStep.endsWith(result.claimUrl)).toBe(true);
+    }
+  });
+});
