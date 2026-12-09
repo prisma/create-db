@@ -1,16 +1,17 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useSyncExternalStore, Suspense } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useDropContext } from "../contexts/DropContext";
 import { customToast } from "@/lib/custom-toast";
 import Modal from "@/components/Modal";
-import { Database, Code, Eye, PlusCircle, Copy } from "lucide-react";
+import { Check, Code, Copy, Database, Eye, RotateCcw } from "lucide-react";
 import LoadingScreen from "@/components/LoadingScreen";
 import { LoadingMark, Mascot } from "@/components/brand/Brand";
 import { PrismButton, PrismButtonOutline } from "@/components/brand/PrismButton";
 import { DatabaseProvider, useDatabase } from "./DatabaseContext";
 import { STUDIO_THEME } from "./studio-theme";
+import styles from "./workspace.module.css";
 
 interface WebLayoutProps {
   children: React.ReactNode;
@@ -87,102 +88,56 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
 
   return (
     <>
-      <div className="w-full max-w-7xl mx-auto px-2 sm:px-8 py-8 sm:py-12" style={STUDIO_THEME}>
-        <div className="flex-1 min-h-[calc(100vh-280px)]">
-          <div className="w-full h-full">
-            {/* Below lg the actions get their own row above the tabs (right
-                aligned from md); sharing a row pushed the tabs off screen. */}
-            <div className="flex flex-col justify-between">
-              <div className="flex lg:hidden flex-row gap-1 mb-4 md:justify-end md:items-center">
-                <PrismButton size="sm" fullWidth className="flex-1 md:w-auto md:flex-none" onClick={handleClaimDatabase}>
-                  Claim database
-                </PrismButton>
-                <button
-                  onClick={handleCreateNewDatabase}
-                  className="flex items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-black/[0.04] hover:text-ink border border-border md:border-0"
-                >
-                  <PlusCircle className="w-4 h-4" />
-                  <span className="hidden md:inline">Create new database</span>
-                  <span className="md:hidden">New DB</span>
-                </button>
-                <button
-                  onClick={() => {
-                    const claimUrl = `${window.location.origin}/claim?projectID=${dbInfo.projectId}`;
-                    navigator.clipboard.writeText(claimUrl);
-                    customToast("success", "Claim URL copied to clipboard");
-                  }}
-                  className="hidden md:flex flex items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-black/[0.04] hover:text-ink"
-                >
-                  <Copy className="w-4 h-4" />
-                  <span className="hidden md:inline">Copy claim URL</span>
-                </button>
-              </div>
+      <div
+        className={`w-full max-w-7xl mx-auto px-2 sm:px-8 py-8 sm:py-12 ${styles.workspace}`}
+        style={STUDIO_THEME}
+      >
+        {/* Claim is the page's main action. From lg it sits in the site
+            navbar; below lg it gets its own row here. */}
+        <div className="mb-3 flex lg:hidden md:justify-end">
+          <PrismButton size="sm" fullWidth className="flex-1 md:w-auto md:flex-none" onClick={handleClaimDatabase}>
+            Claim database
+          </PrismButton>
+        </div>
 
-              <div className="flex w-full">
-                <div className="flex min-w-full lg:min-w-0 lg:w-full gap-0.5 lg:justify-between lg:items-center">
-                  <div className="flex gap-0.5 w-full max-w-[866px]">
-                    <TabHeader
-                      activeTab={currentTab}
-                      onTabChange={handleTabChange}
-                      tabName="connect"
-                      buttonText="Connect to your database"
-                      icon="database"
-                      buttonTextMobile="Connect"
-                    />
-                    <TabHeader
-                      activeTab={currentTab}
-                      onTabChange={handleTabChange}
-                      tabName="schema"
-                      buttonText="Modify your schema"
-                      icon="code"
-                      buttonTextMobile="Schema"
-                    />
-                    <TabHeader
-                      activeTab={currentTab}
-                      onTabChange={handleTabChange}
-                      tabName="studio"
-                      buttonText="View your database"
-                      icon="eye"
-                      buttonTextMobile="Database"
-                    />
-                  </div>
+        {/* The workspace, framed like Prisma Console: the grey-blue canvas
+            carries the navigation, and each tab's content is a panel inside
+            it. The row keeps three kinds of control visibly apart: the tabs
+            (navigation), the claim link (a link you copy) and New database
+            (an action, confirmed in a dialog). */}
+        <div className="flex min-h-[calc(100vh-280px)] flex-col rounded-xl border border-(--studio-border) bg-(--studio-canvas) p-1.5 sm:p-2">
+          <div className="flex flex-col gap-1.5 pb-1.5 sm:pb-2 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+            <nav aria-label="Database tools" className="flex gap-1">
+              <TabHeader activeTab={currentTab} onTabChange={handleTabChange} tabName="connect" label="Connect" icon="database" />
+              <TabHeader activeTab={currentTab} onTabChange={handleTabChange} tabName="schema" label="Schema" icon="code" />
+              <TabHeader activeTab={currentTab} onTabChange={handleTabChange} tabName="studio" label="Studio" icon="eye" />
+            </nav>
 
-                  <div className="hidden lg:flex gap-1 p-1">
-                    <button
-                      onClick={handleCreateNewDatabase}
-                      className="flex items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-black/[0.04] hover:text-ink"
-                    >
-                      <span>Create new database</span>
-                      <PlusCircle className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => {
-                        const claimUrl = `${window.location.origin}/claim?projectID=${dbInfo.projectId}`;
-                        navigator.clipboard.writeText(claimUrl);
-                        customToast("success", "Claim URL copied to clipboard");
-                      }}
-                      className="flex items-center justify-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-black/[0.04] hover:text-ink"
-                    >
-                      <span>Copy claim URL</span>
-                      <Copy className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {loading ? (
-              <div className="w-full h-[calc(100vh-200px)] mx-auto">
-                <LoadingScreen />
-              </div>
-            ) : (
-              <div
-                className={`w-full ${pathname.includes("/connect") ? "" : "h-[calc(100vh-200px)]"}`}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <ClaimLink projectId={dbInfo.projectId} />
+              <button
+                type="button"
+                onClick={handleCreateNewDatabase}
+                title="Delete this database and start again with a new one"
+                className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-(--studio-border) bg-white px-2.5 text-sm font-medium text-(--studio-ink) transition-colors hover:bg-(--studio-muted) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--studio-primary)"
               >
-                {children}
-              </div>
-            )}
+                <RotateCcw className="size-3.5" aria-hidden />
+                <span className="max-sm:sr-only">New database</span>
+              </button>
+            </div>
           </div>
+
+          {loading ? (
+            <div className="w-full h-[calc(100vh-200px)] mx-auto overflow-hidden rounded-xl border border-(--studio-border) bg-white">
+              <LoadingScreen />
+            </div>
+          ) : (
+            <div
+              className={`w-full ${pathname.includes("/connect") ? "" : "h-[calc(100vh-200px)]"}`}
+            >
+              {children}
+            </div>
+          )}
         </div>
       </div>
 
@@ -212,58 +167,90 @@ interface TabHeaderProps {
   activeTab: string;
   onTabChange: (tab: string) => void;
   tabName: string;
-  buttonText: string;
-  icon: string;
-  buttonTextMobile: string;
+  label: string;
+  icon: "database" | "code" | "eye";
 }
 
-const TabHeader = ({
-  activeTab,
-  onTabChange,
-  tabName,
-  buttonText,
-  icon,
-  buttonTextMobile,
-}: TabHeaderProps) => {
-  const isActive = activeTab === tabName;
+const TAB_ICONS = { database: Database, code: Code, eye: Eye };
 
-  const getIcon = () => {
-    switch (icon) {
-      case "database":
-        return <Database className="w-4 h-4" />;
-      case "code":
-        return <Code className="w-4 h-4" />;
-      case "eye":
-        return <Eye className="w-4 h-4" />;
-      default:
-        return <Database className="w-4 h-4" />;
-    }
-  };
+// Console's navigation item: muted text on the canvas, the selected one
+// filled (--studio-sidebar-active) in ink.
+const TabHeader = ({ activeTab, onTabChange, tabName, label, icon }: TabHeaderProps) => {
+  const isActive = activeTab === tabName;
+  const Icon = TAB_ICONS[icon];
 
   return (
     <button
-      className={`relative flex-1 px-3 py-2.5 rounded-t-xl border border-b-0 flex justify-center items-center gap-2 transition-colors whitespace-nowrap min-w-0 overflow-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--studio-primary) ${
+      type="button"
+      className={`flex h-8 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-md px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--studio-primary) lg:flex-none ${
         isActive
-          ? "bg-white border-(--studio-border) text-(--studio-ink)"
-          : "bg-transparent border-transparent text-(--studio-muted-fg) hover:text-(--studio-ink) hover:bg-(--studio-muted)"
+          ? "bg-(--studio-sidebar-active) font-medium text-(--studio-ink)"
+          : "text-(--studio-muted-fg) hover:bg-(--studio-sidebar-active)/60 hover:text-(--studio-ink)"
       }`}
       aria-current={isActive ? "page" : undefined}
       onClick={() => onTabChange(tabName)}
     >
-      {/* An ink bar marks where you are, as in Studio (see studio-theme.ts). */}
-      {isActive && (
-        <span aria-hidden className="absolute inset-x-0 top-0 h-0.5 bg-(--studio-primary)" />
-      )}
-      <div className="text-center justify-center text-sm leading-tight flex-shrink-0">
-        {getIcon()}
-      </div>
-      <div className="text-center justify-center text-sm font-semibold leading-tight hidden md:block">
-        {buttonText}
-      </div>
-      <div className="text-center justify-center text-sm font-semibold leading-tight md:hidden">
-        {buttonTextMobile}
-      </div>
+      <Icon className="size-4 shrink-0" aria-hidden />
+      {label}
     </button>
+  );
+};
+
+const noopSubscribe = () => () => {};
+
+// The claim link, shown as what it is: a link with a copy button. Anyone who
+// opens it can claim this database into their Prisma account.
+const ClaimLink = ({ projectId }: { projectId: string }) => {
+  // The origin is only known in the browser; the server renders "".
+  const origin = useSyncExternalStore(
+    noopSubscribe,
+    () => window.location.origin,
+    () => ""
+  );
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(t);
+  }, [copied]);
+
+  const url = `${origin}/claim?projectID=${projectId}`;
+  const shown = url.replace(/^https?:\/\//, "");
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      customToast("error", "Couldn't copy the claim link.");
+    }
+  };
+
+  return (
+    <div className="flex h-8 min-w-0 flex-1 items-center overflow-hidden rounded-md border border-(--studio-border) bg-white lg:w-[22rem] lg:flex-none">
+      <span className={`${styles.label} shrink-0 border-r border-(--studio-border) px-2.5`}>
+        Claim link
+      </span>
+      <code className="min-w-0 flex-1 truncate px-2.5 text-xs text-(--studio-muted-fg)" title={url}>
+        {origin ? shown : "Loading..."}
+      </code>
+      <button
+        type="button"
+        onClick={copy}
+        disabled={!origin || !projectId}
+        aria-label={copied ? "Claim link copied" : "Copy claim link"}
+        title="Copy the link. Opening it claims this database into a Prisma account."
+        className={`flex h-full shrink-0 items-center gap-1.5 border-l border-(--studio-border) px-2.5 text-sm font-medium transition-colors hover:bg-(--studio-muted) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--studio-primary) disabled:opacity-50 ${
+          copied ? "text-(--studio-ink)" : "text-(--studio-muted-fg) hover:text-(--studio-ink)"
+        }`}
+      >
+        {copied ? <Check className="size-3.5" strokeWidth={2.5} aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+        <span className="max-sm:sr-only">{copied ? "Copied" : "Copy"}</span>
+      </button>
+      <span role="status" className="sr-only">
+        {copied ? "Claim link copied" : ""}
+      </span>
+    </div>
   );
 };
 

@@ -1,0 +1,28 @@
+/* The /web workspace's type, matching Prisma Console: DM Sans for text,
+   DM Mono for code and labels. Unlayered, so it beats the site's global Sora
+   heading rule (globals.css) and Tailwind's font utilities. The fonts are
+   loaded in app/web/layout.tsx; the variables are set in studio-theme.ts. */
+.workspace {
+  font-family: var(--studio-font-sans);
+  font-weight: 400;
+}
+
+.workspace :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--studio-font-sans);
+  font-weight: 500;
+}
+
+.workspace :is(code, pre, kbd, samp) {
+  font-family: var(--studio-font-mono);
+}
+
+/* Console's section label: small mono capitals, spaced out. */
+.workspace .label {
+  font-family: var(--studio-font-mono);
+  font-size: 11.66px;
+  font-weight: 400;
+  line-height: 1.25rem;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  color: var(--studio-muted-fg);
+}
