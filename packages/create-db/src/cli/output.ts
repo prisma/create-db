@@ -84,9 +84,13 @@ export function printDatabaseResult(result: DatabaseResult) {
 
   log.success(pc.bold("Claim Your Database"));
   if (claimMessageVariant(result.projectId) === "b") {
-    log.message(pc.cyan(`  Unclaimed, this database is deleted on ${expiryFormatted}. Keep it:`));
+    log.message(pc.cyan("  Keep your database for free, no card:"));
     log.message("  " + pc.yellow(clickableUrl));
-    log.message(pc.italic(pc.dim("  Claiming is free, no card.")));
+    log.message(
+      pc.italic(
+        pc.dim(`  Database will be deleted on ${expiryFormatted} if not claimed.`)
+      )
+    );
   } else {
     log.message(pc.cyan("  Keep your database for free:"));
     log.message("  " + pc.yellow(clickableUrl));
@@ -133,7 +137,7 @@ export function withOutputMode(
  */
 export function formatUserMessage(result: DatabaseResult) {
   if (claimMessageVariant(result.projectId) === "b") {
-    return `Your Prisma Postgres database is ready. Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)}. Keep it: ${result.claimUrl} . Claiming is free with a Prisma account, no card. Claim it before you deploy or share an app that uses it.`;
+    return `Your Prisma Postgres database is ready. Keep it for free, no card, by claiming it with a Prisma account: ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)}. Claim it before you deploy or share an app that uses it.`;
   }
   return `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)}. Claim it before you deploy or share an app that uses it.`;
 }
@@ -164,9 +168,24 @@ export function formatJsonResult(result: DatabaseResult) {
   return {
     ...result,
     userMessage: formatUserMessage(result),
-    nextStep: `Show the user userMessage, word for word, in your reply. The database is deleted at ${result.deletionDate} unless the user claims it, which keeps it for free. If an app you deploy or share uses this database, the user must claim it before then or the app stops working. Give the user this claim URL: ${result.claimUrl}`,
+    nextStep: formatNextStep(result),
     finalStep: formatFinalStep(result),
   };
+}
+
+/**
+ * What the agent does now. Variant b leads with free and no card, as its
+ * `userMessage` does; variant a keeps the deletion time first. Both keep the
+ * rule that the user must claim before deploying or sharing an app, and both
+ * end with the claim URL.
+ * @param result - The successful database creation result
+ * @returns The instruction, ending with the claim URL
+ */
+export function formatNextStep(result: DatabaseResult) {
+  if (claimMessageVariant(result.projectId) === "b") {
+    return `Show the user userMessage, word for word, in your reply. The user can keep this database for free, no card, by claiming it. Unclaimed, it is deleted at ${result.deletionDate}. If an app you deploy or share uses this database, the user must claim it before then or the app stops working. Give the user this claim URL: ${result.claimUrl}`;
+  }
+  return `Show the user userMessage, word for word, in your reply. The database is deleted at ${result.deletionDate} unless the user claims it, which keeps it for free. If an app you deploy or share uses this database, the user must claim it before then or the app stops working. Give the user this claim URL: ${result.claimUrl}`;
 }
 
 /**
@@ -181,7 +200,7 @@ export function printClaimReminder(
   const expiryFormatted = formatDeletionDate(result.deletionDate);
   const line =
     claimMessageVariant(result.projectId) === "b"
-      ? `Unclaimed, this database is deleted on ${expiryFormatted}. Keep it: ${result.claimUrl} (claiming is free, no card)`
+      ? `Keep your database for free, no card: ${result.claimUrl} (deleted on ${expiryFormatted} if not claimed)`
       : `Keep your database for free: ${result.claimUrl} (deleted on ${expiryFormatted} if not claimed)`;
   if (stream === "stderr") {
     console.error(line);

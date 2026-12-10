@@ -307,21 +307,39 @@ describe("claim message variants (WTP E6)", () => {
     expect(formatUserMessage(variantA).startsWith("Your Prisma Postgres database is ready: free")).toBe(true);
   });
 
-  it("variant b puts the deletion time before the claim URL and says no card", () => {
+  it("variant b leads with free and no card, then the claim URL, then the deletion time", () => {
     const message = formatUserMessage(variantB);
     const deletion = formatDeletionDate(variantB.deletionDate);
-    expect(message.indexOf(deletion)).toBeLessThan(message.indexOf(variantB.claimUrl));
-    expect(message).toContain("no card");
+    expect(message.indexOf("for free, no card")).toBeGreaterThan(-1);
+    expect(message.indexOf("for free, no card")).toBeLessThan(message.indexOf(variantB.claimUrl));
+    expect(message.indexOf(variantB.claimUrl)).toBeLessThan(message.indexOf(deletion));
     expect(message).toContain("before you deploy or share");
   });
 
-  it("variant b reminder leads with the deletion time and keeps the claim URL", () => {
+  it("variant b reminder leads with free and puts the deletion time last", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     printClaimReminder(variantB);
     const line = String(log.mock.calls[0][0]);
-    expect(line.startsWith("Unclaimed, this database is deleted on")).toBe(true);
-    expect(line).toContain(variantB.claimUrl);
-    expect(line).toContain("no card");
+    expect(line).toBe(
+      `Keep your database for free, no card: ${variantB.claimUrl} (deleted on ${formatDeletionDate(variantB.deletionDate)} if not claimed)`
+    );
+  });
+
+  it("variant b nextStep leads with free and keeps the deploy rule", () => {
+    const { nextStep } = formatJsonResult(variantB);
+    expect(nextStep.indexOf("for free, no card")).toBeLessThan(nextStep.indexOf(variantB.deletionDate));
+    expect(nextStep).toContain("must claim it before then");
+  });
+
+  it("variant a is unchanged", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    printClaimReminder(variantA);
+    expect(String(log.mock.calls[0][0])).toBe(
+      `Keep your database for free: ${variantA.claimUrl} (deleted on ${formatDeletionDate(variantA.deletionDate)} if not claimed)`
+    );
+    expect(formatJsonResult(variantA).nextStep.startsWith(
+      `Show the user userMessage, word for word, in your reply. The database is deleted at ${variantA.deletionDate} unless the user claims it`
+    )).toBe(true);
   });
 
   it("nextStep still ends with the claim URL in both variants", () => {

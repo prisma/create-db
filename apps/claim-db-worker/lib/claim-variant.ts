@@ -7,7 +7,10 @@
  * against the same vectors in their tests.
  *
  * - `a`: the current claim-first message (control).
- * - `b`: the deletion time first, then the claim URL, then "free, no card".
+ * - `b`: "free, no card" first, then the claim URL, then the deletion
+ *   time. The first `b` (PR #108) led with the deletion time and got
+ *   fewer claims than `a`, so `b` now tests naming "no card" instead.
+ *   Both wordings report `b`; tell them apart by CLI version.
  */
 export type ClaimMessageVariant = "a" | "b";
 
