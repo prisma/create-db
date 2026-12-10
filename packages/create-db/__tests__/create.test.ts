@@ -1,111 +1,156 @@
-import { describe, it, expect } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+} from "vitest";
 import { execa } from "execa";
 import { fileURLToPath } from "url";
+import http from "http";
+import type { AddressInfo } from "net";
 import path from "path";
 import fs from "fs";
 import os from "os";
 
+// Runs the built CLI against a local stand-in for the create service, so no
+// real database is created. The CLI runs with a clean environment, so
+// production URLs from CI can never leak into these tests.
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI_PATH = path.resolve(__dirname, "../dist/cli.mjs");
 
-const runCli = async (
-  args: string[] = [],
-  options: { env?: Record<string, string>; [key: string]: unknown } = {}
-) => {
-  const result = await execa("node", [CLI_PATH, ...args], {
-    ...options,
-    env: { ...process.env, ...options.env },
-    reject: false,
-    timeout: 20000,
+const PROJECT_ID = "proj_local_test";
+const CONNECTION_STRING =
+  "postgresql://user:not-a-real-secret@db.example.test:5432/postgres";
+const CLAIM_ORIGIN = "https://claim.example.test";
+
+let server: http.Server;
+let serviceUrl: string;
+let workDir: string;
+
+beforeAll(async () => {
+  server = http.createServer((req, res) => {
+    const json = (status: number, data: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(data));
+    };
+
+    if (req.url === "/health") return json(200, { status: "ok" });
+    if (req.url === "/regions") {
+      return json(200, [
+        {
+          id: "us-east-1",
+          name: "US East (N. Virginia)",
+          status: "available",
+        },
+      ]);
+    }
+    if (req.url === "/analytics" && req.method === "POST") {
+      return json(202, { status: "queued" });
+    }
+    if (req.url === "/create" && req.method === "POST") {
+      return json(201, {
+        data: {
+          id: PROJECT_ID,
+          database: {
+            name: "db",
+            region: { id: "us-east-1" },
+            connections: [
+              {
+                endpoints: {
+                  direct: { connectionString: CONNECTION_STRING },
+                },
+              },
+            ],
+          },
+        },
+      });
+    }
+    json(404, { error: "not found" });
   });
-  // Combine stdout and stderr since clack outputs to stderr
-  return {
-    ...result,
-    all: result.stdout + result.stderr,
-  };
-};
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  serviceUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+beforeEach(() => {
+  workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-cli-"));
+});
+
+afterEach(() => {
+  fs.rmSync(workDir, { recursive: true, force: true });
+});
+
+/**
+ * Run the CLI with a clean environment: no CI variables unless the test
+ * passes them, and the create service pointed at the local stand-in.
+ */
+const runCli = (args: string[], env: Record<string, string> = {}) =>
+  execa("node", [CLI_PATH, ...args], {
+    cwd: workDir,
+    all: true,
+    extendEnv: false,
+    env: {
+      PATH: process.env.PATH ?? "",
+      HOME: workDir,
+      CREATE_DB_WORKER_URL: serviceUrl,
+      CLAIM_DB_WORKER_URL: CLAIM_ORIGIN,
+      ...env,
+    },
+    reject: false,
+    timeout: 15000,
+  });
 
 describe("CLI database creation", () => {
   it("creates database with default command", async () => {
     const result = await runCli([]);
-    if (result.exitCode !== 0) {
-      console.error("CLI failed with exit code:", result.exitCode);
-      console.error("stdout:", result.stdout);
-      console.error("stderr:", result.stderr);
-    }
     expect(result.exitCode).toBe(0);
     // clack outputs to stderr, so check all output
-    const allOutput = result.all || result.stdout + result.stderr;
-    if (!allOutput.includes("Database created successfully!")) {
-      console.error("All output:", allOutput);
-    }
-    expect(allOutput).toContain("Database created successfully!");
-  }, 30000);
+    expect(result.all).toContain("Database created successfully!");
+  });
 
   it("creates database with --json flag", async () => {
     const result = await runCli(["--json"]);
-    if (result.exitCode !== 0) {
-      console.error("CLI failed with exit code:", result.exitCode);
-      console.error("stdout:", result.stdout);
-      console.error("stderr:", result.stderr);
-    }
     expect(result.exitCode).toBe(0);
     // JSON should be in stdout
-    expect(result.stdout).toBeTruthy();
     const trimmed = result.stdout.trim();
-    if (!trimmed.match(/^\s*\{/)) {
-      console.error("stdout doesn't start with JSON:", trimmed);
-    }
     expect(trimmed).toMatch(/^\s*\{/);
     const parsed = JSON.parse(trimmed);
     expect(parsed).toHaveProperty("success");
     expect(parsed).toHaveProperty("connectionString");
     expect(parsed).toHaveProperty("claimUrl");
     expect(parsed.success).toBe(true);
-  }, 30000);
+  });
 
   it("writes the env file and prints JSON with --json --env", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-json-env-"));
-    const envPath = path.join(dir, ".env");
-    try {
-      const result = await runCli(["--json", "--env", envPath]);
-      expect(result.exitCode).toBe(0);
-      const parsed = JSON.parse(result.stdout.trim());
-      expect(parsed.success).toBe(true);
-      expect(parsed.nextStep).toContain(parsed.claimUrl);
-      expect(parsed.finalStep.endsWith(parsed.claimUrl)).toBe(true);
+    const envPath = path.join(workDir, ".env");
+    const result = await runCli(["--json", "--env", envPath]);
+    expect(result.exitCode).toBe(0);
+    const parsed = JSON.parse(result.stdout.trim());
+    expect(parsed.success).toBe(true);
+    expect(parsed.nextStep).toContain(parsed.claimUrl);
+    expect(parsed.finalStep.endsWith(parsed.claimUrl)).toBe(true);
 
-      const content = fs.readFileSync(envPath, "utf8");
-      expect(content).toContain(`CLAIM_URL="${parsed.claimUrl}"`);
-      expect(content).toContain("DATABASE_URL=");
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }, 30000);
+    const content = fs.readFileSync(envPath, "utf8");
+    expect(content).toContain(`CLAIM_URL="${parsed.claimUrl}"`);
+    expect(content).toContain("DATABASE_URL=");
+  });
 
   it("lists regions with regions command", async () => {
     const result = await runCli(["regions"]);
-    if (result.exitCode !== 0) {
-      console.error("CLI failed with exit code:", result.exitCode);
-      console.error("stdout:", result.stdout);
-      console.error("stderr:", result.stderr);
-    }
     expect(result.exitCode).toBe(0);
     // clack outputs to stderr
-    const allOutput = result.all || result.stdout + result.stderr;
-    if (!allOutput.includes("Available Prisma Postgres regions")) {
-      console.error("All output:", allOutput);
-    }
-    expect(allOutput).toContain("Available Prisma Postgres regions");
-  }, 20000);
+    expect(result.all).toContain("Available Prisma Postgres regions");
+  });
 
   it("lists regions as JSON with regions --json", async () => {
     const result = await runCli(["regions", "--json"]);
-    if (result.exitCode !== 0) {
-      console.error("CLI failed with exit code:", result.exitCode);
-      console.error("stdout:", result.stdout);
-      console.error("stderr:", result.stderr);
-    }
     expect(result.exitCode).toBe(0);
     const trimmed = result.stdout.trim();
     expect(trimmed).toMatch(/^\s*\[/);
@@ -114,5 +159,5 @@ describe("CLI database creation", () => {
     expect(parsed.length).toBeGreaterThan(0);
     expect(parsed[0]).toHaveProperty("id");
     expect(parsed[0]).toHaveProperty("status");
-  }, 20000);
+  });
 });
