@@ -38,9 +38,9 @@ jobs:
         env:
           NODE_ENV: test
 
+      # No CREATE_DB_WORKER_URL/CLAIM_DB_WORKER_URL here: the create-db tests
+      # run against a local stand-in and must never touch production.
       - name: Run create-db tests
         run: pnpm turbo run test --filter=./packages/create-db...
         env:
           NODE_ENV: test
-          CREATE_DB_WORKER_URL: ${{ secrets.CREATE_DB_WORKER_URL }}
-          CLAIM_DB_WORKER_URL: ${{ secrets.CLAIM_DB_WORKER_URL }}
