@@ -16,7 +16,9 @@ import { MAX_TTL_MS } from './ttl';
  * Freebuff's claim button opens `/claim?bfcid=<click id>`, the only value it
  * knows, so the project of each click id is kept as well, until the database
  * expires. The workspace that claims a project is linked to it in the same way,
- * without an end date, so that Console can give it the Freebuff discount.
+ * without an end date, so that Console can give it the Freebuff discount. That
+ * link waits until Freebuff accepts the claim report: only Freebuff can tell a
+ * real click id from a made-up one.
  */
 
 const FREEBUFF_CONVERSIONS_URL = 'https://freebuff.com/api/advertisers/conversions';
@@ -90,11 +92,14 @@ async function sendConversion(apiKey: string, conversion: Conversion): Promise<S
 export type ReportOutcome = 'reported' | 'retrying' | 'failed' | 'no-click' | 'no-api-key';
 
 /** A report in storage. `retryAt` is null once Freebuff accepted or refused it, or the retries ran out. */
-type StoredReport = { conversion: Conversion; attempts: number; retryAt: number | null };
+type StoredReport = { conversion: Conversion; attempts: number; retryAt: number | null; accepted?: boolean };
+
+/** A claim whose workspace is linked once Freebuff accepts the claim report. */
+type PendingLink = { projectID: string; workspaceId: string };
 
 const reportKey = (eventType: EventType) => `report:${eventType}`;
 
-type Env = { FREEBUFF_CONVERSION_API_KEY?: string };
+type Env = { FREEBUFF_CONVERSION_API_KEY?: string; FREEBUFF_CLICK: DurableObjectNamespace<FreebuffClick> };
 
 /**
  * One per project, named after it: holds its Freebuff click id and reports its
@@ -125,9 +130,27 @@ export class FreebuffClick extends DurableObject<Env> {
 		return (await this.ctx.storage.get<string>('projectID')) ?? null;
 	}
 
-	/** Whether this project came from a Freebuff ad click that is still held. */
-	async hasClick(): Promise<boolean> {
-		return (await this.ctx.storage.get('clickId')) !== undefined;
+	/**
+	 * Links the workspace that claimed this project, now or once Freebuff accepts
+	 * the claim report. Does nothing for a project without a click id.
+	 */
+	async linkWorkspace(projectID: string, workspaceId: string): Promise<void> {
+		if ((await this.ctx.storage.get('clickId')) === undefined) {
+			return;
+		}
+		await this.ctx.storage.put('pendingLink', { projectID, workspaceId } satisfies PendingLink);
+		await this.#linkWhenAccepted();
+	}
+
+	async #linkWhenAccepted(): Promise<void> {
+		const link = await this.ctx.storage.get<PendingLink>('pendingLink');
+		const claim = await this.ctx.storage.get<StoredReport>(reportKey('signup_completed'));
+		if (!link || !claim?.accepted) {
+			return;
+		}
+		const clicks = this.env.FREEBUFF_CLICK;
+		await clicks.get(clicks.idFromName(workspaceObjectName(link.workspaceId))).linkProject(link.projectID);
+		await this.ctx.storage.delete('pendingLink');
 	}
 
 	/** Reports the claim of this project to Freebuff, and keeps the click id for the rest of the window. */
@@ -135,6 +158,7 @@ export class FreebuffClick extends DurableObject<Env> {
 		// A click id stored before `windowEndsAt` existed is at most one database lifetime old.
 		const windowEndsAt =
 			(await this.ctx.storage.get<number>('windowEndsAt')) ?? Date.now() + ATTRIBUTION_WINDOW_MS - MAX_TTL_MS;
+		await this.ctx.storage.put('windowEndsAt', windowEndsAt);
 		return this.#report('signup_completed', projectID, new Date().toISOString(), windowEndsAt);
 	}
 
@@ -146,7 +170,8 @@ export class FreebuffClick extends DurableObject<Env> {
 	/**
 	 * The event id is the project's, and the time is fixed on the first call, so
 	 * a repeated call or a retry sends the same conversion and Freebuff counts it
-	 * once. The click id is deleted at `deleteAt`, or after the last retry.
+	 * once. The click id is deleted at `deleteAt`, or after the last retry, and
+	 * never later than the end of the window.
 	 */
 	async #report(eventType: EventType, projectID: string, occurredAt: string, deleteAt: number): Promise<ReportOutcome> {
 		const clickId = await this.ctx.storage.get<string>('clickId');
@@ -160,6 +185,9 @@ export class FreebuffClick extends DurableObject<Env> {
 		const stored = await this.ctx.storage.get<StoredReport>(reportKey(eventType));
 		if (stored && stored.retryAt === null) {
 			return 'no-click';
+		}
+		if (stored?.retryAt && stored.retryAt > Date.now()) {
+			return 'retrying';
 		}
 		const report = stored ?? {
 			conversion: { clickId, eventType, eventId: `${eventType}:prisma:${projectID}`, occurredAt },
@@ -175,12 +203,29 @@ export class FreebuffClick extends DurableObject<Env> {
 
 	/** Retries the reports that are due, and deletes everything once nothing is left to send or wait for. */
 	async alarm(): Promise<void> {
+		await this.#adoptOldReport();
 		for (const report of await this.#pendingReports()) {
 			if (report.retryAt <= Date.now()) {
 				await this.#send(report);
 			}
 		}
 		await this.#scheduleNext();
+	}
+
+	/** A claim report that was waiting for a retry when reports moved to `report:` keys. Can go a day after that deploy. */
+	async #adoptOldReport(): Promise<void> {
+		const conversion = await this.ctx.storage.get<Conversion>('conversion');
+		if (!conversion) {
+			return;
+		}
+		const attempts = (await this.ctx.storage.get<number>('attempts')) ?? 0;
+		const windowEndsAt = Date.now() + ATTRIBUTION_WINDOW_MS - MAX_TTL_MS;
+		await this.ctx.storage.put({
+			[reportKey('signup_completed')]: { conversion, attempts, retryAt: Date.now() } satisfies StoredReport,
+			deleteAt: windowEndsAt,
+			windowEndsAt,
+		});
+		await this.ctx.storage.delete(['conversion', 'attempts']);
 	}
 
 	async #send(report: StoredReport): Promise<ReportOutcome> {
@@ -191,7 +236,9 @@ export class FreebuffClick extends DurableObject<Env> {
 			conversion,
 			attempts: report.attempts + 1,
 			retryAt: retryDelay === undefined ? null : Date.now() + retryDelay,
+			accepted: result === 'accepted',
 		} satisfies StoredReport);
+		await this.#linkWhenAccepted();
 		if (retryDelay !== undefined) {
 			return 'retrying';
 		}
@@ -206,10 +253,11 @@ export class FreebuffClick extends DurableObject<Env> {
 	async #scheduleNext(): Promise<void> {
 		const pending = await this.#pendingReports();
 		const deleteAt = (await this.ctx.storage.get<number>('deleteAt')) ?? 0;
-		if (pending.length > 0) {
-			await this.ctx.storage.setAlarm(Math.min(...pending.map((report) => report.retryAt)));
-		} else if (deleteAt > Date.now()) {
-			await this.ctx.storage.setAlarm(deleteAt);
+		const windowEndsAt = (await this.ctx.storage.get<number>('windowEndsAt')) ?? 0;
+		const nextAt =
+			pending.length > 0 ? Math.min(windowEndsAt, ...pending.map((report) => report.retryAt)) : deleteAt;
+		if (nextAt > Date.now() && windowEndsAt > Date.now()) {
+			await this.ctx.storage.setAlarm(nextAt);
 		} else {
 			await this.ctx.storage.deleteAlarm();
 			await this.ctx.storage.deleteAll();

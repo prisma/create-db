@@ -7,7 +7,7 @@ type CreateDbWorker = {
   linkFreebuffWorkspace(
     projectID: string,
     workspaceId: string
-  ): Promise<boolean>;
+  ): Promise<void>;
 };
 
 /**

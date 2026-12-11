@@ -323,16 +323,15 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 	}
 
 	/**
-	 * Remembers that this workspace claimed this project, when the project came
-	 * from a Freebuff ad. The claim worker calls this after a claim.
+	 * Remembers that this workspace claimed this project, once Freebuff confirms
+	 * that the project came from its ad. The claim worker calls this after a claim.
 	 */
-	async linkFreebuffWorkspace(projectID: string, workspaceId: string): Promise<boolean> {
-		const clicks = this.env.FREEBUFF_CLICK;
-		if (!workspaceId || !(await clicks.get(clicks.idFromName(projectID)).hasClick())) {
-			return false;
+	async linkFreebuffWorkspace(projectID: string, workspaceId: string): Promise<void> {
+		if (!workspaceId) {
+			return;
 		}
-		await clicks.get(clicks.idFromName(workspaceObjectName(workspaceId))).linkProject(projectID);
-		return true;
+		const clicks = this.env.FREEBUFF_CLICK;
+		await clicks.get(clicks.idFromName(projectID)).linkWorkspace(projectID, workspaceId);
 	}
 
 	/**

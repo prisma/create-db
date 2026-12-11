@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { env, createExecutionContext, waitOnExecutionContext, runInDurableObject, runDurableObjectAlarm } from 'cloudflare:test';
 import CreateDbWorker, { handler as worker } from '../src/index';
-import { ATTRIBUTION_WINDOW_MS, FreebuffClick, clickObjectName, parseFreebuffClickId } from '../src/freebuff-click';
+import { ATTRIBUTION_WINDOW_MS, FreebuffClick, clickObjectName, parseFreebuffClickId, workspaceObjectName } from '../src/freebuff-click';
 
 const CLICK_ID = 'bfc_1.signed-click.id';
 const FREEBUFF_URL = 'https://freebuff.com/api/advertisers/conversions';
@@ -14,7 +14,8 @@ function click({ apiKey = 'fbadv_test_key' }: { apiKey?: string | null } = {}) {
 	const stub = namespace.get(namespace.idFromName(`proj_${++projectCount}_${crypto.randomUUID()}`));
 	const withKey = <T>(run: (instance: FreebuffClick) => Promise<T>) =>
 		runInDurableObject(stub, (instance: FreebuffClick) => {
-			(instance as unknown as { env: { FREEBUFF_CONVERSION_API_KEY?: string } }).env = {
+			(instance as unknown as { env: Record<string, unknown> }).env = {
+				FREEBUFF_CLICK: namespace,
 				FREEBUFF_CONVERSION_API_KEY: apiKey ?? undefined,
 			};
 			return run(instance);
@@ -23,6 +24,7 @@ function click({ apiKey = 'fbadv_test_key' }: { apiKey?: string | null } = {}) {
 		stub,
 		store: (expiresAt = Date.now() + 60 * 60_000) => withKey((instance) => instance.store(CLICK_ID, expiresAt)),
 		reportClaim: (projectID = 'proj_1') => withKey((instance) => instance.reportClaim(projectID)),
+		linkWorkspace: (workspaceId: string) => withKey((instance) => instance.linkWorkspace('proj_1', workspaceId)),
 		reportSubscription: (paidAt = '2026-12-20T10:00:00.000Z') =>
 			withKey((instance) => instance.reportSubscription('proj_1', paidAt)),
 		/** Runs the alarm at the time it is set for. */
@@ -141,6 +143,88 @@ describe('FreebuffClick', () => {
 		expect(await project.stored()).toEqual({});
 		expect(await project.reportSubscription('2027-01-20T10:00:00.000Z')).toBe('no-click');
 		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it('waits for the retry time when a pending report is asked for again', async () => {
+		const fetchMock = freebuffAnswers(new Response('down', { status: 503 }));
+		const project = click();
+		await project.store();
+
+		expect(await project.reportClaim()).toBe('retrying');
+		expect(await project.reportClaim()).toBe('retrying');
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('deletes the click id at the end of the window even when a payment report is still retrying', async () => {
+		freebuffAnswers(Response.json({ accepted: true }), new Response('down', { status: 503 }));
+		const project = click();
+		await project.store();
+		await project.reportClaim();
+		const windowEndsAt = (await project.alarmTime()) as number;
+
+		const now = vi.spyOn(Date, 'now').mockReturnValue(windowEndsAt - 1_000);
+		expect(await project.reportSubscription()).toBe('retrying');
+		expect(await project.alarmTime()).toBe(windowEndsAt);
+
+		now.mockReturnValue(windowEndsAt);
+		await project.alarm();
+		expect(await project.stored()).toEqual({});
+	});
+
+	it('still sends a claim report that was waiting for a retry before reports were stored separately', async () => {
+		const fetchMock = freebuffAnswers(Response.json({ accepted: true }));
+		const project = click();
+		const conversion = {
+			clickId: CLICK_ID,
+			eventType: 'signup_completed',
+			eventId: 'signup_completed:prisma:proj_old',
+			occurredAt: '2026-12-10T10:00:00.000Z',
+		};
+		await runInDurableObject(project.stub, async (_, state) => {
+			await state.storage.put({ clickId: CLICK_ID, conversion, attempts: 1 });
+			await state.storage.setAlarm(Date.now() + 60_000);
+		});
+
+		await project.alarm();
+
+		expect(sentBody(fetchMock)).toEqual(conversion);
+		expect(await project.stored()).toMatchObject({ clickId: CLICK_ID });
+		expect(await project.stored()).not.toHaveProperty('conversion');
+	});
+
+	const linkedProject = (workspaceId: string) =>
+		namespace.get(namespace.idFromName(workspaceObjectName(workspaceId))).findProject();
+
+	it.each([
+		['before', true],
+		['after', false],
+	])('links the workspace when it is known %s Freebuff accepts the claim', async (_, linkFirst) => {
+		freebuffAnswers(Response.json({ accepted: true }));
+		const workspaceId = crypto.randomUUID();
+		const project = click();
+		await project.store();
+
+		if (linkFirst) {
+			await project.linkWorkspace(workspaceId);
+			expect(await linkedProject(workspaceId)).toBeNull();
+		}
+		await project.reportClaim();
+		if (!linkFirst) {
+			await project.linkWorkspace(workspaceId);
+		}
+
+		expect(await linkedProject(workspaceId)).toBe('proj_1');
+	});
+
+	it('does not link a workspace whose click id Freebuff refuses', async () => {
+		freebuffAnswers(Response.json({ error: 'invalid_click_id' }, { status: 400 }));
+		const workspaceId = crypto.randomUUID();
+		const project = click();
+		await project.store();
+		await project.reportClaim();
+		await project.linkWorkspace(workspaceId);
+
+		expect(await linkedProject(workspaceId)).toBeNull();
 	});
 
 	it('retries the claim and the payment separately', async () => {
@@ -429,7 +513,11 @@ describe('a workspace that claimed a Freebuff database', () => {
 		await namespace.get(namespace.idFromName(projectID)).store(CLICK_ID, Date.now() + 60 * 60_000);
 
 		expect(await (await lookup(workspaceId)).json()).toEqual({ freebuff: false });
-		expect(await createDbWorker().linkFreebuffWorkspace(projectID, workspaceId)).toBe(true);
+		// Not yet: Freebuff has not accepted the claim.
+		await createDbWorker().linkFreebuffWorkspace(projectID, workspaceId);
+		expect(await (await lookup(workspaceId)).json()).toEqual({ freebuff: false });
+
+		await namespace.get(namespace.idFromName(workspaceObjectName(workspaceId))).linkProject(projectID);
 		expect(await (await lookup(workspaceId)).json()).toEqual({ freebuff: true });
 		// The test worker has no API key, so the report stops once the click id is found.
 		expect(await createDbWorker().reportFreebuffSubscription(workspaceId, '2026-12-20T10:00:00.000Z')).toBe('no-api-key');
@@ -438,7 +526,7 @@ describe('a workspace that claimed a Freebuff database', () => {
 	it('is not linked when the project did not come from Freebuff', async () => {
 		const workspaceId = uniqueId();
 
-		expect(await createDbWorker().linkFreebuffWorkspace(`proj_${uniqueId()}`, workspaceId)).toBe(false);
+		await createDbWorker().linkFreebuffWorkspace(`proj_${uniqueId()}`, workspaceId);
 		expect(await (await lookup(workspaceId)).json()).toEqual({ freebuff: false });
 		expect(await createDbWorker().reportFreebuffSubscription(workspaceId, '2026-12-20T10:00:00.000Z')).toBe('no-click');
 	});
