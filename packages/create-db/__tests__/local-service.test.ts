@@ -125,7 +125,22 @@ const runCli = (args: string[], env: Record<string, string> = {}) =>
 const createdEvent = () =>
   analytics.find((event) => event.eventName === "create_db:database_created");
 
-describe("the open-claim-page prompt is never shown without a terminal", () => {
+describe("claim link handoff", () => {
+  it.each([{ flags: [] }, { flags: ["--env", ".env.local"] }])(
+    "returns the claim URL without prompting in a terminal (%j)",
+    async ({ flags }) => {
+      const ttyShim = path.join(workDir, "terminal.cjs");
+      fs.writeFileSync(ttyShim, "process.stdin.isTTY = process.stdout.isTTY = true;");
+      const result = await runCli([...flags, "--region", "us-east-1"], {
+        NODE_OPTIONS: `--require="${ttyShim}"`,
+      });
+      expect(result.exitCode).toBe(0);
+      const output = result.stdout + result.stderr;
+      expect(output).toContain(`${CLAIM_ORIGIN}/claim?projectID=${PROJECT_ID}`);
+      expect(output).not.toContain(PROMPT_TEXT);
+    }
+  );
+
   it.each([
     ["no CI", {}],
     ["CI=true", { CI: "true" }],
