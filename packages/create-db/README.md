@@ -276,14 +276,7 @@ if (result.success) {
 
 ### Opening the claim page
 
-When a person runs `create-db` in a terminal, it asks after the database is created:
-
-```text
-◇  Open the claim page in your browser? (Y/n)
-│  Yes
-```
-
-`Y` or Enter opens the claim URL in the default browser; `n` skips it. The CLI never asks when it runs in CI (`CI`, `GITHUB_ACTIONS` and other CI variables), with `--json`, `--quiet` or `--open`, or when stdin or stdout isn't a terminal, as when an agent or a script runs it. Its output in those cases is unchanged.
+After creation, follow the printed claim URL whenever you are ready. To open the page immediately, run `create-db --open`.
 
 ## Claiming a Database
 
