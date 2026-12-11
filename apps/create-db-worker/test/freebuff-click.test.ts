@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { env, createExecutionContext, waitOnExecutionContext, runInDurableObject, runDurableObjectAlarm } from 'cloudflare:test';
 import CreateDbWorker, { handler as worker } from '../src/index';
-import { FreebuffClick, parseFreebuffClickId } from '../src/freebuff-click';
+import { FreebuffClick, clickObjectName, parseFreebuffClickId } from '../src/freebuff-click';
 
 const CLICK_ID = 'bfc_1.signed-click.id';
 const FREEBUFF_URL = 'https://freebuff.com/api/advertisers/conversions';
@@ -275,6 +275,46 @@ describe('POST /create with a Freebuff click id', () => {
 		expect(JSON.stringify(fetchMock.mock.calls)).not.toContain(CLICK_ID);
 	});
 
+	it('creates the database when the click id cannot be stored', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ data: { id: 'proj_x' } }), { status: 201 }));
+		const ctx = createExecutionContext();
+		const failing = { store: async () => {}, linkProject: () => Promise.reject(new Error(`failed for ${CLICK_ID}`)) };
+		const response = await worker.fetch(
+			new Request('https://worker.example.com/create', {
+				method: 'POST',
+				body: JSON.stringify({ region: 'us-east-1', name: 'my-db', freebuffClickId: CLICK_ID }),
+			}),
+			{ ...mockEnv, FREEBUFF_CLICK: { idFromName: (name: string) => name, get: () => failing } } as any,
+			ctx,
+		);
+		await waitOnExecutionContext(ctx);
+
+		expect(response.status).toBe(201);
+		expect(JSON.stringify(error.mock.calls)).not.toContain(CLICK_ID);
+	});
+
+	it('links the click to its last database until that database expires', async () => {
+		const clickId = `bfc_${crypto.randomUUID()}`;
+		const createDbWorker = new CreateDbWorker(createExecutionContext(), env as any);
+		const linkStub = namespace.get(namespace.idFromName(clickObjectName(clickId)));
+
+		await create('proj_first_run', { freebuffClickId: clickId });
+		expect(await createDbWorker.findFreebuffProject(clickId)).toBe('proj_first_run');
+
+		const before = Date.now();
+		await create('proj_second_run', { freebuffClickId: clickId, ttlMs: 60 * 60_000 });
+		expect(await createDbWorker.findFreebuffProject(clickId)).toBe('proj_second_run');
+		expect(await runInDurableObject(linkStub, async (_, state) => Object.fromEntries(await state.storage.list()))).toEqual({
+			projectID: 'proj_second_run',
+		});
+		const alarmTime = await runInDurableObject(linkStub, (_, state) => state.storage.getAlarm());
+		expect(alarmTime).toBeGreaterThanOrEqual(before + 60 * 60_000);
+
+		expect(await runDurableObjectAlarm(linkStub)).toBe(true);
+		expect(await createDbWorker.findFreebuffProject(clickId)).toBeNull();
+	});
+
 	it('creates the database and stores nothing without a click id', async () => {
 		const { response, stored } = await create('proj_without_click', {});
 
@@ -287,6 +327,30 @@ describe('POST /create with a Freebuff click id', () => {
 
 		expect(response.status).toBe(201);
 		expect(stored).toEqual({});
+	});
+});
+
+describe('findFreebuffProject', () => {
+	it('finds nothing for an unknown or malformed click id, or for a project id', async () => {
+		const createDbWorker = new CreateDbWorker(createExecutionContext(), env as any);
+		const projectID = `proj_${crypto.randomUUID()}`;
+		await namespace.get(namespace.idFromName(projectID)).store(CLICK_ID, Date.now() + 60 * 60_000);
+
+		expect(await createDbWorker.findFreebuffProject(`bfc_${crypto.randomUUID()}`)).toBeNull();
+		expect(await createDbWorker.findFreebuffProject('not-a-click-id')).toBeNull();
+		expect(await createDbWorker.findFreebuffProject(projectID)).toBeNull();
+	});
+
+	it('still finds the project after its claim was reported', async () => {
+		const clickId = `bfc_${crypto.randomUUID()}`;
+		const link = namespace.get(namespace.idFromName(clickObjectName(clickId)));
+		await link.linkProject('proj_claimed', Date.now() + 60 * 60_000);
+		freebuffAnswers(Response.json({ accepted: true }));
+		const project = click();
+		await project.store();
+		await project.reportClaim('proj_claimed');
+
+		expect(await link.findProject()).toBe('proj_claimed');
 	});
 });
 
