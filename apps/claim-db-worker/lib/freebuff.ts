@@ -37,7 +37,7 @@ export async function freebuffClaimTarget(clickId: string): Promise<string> {
     return `/error?${new URLSearchParams({
       title: "This claim link has expired",
       message:
-        "Unclaimed databases are deleted 72 hours after creation. Run npx create-db to get a new one.",
+        "Unclaimed databases are deleted after a limited time. Run npx create-db to get a new one.",
     })}`;
   }
 
