@@ -4,6 +4,10 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 type CreateDbWorker = {
   reportFreebuffClaim(projectID: string): Promise<string>;
   findFreebuffProject(clickId: string): Promise<string | null>;
+  linkFreebuffWorkspace(
+    projectID: string,
+    workspaceId: string
+  ): Promise<boolean>;
 };
 
 /**
@@ -60,6 +64,29 @@ export async function freebuffClaimTarget(clickId: string): Promise<string> {
  * slow down a claim.
  */
 export function reportFreebuffClaim(projectID: string): void {
+  callAfterResponse("Failed to report the claim to Freebuff", (worker) =>
+    worker.reportFreebuffClaim(projectID)
+  );
+}
+
+/**
+ * Tells the create-db worker which workspace claimed a project, so that a
+ * workspace that came from a Freebuff ad gets the Freebuff discount, and its
+ * first payment is credited to the ad. Runs after the response and never throws.
+ */
+export function linkFreebuffWorkspace(
+  projectID: string,
+  workspaceId: string
+): void {
+  callAfterResponse("Failed to link the workspace to Freebuff", (worker) =>
+    worker.linkFreebuffWorkspace(projectID, workspaceId)
+  );
+}
+
+function callAfterResponse(
+  failureMessage: string,
+  call: (worker: CreateDbWorker) => Promise<unknown>
+): void {
   try {
     const { env, ctx } = getCloudflareContext();
     const createDbWorker = (env as { CREATE_DB_WORKER?: CreateDbWorker })
@@ -69,11 +96,9 @@ export function reportFreebuffClaim(projectID: string): void {
     }
 
     ctx.waitUntil(
-      createDbWorker
-        .reportFreebuffClaim(projectID)
-        .catch(() => console.error("Failed to report the claim to Freebuff"))
+      call(createDbWorker).catch(() => console.error(failureMessage))
     );
   } catch {
-    console.error("Failed to report the claim to Freebuff");
+    console.error(failureMessage);
   }
 }

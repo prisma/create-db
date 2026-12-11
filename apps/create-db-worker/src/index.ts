@@ -3,7 +3,11 @@ import DeleteDbWorkflow from './delete-workflow';
 import DeleteStaleProjectsWorkflow from './delete-stale-workflow';
 import { PosthogEventCapture } from './analytics';
 import { parseTtlMsInput, isTtlMsInRange, clampTtlMs } from './ttl';
-import { type ClaimReport, FreebuffClick, clickObjectName, parseFreebuffClickId } from './freebuff-click';
+import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
+
+/** A workspace id without its `wksp_` prefix. */
+const WORKSPACE_PATH_PATTERN = /^\/freebuff\/workspaces\/([a-z0-9]{1,64})$/;
+
 interface Env {
 	INTEGRATION_TOKEN: string;
 	DELETE_DB_WORKFLOW: Workflow;
@@ -99,6 +103,17 @@ export const handler = {
 				status: regionsResponse.status,
 				headers: { 'Content-Type': 'application/json' },
 			});
+		}
+
+		// --- Whether a workspace claimed a database from a Freebuff ad ---
+		// Console asks this at checkout to apply the Freebuff discount. It runs
+		// outside Cloudflare, so it cannot use a service binding. The answer is
+		// only yes or no: never the project or the click id.
+		const workspacePath = WORKSPACE_PATH_PATTERN.exec(url.pathname);
+		if (workspacePath?.[1] && request.method === 'GET') {
+			const clicks = env.FREEBUFF_CLICK;
+			const projectID = await clicks.get(clicks.idFromName(workspaceObjectName(workspacePath[1]))).findProject();
+			return Response.json({ freebuff: projectID !== null }, { headers: { 'Cache-Control': 'no-store' } });
 		}
 
 		// --- Analytics endpoint ---
@@ -303,8 +318,35 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 	 * Freebuff ad. The claim worker calls this through its service binding; it
 	 * is not reachable over HTTP.
 	 */
-	reportFreebuffClaim(projectID: string): Promise<ClaimReport> {
+	reportFreebuffClaim(projectID: string): Promise<ReportOutcome> {
 		return this.env.FREEBUFF_CLICK.get(this.env.FREEBUFF_CLICK.idFromName(projectID)).reportClaim(projectID);
+	}
+
+	/**
+	 * Remembers that this workspace claimed this project, when the project came
+	 * from a Freebuff ad. The claim worker calls this after a claim.
+	 */
+	async linkFreebuffWorkspace(projectID: string, workspaceId: string): Promise<boolean> {
+		const clicks = this.env.FREEBUFF_CLICK;
+		if (!workspaceId || !(await clicks.get(clicks.idFromName(projectID)).hasClick())) {
+			return false;
+		}
+		await clicks.get(clicks.idFromName(workspaceObjectName(workspaceId))).linkProject(projectID);
+		return true;
+	}
+
+	/**
+	 * Reports the first payment of a workspace to Freebuff, when it claimed a
+	 * database from a Freebuff ad less than 30 days after the click. Console's
+	 * Worker calls this through its service binding for every first payment.
+	 */
+	async reportFreebuffSubscription(workspaceId: string, paidAt: string): Promise<ReportOutcome> {
+		const clicks = this.env.FREEBUFF_CLICK;
+		const projectID = await clicks.get(clicks.idFromName(workspaceObjectName(workspaceId))).findProject();
+		if (!projectID) {
+			return 'no-click';
+		}
+		return clicks.get(clicks.idFromName(projectID)).reportSubscription(projectID, paidAt);
 	}
 
 	/**
