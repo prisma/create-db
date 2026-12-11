@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { env, createExecutionContext, waitOnExecutionContext, runInDurableObject, runDurableObjectAlarm } from 'cloudflare:test';
 import CreateDbWorker, { handler as worker } from '../src/index';
-import { FreebuffClick, clickObjectName, parseFreebuffClickId } from '../src/freebuff-click';
+import { ATTRIBUTION_WINDOW_MS, FreebuffClick, clickObjectName, parseFreebuffClickId, workspaceObjectName } from '../src/freebuff-click';
 
 const CLICK_ID = 'bfc_1.signed-click.id';
 const FREEBUFF_URL = 'https://freebuff.com/api/advertisers/conversions';
@@ -14,7 +14,8 @@ function click({ apiKey = 'fbadv_test_key' }: { apiKey?: string | null } = {}) {
 	const stub = namespace.get(namespace.idFromName(`proj_${++projectCount}_${crypto.randomUUID()}`));
 	const withKey = <T>(run: (instance: FreebuffClick) => Promise<T>) =>
 		runInDurableObject(stub, (instance: FreebuffClick) => {
-			(instance as unknown as { env: { FREEBUFF_CONVERSION_API_KEY?: string } }).env = {
+			(instance as unknown as { env: Record<string, unknown> }).env = {
+				FREEBUFF_CLICK: namespace,
 				FREEBUFF_CONVERSION_API_KEY: apiKey ?? undefined,
 			};
 			return run(instance);
@@ -23,7 +24,15 @@ function click({ apiKey = 'fbadv_test_key' }: { apiKey?: string | null } = {}) {
 		stub,
 		store: (expiresAt = Date.now() + 60 * 60_000) => withKey((instance) => instance.store(CLICK_ID, expiresAt)),
 		reportClaim: (projectID = 'proj_1') => withKey((instance) => instance.reportClaim(projectID)),
-		alarm: () => withKey((instance) => instance.alarm()),
+		linkWorkspace: (workspaceId: string) => withKey((instance) => instance.linkWorkspace('proj_1', workspaceId)),
+		reportSubscription: (paidAt = '2026-12-20T10:00:00.000Z') =>
+			withKey((instance) => instance.reportSubscription('proj_1', paidAt)),
+		/** Runs the alarm at the time it is set for. */
+		alarm: async () => {
+			const time = await runInDurableObject(stub, (_, state) => state.storage.getAlarm());
+			vi.spyOn(Date, 'now').mockReturnValue(time ?? Date.now());
+			await withKey((instance) => instance.alarm());
+		},
 		stored: () => runInDurableObject(stub, async (_, state) => Object.fromEntries(await state.storage.list())),
 		alarmTime: () => runInDurableObject(stub, (_, state) => state.storage.getAlarm()),
 	};
@@ -76,7 +85,6 @@ describe('FreebuffClick', () => {
 		await project.store();
 
 		expect(await project.reportClaim('proj_1')).toBe('reported');
-		expect(await project.alarmTime()).toBeNull();
 
 		const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
 		expect(url).toBe(FREEBUFF_URL);
@@ -90,7 +98,6 @@ describe('FreebuffClick', () => {
 			eventId: 'signup_completed:prisma:proj_1',
 			occurredAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/),
 		});
-		expect(await project.stored()).toEqual({});
 
 		expect(await project.reportClaim('proj_1')).toBe('no-click');
 		expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -102,13 +109,170 @@ describe('FreebuffClick', () => {
 		await project.store();
 
 		expect(await project.reportClaim()).toBe('reported');
+	});
+
+	it('keeps the click id of a claimed database for 30 days, then deletes it', async () => {
+		freebuffAnswers(Response.json({ accepted: true }));
+		const project = click();
+		const before = Date.now();
+		await project.store();
+		await project.reportClaim();
+
+		expect(await project.stored()).toMatchObject({ clickId: CLICK_ID });
+		expect(await project.alarmTime()).toBeGreaterThanOrEqual(before + ATTRIBUTION_WINDOW_MS);
+		expect(await project.alarmTime()).toBeLessThan(before + ATTRIBUTION_WINDOW_MS + 60_000);
+
+		await project.alarm();
+		expect(await project.stored()).toEqual({});
+		expect(await project.reportSubscription()).toBe('no-click');
+	});
+
+	it('reports the first payment once, with its own event id, then deletes the click id', async () => {
+		const fetchMock = freebuffAnswers(Response.json({ accepted: true }), Response.json({ accepted: true, deduped: true }));
+		const project = click();
+		await project.store();
+		await project.reportClaim();
+
+		expect(await project.reportSubscription('2026-12-20T10:00:00.000Z')).toBe('reported');
+		expect(sentBody(fetchMock, 1)).toEqual({
+			clickId: CLICK_ID,
+			eventType: 'subscription_started',
+			eventId: 'subscription_started:prisma:proj_1',
+			occurredAt: '2026-12-20T10:00:00.000Z',
+		});
+		expect(await project.stored()).toEqual({});
+		expect(await project.reportSubscription('2027-01-20T10:00:00.000Z')).toBe('no-click');
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it('waits for the retry time when a pending report is asked for again', async () => {
+		const fetchMock = freebuffAnswers(new Response('down', { status: 503 }));
+		const project = click();
+		await project.store();
+
+		expect(await project.reportClaim()).toBe('retrying');
+		expect(await project.reportClaim()).toBe('retrying');
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('deletes the click id at the end of the window even when a payment report is still retrying', async () => {
+		freebuffAnswers(Response.json({ accepted: true }), new Response('down', { status: 503 }));
+		const project = click();
+		await project.store();
+		await project.reportClaim();
+		const windowEndsAt = (await project.alarmTime()) as number;
+
+		const now = vi.spyOn(Date, 'now').mockReturnValue(windowEndsAt - 1_000);
+		expect(await project.reportSubscription()).toBe('retrying');
+		expect(await project.alarmTime()).toBe(windowEndsAt);
+
+		now.mockReturnValue(windowEndsAt);
+		await project.alarm();
+		expect(await project.stored()).toEqual({});
+	});
+
+	it('still sends a claim report that was waiting for a retry before reports were stored separately', async () => {
+		const fetchMock = freebuffAnswers(Response.json({ accepted: true }));
+		const project = click();
+		const conversion = {
+			clickId: CLICK_ID,
+			eventType: 'signup_completed',
+			eventId: 'signup_completed:prisma:proj_old',
+			occurredAt: '2026-12-10T10:00:00.000Z',
+		};
+		await runInDurableObject(project.stub, async (_, state) => {
+			await state.storage.put({ clickId: CLICK_ID, conversion, attempts: 1 });
+			await state.storage.setAlarm(Date.now() + 60_000);
+		});
+
+		await project.alarm();
+
+		expect(sentBody(fetchMock)).toEqual(conversion);
+		expect(await project.stored()).toMatchObject({ clickId: CLICK_ID });
+		expect(await project.stored()).not.toHaveProperty('conversion');
+	});
+
+	const linkedProject = (workspaceId: string) =>
+		namespace.get(namespace.idFromName(workspaceObjectName(workspaceId))).findProject();
+
+	it.each([
+		['before', true],
+		['after', false],
+	])('links the workspace when it is known %s Freebuff accepts the claim', async (_, linkFirst) => {
+		freebuffAnswers(Response.json({ accepted: true }));
+		const workspaceId = crypto.randomUUID();
+		const project = click();
+		await project.store();
+
+		if (linkFirst) {
+			await project.linkWorkspace(workspaceId);
+			expect(await linkedProject(workspaceId)).toBeNull();
+		}
+		await project.reportClaim();
+		if (!linkFirst) {
+			await project.linkWorkspace(workspaceId);
+		}
+
+		expect(await linkedProject(workspaceId)).toBe('proj_1');
+	});
+
+	it('tries the link again when it could not be stored, without a second claim report', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const fetchMock = freebuffAnswers(Response.json({ accepted: true }));
+		const workspaceId = crypto.randomUUID();
+		const project = click();
+		await project.store();
+		await project.reportClaim();
+		await runInDurableObject(project.stub, async (instance: FreebuffClick) => {
+			(instance as unknown as { env: Record<string, unknown> }).env = {
+				FREEBUFF_CLICK: { idFromName: (name: string) => name, get: () => ({ linkProject: () => Promise.reject(new Error('down')) }) },
+			};
+			await instance.linkWorkspace('proj_1', workspaceId);
+		});
+		expect(await linkedProject(workspaceId)).toBeNull();
+
+		await project.alarm();
+
+		expect(await linkedProject(workspaceId)).toBe('proj_1');
+		expect(await project.stored()).toMatchObject({ clickId: CLICK_ID });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not link a workspace whose click id Freebuff refuses', async () => {
+		freebuffAnswers(Response.json({ error: 'invalid_click_id' }, { status: 400 }));
+		const workspaceId = crypto.randomUUID();
+		const project = click();
+		await project.store();
+		await project.reportClaim();
+		await project.linkWorkspace(workspaceId);
+
+		expect(await linkedProject(workspaceId)).toBeNull();
+	});
+
+	it('retries the claim and the payment separately', async () => {
+		const down = () => new Response('down', { status: 503 });
+		const fetchMock = freebuffAnswers(down(), down(), Response.json({ accepted: true }), Response.json({ accepted: true }));
+		const project = click();
+		await project.store();
+
+		expect(await project.reportClaim()).toBe('retrying');
+		expect(await project.reportSubscription()).toBe('retrying');
+		await project.alarm();
+		if (await project.alarmTime()) {
+			await project.alarm();
+		}
+
+		const sent = [2, 3].map((call) => sentBody(fetchMock, call).eventType);
+		expect(sent.sort()).toEqual(['signup_completed', 'subscription_started']);
 		expect(await project.stored()).toEqual({});
 	});
 
 	it('does not report a database that has no click id', async () => {
 		const fetchMock = freebuffAnswers();
 
-		expect(await click().reportClaim()).toBe('no-click');
+		const project = click();
+		expect(await project.reportClaim()).toBe('no-click');
+		expect(await project.stored()).toEqual({});
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
@@ -119,7 +283,7 @@ describe('FreebuffClick', () => {
 		await project.store();
 
 		expect(fetchMock).not.toHaveBeenCalled();
-		expect(await project.stored()).toEqual({ clickId: CLICK_ID });
+		expect(await project.stored()).toMatchObject({ clickId: CLICK_ID });
 	});
 
 	it('deletes the click id of an unclaimed database when it expires', async () => {
@@ -151,10 +315,9 @@ describe('FreebuffClick', () => {
 
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 		expect(sentBody(fetchMock, 1)).toEqual(sentBody(fetchMock, 0));
-		expect(await project.stored()).toEqual({});
 	});
 
-	it('gives up after the last retry and deletes the click id', async () => {
+	it('gives up after the last retry', async () => {
 		const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('down', { status: 503 }));
 		const project = click();
 		await project.store();
@@ -165,8 +328,9 @@ describe('FreebuffClick', () => {
 		}
 
 		expect(fetchMock).toHaveBeenCalledTimes(5);
+		await project.alarm();
+		expect(fetchMock).toHaveBeenCalledTimes(5);
 		expect(await project.stored()).toEqual({});
-		expect(await project.alarmTime()).toBeNull();
 	});
 
 	it.each([
@@ -180,8 +344,8 @@ describe('FreebuffClick', () => {
 		await project.store();
 
 		expect(await project.reportClaim()).toBe('failed');
+		await project.alarm();
 		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(await project.stored()).toEqual({});
 	});
 
 	it('sends nothing without an API key and deletes the click id at expiry', async () => {
@@ -261,7 +425,7 @@ describe('POST /create with a Freebuff click id', () => {
 		});
 
 		expect(response.status).toBe(201);
-		expect(stored).toEqual({ clickId: CLICK_ID });
+		expect(stored).toMatchObject({ clickId: CLICK_ID });
 		expect(alarmTime).toBeGreaterThanOrEqual(before + 60 * 60_000);
 		expect(alarmTime).toBeLessThan(before + 61 * 60_000);
 		expect(await runAlarm()).toBe(true);
@@ -351,6 +515,48 @@ describe('findFreebuffProject', () => {
 		await project.reportClaim('proj_claimed');
 
 		expect(await link.findProject()).toBe('proj_claimed');
+	});
+});
+
+describe('a workspace that claimed a Freebuff database', () => {
+	const createDbWorker = () => new CreateDbWorker(createExecutionContext(), env as any);
+	const lookup = async (workspaceId: string) => {
+		const ctx = createExecutionContext();
+		const response = await worker.fetch(
+			new Request(`https://worker.example.com/freebuff/workspaces/${workspaceId}`),
+			{ ...env, CREATE_DB_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) } } as any,
+			ctx,
+		);
+		await waitOnExecutionContext(ctx);
+		return response;
+	};
+	const uniqueId = () => crypto.randomUUID().replaceAll('-', '');
+
+	it('is found by Console, without the project or the click id', async () => {
+		const [projectID, workspaceId] = [`proj_${uniqueId()}`, uniqueId()];
+		await namespace.get(namespace.idFromName(projectID)).store(CLICK_ID, Date.now() + 60 * 60_000);
+
+		expect(await (await lookup(workspaceId)).json()).toEqual({ freebuff: false });
+		// Not yet: Freebuff has not accepted the claim.
+		await createDbWorker().linkFreebuffWorkspace(projectID, workspaceId);
+		expect(await (await lookup(workspaceId)).json()).toEqual({ freebuff: false });
+
+		await namespace.get(namespace.idFromName(workspaceObjectName(workspaceId))).linkProject(projectID);
+		expect(await (await lookup(workspaceId)).json()).toEqual({ freebuff: true });
+		// The test worker has no API key, so the report stops once the click id is found.
+		expect(await createDbWorker().reportFreebuffSubscription(workspaceId, '2026-12-20T10:00:00.000Z')).toBe('no-api-key');
+	});
+
+	it('is not linked when the project did not come from Freebuff', async () => {
+		const workspaceId = uniqueId();
+
+		await createDbWorker().linkFreebuffWorkspace(`proj_${uniqueId()}`, workspaceId);
+		expect(await (await lookup(workspaceId)).json()).toEqual({ freebuff: false });
+		expect(await createDbWorker().reportFreebuffSubscription(workspaceId, '2026-12-20T10:00:00.000Z')).toBe('no-click');
+	});
+
+	it('is not looked up for something that is not a workspace id', async () => {
+		expect((await lookup('click:bfc_1')).status).toBe(405);
 	});
 });
 

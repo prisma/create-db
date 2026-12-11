@@ -30,6 +30,7 @@ vi.mock("@/lib/project-transfer", () => ({
 
 vi.mock("@/lib/freebuff", () => ({
   reportFreebuffClaim: vi.fn(),
+  linkFreebuffWorkspace: vi.fn(),
 }));
 
 const mockFetch = vi.fn();
@@ -117,8 +118,14 @@ describe("auth callback API", () => {
         })
       );
 
-      const { reportFreebuffClaim } = await import("@/lib/freebuff");
+      const { linkFreebuffWorkspace, reportFreebuffClaim } = await import(
+        "@/lib/freebuff"
+      );
       expect(reportFreebuffClaim).toHaveBeenCalledWith("test-project-123");
+      expect(linkFreebuffWorkspace).toHaveBeenCalledWith(
+        "test-project-123",
+        "test-workspace-123"
+      );
     });
 
     it("reports the claim even when the lookups after it fail", async () => {

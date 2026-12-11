@@ -38,6 +38,7 @@ vi.mock("@/lib/create-database", () => ({
 
 vi.mock("@/lib/freebuff", () => ({
   reportFreebuffClaim: vi.fn(),
+  linkFreebuffWorkspace: vi.fn(),
 }));
 
 const mockFetch = vi.fn();
