@@ -27,6 +27,8 @@ const REQUEST_TIMEOUT_MS = 8_000;
 const CLICK_ID_PATTERN = /^bfc_[A-Za-z0-9._-]{1,508}$/;
 /** Freebuff credits a click for up to 30 days; a later report is refused. */
 export const ATTRIBUTION_WINDOW_MS = 30 * 24 * 60 * 60_000;
+/** Wait before a workspace link that could not be stored is tried again. */
+const LINK_RETRY_MS = 5 * 60_000;
 /** Waits before each retry of a report that failed for a reason that can pass. */
 const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 60 * 60_000];
 
@@ -139,22 +141,39 @@ export class FreebuffClick extends DurableObject<Env> {
 			return;
 		}
 		await this.ctx.storage.put('pendingLink', { projectID, workspaceId } satisfies PendingLink);
-		await this.#linkWhenAccepted();
+		if (!(await this.#linkWhenAccepted())) {
+			await this.#scheduleNext();
+		}
 	}
 
-	async #linkWhenAccepted(): Promise<void> {
-		const link = await this.ctx.storage.get<PendingLink>('pendingLink');
-		const claim = await this.ctx.storage.get<StoredReport>(reportKey('signup_completed'));
-		if (!link || !claim?.accepted) {
-			return;
+	/** Returns false only when the link is due but could not be stored; the next alarm tries again. */
+	async #linkWhenAccepted(): Promise<boolean> {
+		const link = await this.#dueLink();
+		if (!link) {
+			return true;
 		}
-		const clicks = this.env.FREEBUFF_CLICK;
-		await clicks.get(clicks.idFromName(workspaceObjectName(link.workspaceId))).linkProject(link.projectID);
-		await this.ctx.storage.delete('pendingLink');
+		try {
+			const clicks = this.env.FREEBUFF_CLICK;
+			await clicks.get(clicks.idFromName(workspaceObjectName(link.workspaceId))).linkProject(link.projectID);
+			await this.ctx.storage.delete('pendingLink');
+			return true;
+		} catch {
+			console.error('[freebuff] could not link the workspace');
+			return false;
+		}
+	}
+
+	/** The workspace still to link, once Freebuff has accepted the claim report. */
+	async #dueLink(): Promise<PendingLink | undefined> {
+		const claim = await this.ctx.storage.get<StoredReport>(reportKey('signup_completed'));
+		return claim?.accepted ? this.ctx.storage.get<PendingLink>('pendingLink') : undefined;
 	}
 
 	/** Reports the claim of this project to Freebuff, and keeps the click id for the rest of the window. */
 	async reportClaim(projectID: string): Promise<ReportOutcome> {
+		if ((await this.ctx.storage.get('clickId')) === undefined) {
+			return 'no-click';
+		}
 		// A click id stored before `windowEndsAt` existed is at most one database lifetime old.
 		const windowEndsAt =
 			(await this.ctx.storage.get<number>('windowEndsAt')) ?? Date.now() + ATTRIBUTION_WINDOW_MS - MAX_TTL_MS;
@@ -209,6 +228,7 @@ export class FreebuffClick extends DurableObject<Env> {
 				await this.#send(report);
 			}
 		}
+		await this.#linkWhenAccepted();
 		await this.#scheduleNext();
 	}
 
@@ -219,7 +239,7 @@ export class FreebuffClick extends DurableObject<Env> {
 			return;
 		}
 		const attempts = (await this.ctx.storage.get<number>('attempts')) ?? 0;
-		const windowEndsAt = Date.now() + ATTRIBUTION_WINDOW_MS - MAX_TTL_MS;
+		const windowEndsAt = Date.parse(conversion.occurredAt) + ATTRIBUTION_WINDOW_MS - MAX_TTL_MS;
 		await this.ctx.storage.put({
 			[reportKey('signup_completed')]: { conversion, attempts, retryAt: Date.now() } satisfies StoredReport,
 			deleteAt: windowEndsAt,
@@ -254,8 +274,11 @@ export class FreebuffClick extends DurableObject<Env> {
 		const pending = await this.#pendingReports();
 		const deleteAt = (await this.ctx.storage.get<number>('deleteAt')) ?? 0;
 		const windowEndsAt = (await this.ctx.storage.get<number>('windowEndsAt')) ?? 0;
-		const nextAt =
-			pending.length > 0 ? Math.min(windowEndsAt, ...pending.map((report) => report.retryAt)) : deleteAt;
+		const retryTimes = pending.map((report) => report.retryAt);
+		if (await this.#dueLink()) {
+			retryTimes.push(Date.now() + LINK_RETRY_MS);
+		}
+		const nextAt = retryTimes.length > 0 ? Math.min(windowEndsAt, ...retryTimes) : deleteAt;
 		if (nextAt > Date.now() && windowEndsAt > Date.now()) {
 			await this.ctx.storage.setAlarm(nextAt);
 		} else {

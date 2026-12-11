@@ -216,6 +216,28 @@ describe('FreebuffClick', () => {
 		expect(await linkedProject(workspaceId)).toBe('proj_1');
 	});
 
+	it('tries the link again when it could not be stored, without a second claim report', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const fetchMock = freebuffAnswers(Response.json({ accepted: true }));
+		const workspaceId = crypto.randomUUID();
+		const project = click();
+		await project.store();
+		await project.reportClaim();
+		await runInDurableObject(project.stub, async (instance: FreebuffClick) => {
+			(instance as unknown as { env: Record<string, unknown> }).env = {
+				FREEBUFF_CLICK: { idFromName: (name: string) => name, get: () => ({ linkProject: () => Promise.reject(new Error('down')) }) },
+			};
+			await instance.linkWorkspace('proj_1', workspaceId);
+		});
+		expect(await linkedProject(workspaceId)).toBeNull();
+
+		await project.alarm();
+
+		expect(await linkedProject(workspaceId)).toBe('proj_1');
+		expect(await project.stored()).toMatchObject({ clickId: CLICK_ID });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
 	it('does not link a workspace whose click id Freebuff refuses', async () => {
 		freebuffAnswers(Response.json({ error: 'invalid_click_id' }, { status: 400 }));
 		const workspaceId = crypto.randomUUID();
@@ -248,7 +270,9 @@ describe('FreebuffClick', () => {
 	it('does not report a database that has no click id', async () => {
 		const fetchMock = freebuffAnswers();
 
-		expect(await click().reportClaim()).toBe('no-click');
+		const project = click();
+		expect(await project.reportClaim()).toBe('no-click');
+		expect(await project.stored()).toEqual({});
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 

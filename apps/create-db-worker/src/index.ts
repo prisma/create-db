@@ -337,7 +337,8 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 	/**
 	 * Reports the first payment of a workspace to Freebuff, when it claimed a
 	 * database from a Freebuff ad less than 30 days after the click. Console's
-	 * Worker calls this through its service binding for every first payment.
+	 * Worker calls this through its service binding for every first payment. A
+	 * payment made before the workspace is linked is not reported.
 	 */
 	async reportFreebuffSubscription(workspaceId: string, paidAt: string): Promise<ReportOutcome> {
 		const clicks = this.env.FREEBUFF_CLICK;
