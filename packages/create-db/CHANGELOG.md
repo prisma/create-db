@@ -1,5 +1,11 @@
 # create-db
 
+## 1.5.2
+
+### Patch Changes
+
+- 478aeb3: Return to the shell after creating a database. Follow the printed claim link later or use `--open` to open it immediately.
+
 ## 1.5.1
 
 ### Patch Changes
