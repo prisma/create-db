@@ -7,8 +7,11 @@ import { DurableObject } from 'cloudflare:workers';
  *
  * `create-db` sends the signed click id it read from `PRISMA_FREEBUFF_BFCID`.
  * It is kept here, per project, until the database expires, and is reported
- * to Freebuff only once the database has been claimed. The click id is never
- * logged, put in a URL or returned in a response.
+ * to Freebuff only once the database has been claimed. This worker never logs
+ * the click id, puts it in a URL or returns it in a response.
+ *
+ * Freebuff's claim button opens `/claim?bfcid=<click id>`, the only value it
+ * knows, so the project of each click id is kept as well, for as long.
  */
 
 const FREEBUFF_CONVERSIONS_URL = 'https://freebuff.com/api/advertisers/conversions';
@@ -21,6 +24,14 @@ const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 60 * 60_000];
 /** Returns the click id unchanged when it is well formed, otherwise undefined. */
 export function parseFreebuffClickId(value: unknown): string | undefined {
 	return typeof value === 'string' && CLICK_ID_PATTERN.test(value) ? value : undefined;
+}
+
+/**
+ * The name of the object that links a click id to its project. The prefix keeps
+ * it apart from the objects named after a project id.
+ */
+export function clickObjectName(clickId: string): string {
+	return `click:${clickId}`;
 }
 
 type Conversion = {
@@ -66,12 +77,31 @@ export type ClaimReport = 'reported' | 'retrying' | 'failed' | 'no-click' | 'no-
 
 type Env = { FREEBUFF_CONVERSION_API_KEY?: string };
 
-/** One per project: holds its Freebuff click id for the claim window and reports the claim. */
+/**
+ * One per project, named after it: holds its Freebuff click id for the claim
+ * window and reports the claim. And one per click id, see `clickObjectName`:
+ * holds only the project that click created.
+ */
 export class FreebuffClick extends DurableObject<Env> {
 	/** Keeps the click id until `expiresAt`, when the unclaimed database is deleted. */
 	async store(clickId: string, expiresAt: number): Promise<void> {
 		await this.ctx.storage.put('clickId', clickId);
 		await this.ctx.storage.setAlarm(expiresAt);
+	}
+
+	/**
+	 * Keeps the project this click created until `expiresAt`. An agent that runs
+	 * `create-db` again for the same click replaces it: the last database is the
+	 * one the user was left with.
+	 */
+	async linkProject(projectID: string, expiresAt: number): Promise<void> {
+		await this.ctx.storage.put('projectID', projectID);
+		await this.ctx.storage.setAlarm(expiresAt);
+	}
+
+	/** The project this click created, or null once its database has expired. */
+	async findProject(): Promise<string | null> {
+		return (await this.ctx.storage.get<string>('projectID')) ?? null;
 	}
 
 	/**
@@ -99,7 +129,7 @@ export class FreebuffClick extends DurableObject<Env> {
 		return this.#send(conversion);
 	}
 
-	/** Deletes an unclaimed click id at expiry, or retries a report that has not gone through. */
+	/** Deletes an unclaimed click id or a project link at expiry, or retries a report that has not gone through. */
 	async alarm(): Promise<void> {
 		const conversion = await this.ctx.storage.get<Conversion>('conversion');
 		if (!conversion || (await this.#send(conversion)) === 'no-api-key') {

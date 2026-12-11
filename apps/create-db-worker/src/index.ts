@@ -3,7 +3,7 @@ import DeleteDbWorkflow from './delete-workflow';
 import DeleteStaleProjectsWorkflow from './delete-stale-workflow';
 import { PosthogEventCapture } from './analytics';
 import { parseTtlMsInput, isTtlMsInRange, clampTtlMs } from './ttl';
-import { type ClaimReport, FreebuffClick, parseFreebuffClickId } from './freebuff-click';
+import { type ClaimReport, FreebuffClick, clickObjectName, parseFreebuffClickId } from './freebuff-click';
 interface Env {
 	INTEGRATION_TOKEN: string;
 	DELETE_DB_WORKFLOW: Workflow;
@@ -253,17 +253,20 @@ export const handler = {
 			ctx.waitUntil(backgroundTasks());
 
 			// Only for a database created from a Freebuff ad: store the click id
-			// before answering, so a claim always finds it. A failure here must
-			// not fail the creation.
+			// before answering, so a claim always finds it, and the project under
+			// the click id, so Freebuff's claim button does. A failure here must not
+			// fail the creation.
 			if (freebuffClickId) {
 				try {
 					const created = JSON.parse(prismaText);
 					const projectID = created.data ? created.data.id : created.id;
 					if (projectID) {
-						await env.FREEBUFF_CLICK.get(env.FREEBUFF_CLICK.idFromName(projectID)).store(
-							freebuffClickId,
-							Date.now() + clampTtlMs(parsedTtlMs),
-						);
+						const clicks = env.FREEBUFF_CLICK;
+						const expiresAt = Date.now() + clampTtlMs(parsedTtlMs);
+						await Promise.all([
+							clicks.get(clicks.idFromName(projectID)).store(freebuffClickId, expiresAt),
+							clicks.get(clicks.idFromName(clickObjectName(freebuffClickId))).linkProject(projectID, expiresAt),
+						]);
 					}
 				} catch {
 					console.error('Error storing the Freebuff click id');
@@ -302,5 +305,18 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 	 */
 	reportFreebuffClaim(projectID: string): Promise<ClaimReport> {
 		return this.env.FREEBUFF_CLICK.get(this.env.FREEBUFF_CLICK.idFromName(projectID)).reportClaim(projectID);
+	}
+
+	/**
+	 * The project created from a Freebuff ad click, or null when there is none or
+	 * its database has expired. Like `reportFreebuffClaim`, only the claim worker
+	 * can call this.
+	 */
+	async findFreebuffProject(clickId: string): Promise<string | null> {
+		const parsed = parseFreebuffClickId(clickId);
+		if (!parsed) {
+			return null;
+		}
+		return this.env.FREEBUFF_CLICK.get(this.env.FREEBUFF_CLICK.idFromName(clickObjectName(parsed))).findProject();
 	}
 }
