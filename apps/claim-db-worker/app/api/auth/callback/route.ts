@@ -23,7 +23,7 @@ import {
   getBaseUrl,
 } from "@/lib/response-utils";
 import { transferProject } from "@/lib/project-transfer";
-import { reportFreebuffClaim } from "@/lib/freebuff";
+import { linkFreebuffWorkspace, reportFreebuffClaim } from "@/lib/freebuff";
 import { buildRateLimitKey } from "@/lib/server/ratelimit";
 
 export async function GET(request: NextRequest) {
@@ -143,6 +143,8 @@ export async function GET(request: NextRequest) {
           tokenData.access_token
         );
         if (claimed) {
+          // Repairs a link that the first claim could not store.
+          linkFreebuffWorkspace(projectID, claimed.workspaceId);
           return redirectToSuccess(
             request,
             projectID.replace(/^proj_/, ""),
@@ -184,6 +186,7 @@ export async function GET(request: NextRequest) {
         projectID,
         tokenData.access_token
       );
+      linkFreebuffWorkspace(projectID, workspaceId);
 
       await sendAnalyticsEvent(
         "create_db:claim_successful",
