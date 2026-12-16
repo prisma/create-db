@@ -177,7 +177,7 @@ With `--json`, every failure prints one JSON object on stdout and exits with cod
 | `invalid_ttl` | `false` | A `--ttl` outside `30m` or `1h` to `72h` |
 | `interactive_needs_tty` | `false` | `--interactive` without a terminal |
 | `service_unreachable` | `true` | The Prisma Postgres API can't be reached |
-| `rate_limited` | `true` | Too many requests; wait `retryAfterSeconds` |
+| `rate_limited` | `true` | Too many requests; `retryAfterSeconds` is included when the service says how long to wait |
 | `api_error` | `false` for a 4xx `status`, else `true` | The API refused or failed the request |
 | `no_connection_string` | `true` | The database was created without a connection string; `claimUrl`, `deletionDate` and `projectId` are included |
 | `unexpected_error` | `false` | Anything else |

@@ -40,6 +40,10 @@ export const HINTS = {
     "Check the internet connection and https://www.prisma-status.com/, then retry.",
   rate_limited: "Wait and retry. Reuse a database you already created if you can.",
   api_error_retryable: "Retry in a few seconds.",
+  api_error_client:
+    "Running the same command again will fail the same way. Check the message, or report it at https://github.com/prisma/create-db/issues.",
+  unexpected_error:
+    "Report it at https://github.com/prisma/create-db/issues with the message.",
   no_connection_string: "Retry. If it happens again, report it at https://github.com/prisma/create-db/issues.",
 } as const;
 
@@ -102,6 +106,7 @@ export function noConnectionStringError(): CliError {
  */
 export function databaseErrorToJson(err: DatabaseError): CliJsonError {
   if (err.status === 429 || /rate_limit/i.test(err.error)) {
+    // Only the service knows when to retry; when it sends no time, say none.
     const retryAfterMs = err.rateLimitInfo?.retryAfterMs;
     return {
       success: false,
@@ -110,10 +115,9 @@ export function databaseErrorToJson(err: DatabaseError): CliJsonError {
       retryable: true,
       hint: HINTS.rate_limited,
       status: err.status ?? 429,
-      retryAfterSeconds:
-        typeof retryAfterMs === "number" && retryAfterMs > 0
-          ? Math.ceil(retryAfterMs / 1000)
-          : 60,
+      ...(typeof retryAfterMs === "number" && retryAfterMs > 0
+        ? { retryAfterSeconds: Math.ceil(retryAfterMs / 1000) }
+        : {}),
       ...(err.rateLimitInfo ? { rateLimitInfo: err.rateLimitInfo } : {}),
     };
   }
@@ -125,8 +129,11 @@ export function databaseErrorToJson(err: DatabaseError): CliJsonError {
     error: "api_error",
     message: err.message,
     retryable,
-    ...(retryable ? { hint: HINTS.api_error_retryable } : {}),
+    hint: retryable ? HINTS.api_error_retryable : HINTS.api_error_client,
     ...(err.status !== undefined ? { status: err.status } : {}),
+    // Kept from the service error printed before this change.
+    ...(err.raw !== undefined ? { raw: err.raw } : {}),
+    ...(err.details !== undefined ? { details: err.details } : {}),
   };
 }
 
@@ -189,5 +196,11 @@ export function toCliJsonError(cause: unknown): CliJsonError {
   if (status !== undefined) {
     return databaseErrorToJson({ success: false, error: "api_error", message, status });
   }
-  return { success: false, error: "unexpected_error", message, retryable: false };
+  return {
+    success: false,
+    error: "unexpected_error",
+    message,
+    retryable: false,
+    hint: HINTS.unexpected_error,
+  };
 }

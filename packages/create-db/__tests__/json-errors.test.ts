@@ -14,7 +14,15 @@ import os from "os";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI_PATH = path.resolve(__dirname, "../dist/cli.mjs");
 
-type CreateMode = "ok" | "rate_limited" | "server_error" | "client_error" | "no_connection_string";
+type CreateMode =
+  | "ok"
+  | "rate_limited"
+  | "rate_limited_worker"
+  | "server_error"
+  | "client_error"
+  | "empty_500"
+  | "health_500"
+  | "no_connection_string";
 let createMode: CreateMode = "ok";
 let server: http.Server;
 let serviceUrl: string;
@@ -28,7 +36,9 @@ beforeAll(async () => {
         res.writeHead(status, { "Content-Type": "application/json" });
         res.end(JSON.stringify(data));
       };
-      if (req.url === "/health") return json(200, { status: "ok" });
+      if (req.url === "/health") {
+        return createMode === "health_500" ? json(500, {}) : json(200, { status: "ok" });
+      }
       if (req.url === "/analytics") return json(202, {});
       if (req.url === "/regions") {
         return json(200, [{ id: "us-east-1", name: "US East", status: "available" }]);
@@ -41,6 +51,14 @@ beforeAll(async () => {
               message: "Rate limit exceeded",
               rateLimitInfo: { retryAfterMs: 30_000, currentCount: 101, maxRequests: 100 },
             });
+          case "rate_limited_worker":
+            return json(429, {
+              error: "rate_limited",
+              message: "Rate limit exceeded. Please try again later.",
+              path: "/create",
+            });
+          case "empty_500":
+            return json(500, {});
           case "server_error":
             return json(500, { error: { message: "Internal error", status: 500 } });
           case "client_error":
@@ -153,6 +171,27 @@ describe("create --json errors", () => {
 
   it("service_unreachable: regions", async () => {
     const { output } = await jsonFailure(["regions", "--json"], await closedPortUrl());
+    expect(output).toMatchObject({ error: "service_unreachable", retryable: true });
+  });
+
+  it("rate_limited as the worker's CLI limiter sends it: no retry time, none invented", async () => {
+    createMode = "rate_limited_worker";
+    const { output } = await jsonFailure(["--json", "--region", "us-east-1"]);
+    expect(output).toMatchObject({ error: "rate_limited", retryable: true, status: 429 });
+    expect(output).not.toHaveProperty("retryAfterSeconds");
+  });
+
+  it("a 5xx with an empty body is a retryable failure, never success", async () => {
+    createMode = "empty_500";
+    const { output } = await jsonFailure(["--json", "--region", "us-east-1"]);
+    expect(output.success).toBe(false);
+    expect(output.retryable).toBe(true);
+  });
+
+  it("service_unreachable when the health check fails", async () => {
+    createMode = "health_500";
+    // --region skips the location lookup; the region check passes, then /health fails.
+    const { output } = await jsonFailure(["--json", "--region", "us-east-1"]);
     expect(output).toMatchObject({ error: "service_unreachable", retryable: true });
   });
 

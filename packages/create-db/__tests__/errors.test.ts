@@ -64,14 +64,16 @@ describe("databaseErrorToJson", () => {
     });
   });
 
-  it("defaults retryAfterSeconds to 60 without rate limit info", () => {
+  it("leaves out retryAfterSeconds when the service sends no retry time", () => {
     const json = databaseErrorToJson({
       success: false,
       error: "rate_limit_exceeded",
       message: "busy",
       status: 429,
     });
-    expect(json).toMatchObject({ error: "rate_limited", retryable: true, retryAfterSeconds: 60 });
+    expect(json).toMatchObject({ error: "rate_limited", retryable: true, status: 429 });
+    expect(json).not.toHaveProperty("retryAfterSeconds");
+    expect(json).not.toHaveProperty("rateLimitInfo");
   });
 
   it("marks a 5xx api_error retryable and a 4xx one not", () => {
@@ -83,7 +85,23 @@ describe("databaseErrorToJson", () => {
     });
     const clientError = databaseErrorToJson({ ...err, status: 400 });
     expect(clientError).toMatchObject({ error: "api_error", retryable: false, status: 400 });
-    expect(clientError.hint).toBeUndefined();
+    expect(clientError.hint).toEqual(expect.any(String));
+  });
+
+  it("keeps raw and details from the service error", () => {
+    expect(
+      databaseErrorToJson({
+        success: false,
+        error: "invalid_json",
+        message: "Unexpected response from create service.",
+        raw: "<html>bad gateway</html>",
+        status: 502,
+      })
+    ).toMatchObject({ error: "api_error", raw: "<html>bad gateway</html>", status: 502 });
+    const details = { message: "Region not allowed", status: 400 };
+    expect(
+      databaseErrorToJson({ success: false, error: "api_error", message: "x", details, status: 400 })
+    ).toMatchObject({ details });
   });
 
   it("maps an unparseable response to api_error", () => {
@@ -122,12 +140,13 @@ describe("toCliJsonError", () => {
     expect(toCliJsonError(err)).toMatchObject({ error: "api_error", retryable: true, status: 503 });
   });
 
-  it("maps anything else to unexpected_error", () => {
+  it("maps anything else to unexpected_error, with a hint", () => {
     expect(toCliJsonError(new Error("weird"))).toEqual({
       success: false,
       error: "unexpected_error",
       message: "weird",
       retryable: false,
+      hint: expect.any(String),
     });
   });
 
@@ -165,5 +184,39 @@ describe("ensureOnline with json", () => {
     await expect(ensureOnline({ json: true })).rejects.toMatchObject({
       code: "service_unreachable",
     });
+  });
+});
+
+describe("the library's create() is unchanged", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  const respond = (status: number, body: unknown) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).endsWith("/analytics")
+          ? new Response("{}", { status: 202 })
+          : new Response(typeof body === "string" ? body : JSON.stringify(body), { status })
+      )
+    );
+
+  it.each([
+    [429, { error: "RATE_LIMIT_EXCEEDED", message: "m", rateLimitInfo: { retryAfterMs: 1000, currentCount: 2, maxRequests: 1 } }, "RATE_LIMIT_EXCEEDED"],
+    [429, { error: "rate_limited", message: "m" }, "rate_limit_exceeded"],
+    [500, "<html>", "invalid_json"],
+    [400, { error: { message: "bad", status: 400 } }, "api_error"],
+  ])("returns the same error values as before (%i)", async (status, body, expected) => {
+    respond(status, body);
+    const { create } = await import("../src/index.js");
+    const result = await create({ region: "us-east-1" });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBe(expected);
+      expect(result).not.toHaveProperty("retryable");
+      expect(result).not.toHaveProperty("hint");
+    }
   });
 });
