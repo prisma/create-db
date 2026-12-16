@@ -7,16 +7,22 @@ interface ClientRedirectProps {
   searchParams: { [key: string]: string | string[] | undefined };
 }
 
+function firstValue(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
 export function ClientRedirect({ searchParams }: ClientRedirectProps) {
   const router = useRouter();
 
   useEffect(() => {
-    const projectID = searchParams.projectID;
+    const projectID = firstValue(searchParams.projectID);
     if (projectID && projectID !== "undefined") {
-      // Redirect to claim API route
-      router.push(
-        `/api/claim?projectID=${projectID}&utm_source=${searchParams.utm_source || "unknown"}&utm_medium=${searchParams.utm_medium || "unknown"}`
-      );
+      const query = new URLSearchParams({
+        projectID,
+        utm_source: firstValue(searchParams.utm_source) || "unknown",
+        utm_medium: firstValue(searchParams.utm_medium) || "unknown",
+      });
+      router.push(`/api/claim?${query}`);
     }
   }, [searchParams, router]);
 
