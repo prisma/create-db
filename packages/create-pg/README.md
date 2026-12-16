@@ -44,7 +44,16 @@ npx create-pg regions
 | `--interactive` | `-i` | Interactive mode to select a region |
 | `--json` | `-j` | Output machine-readable JSON |
 | `--env <path>` | `-e` | Write DATABASE_URL and CLAIM_URL to specified .env file |
+| `--ttl <duration>` | `-t` | Custom database TTL (`30m`, `1h` ... `72h`) |
+| `--copy` | `-c` | Copy connection string to clipboard |
+| `--quiet` | `-q` | Output only the connection string (the claim URL goes to stderr) |
+| `--open` | `-o` | Open claim URL in browser |
 | `--help` | `-h` | Show help message |
+| `--version` | | Show version |
+
+## Use with coding agents
+
+Run `npx create-pg@latest --json`, give the user `claimUrl` and `deletionDate` from the output, and create one database per task. See [Use with coding agents](https://github.com/prisma/create-db/tree/main/packages/create-db#use-with-coding-agents) in the create-db README.
 
 ## Programmatic API
 
@@ -76,4 +85,4 @@ npx create-postgres@latest
 
 ## Documentation
 
-For full documentation, see the [create-db README](https://github.com/prisma/create-db/tree/main/create-db#readme).
+For full documentation, see the [create-db README](https://github.com/prisma/create-db/tree/main/packages/create-db#readme).

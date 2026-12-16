@@ -4,6 +4,7 @@ import type { ApiResponse, CreateDatabaseResult } from "../types.js";
 import { sendAnalytics } from "../utils/analytics.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
 import { claimMessageVariant } from "../utils/claim-variant.js";
+import { buildClaimUrl } from "./claim-url.js";
 
 export function getCommandName(): string {
   const executable = process.argv[1] || "create-db";
@@ -152,7 +153,10 @@ export async function createDatabaseCore(
     ?? connection?.endpoints?.pooled?.connectionString
     ?? null;
 
-  const claimUrl = `${claimDbWorkerUrl}/claim?projectID=${projectId}&utm_source=${userAgent || getCommandName()}&utm_medium=cli`;
+  const claimUrl = buildClaimUrl(claimDbWorkerUrl, {
+    projectId,
+    utmSource: userAgent || getCommandName(),
+  });
 
   const ttlMsToUse =
     typeof ttlMs === "number" && Number.isFinite(ttlMs) && ttlMs > 0

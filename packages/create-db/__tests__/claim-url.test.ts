@@ -1,0 +1,65 @@
+import { describe, it, expect } from "vitest";
+import { buildClaimUrl, setClaimUrlParam } from "../src/core/claim-url.js";
+
+const ORIGIN = "https://create-db.prisma.io";
+
+describe("buildClaimUrl", () => {
+  it("round-trips a user agent with a space, & and #", () => {
+    const claimUrl = buildClaimUrl(ORIGIN, {
+      projectId: "proj_123",
+      utmSource: "a b&c#d",
+    });
+    const url = new URL(claimUrl);
+    expect(url.origin + url.pathname).toBe(`${ORIGIN}/claim`);
+    expect(url.hash).toBe("");
+    expect(url.searchParams.get("utm_source")).toBe("a b&c#d");
+    expect(url.searchParams.get("projectID")).toBe("proj_123");
+    expect(url.searchParams.get("utm_medium")).toBe("cli");
+    expect([...url.searchParams.keys()]).toEqual([
+      "projectID",
+      "utm_source",
+      "utm_medium",
+    ]);
+  });
+
+  it("keeps a plain claim URL readable", () => {
+    expect(
+      buildClaimUrl(ORIGIN, { projectId: "proj_123", utmSource: "create-db" })
+    ).toBe(`${ORIGIN}/claim?projectID=proj_123&utm_source=create-db&utm_medium=cli`);
+  });
+
+  it("accepts a worker URL with a trailing slash or a path", () => {
+    expect(
+      buildClaimUrl(`${ORIGIN}/`, { projectId: "p", utmSource: "create-db" })
+    ).toMatch(new RegExp(`^${ORIGIN}/claim\\?`));
+    expect(
+      buildClaimUrl("http://127.0.0.1:9999/prefix", { projectId: "p", utmSource: "x" })
+    ).toMatch(/^http:\/\/127\.0\.0\.1:9999\/prefix\/claim\?/);
+  });
+
+  it("adds utm_content when given", () => {
+    const url = new URL(
+      buildClaimUrl(ORIGIN, { projectId: "p", utmSource: "x", utmContent: "json" })
+    );
+    expect(url.searchParams.get("utm_content")).toBe("json");
+  });
+});
+
+describe("setClaimUrlParam", () => {
+  it("adds a param without breaking an encoded user agent", () => {
+    const claimUrl = buildClaimUrl(ORIGIN, { projectId: "proj_123", utmSource: "a b&c#d" });
+    const url = new URL(setClaimUrlParam(claimUrl, "utm_content", "env"));
+    expect(url.searchParams.get("utm_source")).toBe("a b&c#d");
+    expect(url.searchParams.get("projectID")).toBe("proj_123");
+    expect(url.searchParams.get("utm_content")).toBe("env");
+  });
+
+  it("replaces an earlier value", () => {
+    const tagged = setClaimUrlParam(
+      setClaimUrlParam(`${ORIGIN}/claim?projectID=p`, "utm_content", "json"),
+      "utm_content",
+      "env"
+    );
+    expect(new URL(tagged).searchParams.getAll("utm_content")).toEqual(["env"]);
+  });
+});
