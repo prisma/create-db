@@ -210,7 +210,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
           printClaimReminder(result);
         }
         printError(`Failed to write environment variables to ${envPath}: ${writeResult.error}`);
-        process.exit(1);
+        return exitWhenFlushed(1);
       }
 
       if (!input.quiet) {
