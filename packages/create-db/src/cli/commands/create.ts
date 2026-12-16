@@ -207,7 +207,11 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       }
 
       if (!input.quiet) {
-        printSuccess(`Wrote DATABASE_URL and CLAIM_URL to ${envPath}`);
+        const replacedNote =
+          writeResult.replaced.length > 0
+            ? ` (replaced the existing ${writeResult.replaced.join(" and ")})`
+            : "";
+        printSuccess(`Wrote DATABASE_URL and CLAIM_URL to ${envPath}${replacedNote}`);
         printClaimReminder(result);
       }
     }

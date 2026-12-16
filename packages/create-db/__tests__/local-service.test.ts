@@ -181,6 +181,20 @@ describe("claim link handoff", () => {
     expect(result.stdout + result.stderr).not.toContain(PROMPT_TEXT);
   });
 
+  it("--env says when it replaced an existing DATABASE_URL", async () => {
+    fs.writeFileSync(path.join(workDir, ".env"), 'DATABASE_URL="postgresql://old"\n');
+
+    const result = await runCli(["--env", ".env", "--region", "us-east-1"]);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(
+      "Wrote DATABASE_URL and CLAIM_URL to .env (replaced the existing DATABASE_URL)"
+    );
+    const content = fs.readFileSync(path.join(workDir, ".env"), "utf8");
+    expect(content.match(/^DATABASE_URL=/gm)).toHaveLength(1);
+    expect(content).toContain(`DATABASE_URL="${CONNECTION_STRING}"`);
+  });
+
   it("--quiet", async () => {
     const result = await runCli(["--quiet", "--region", "us-east-1"]);
     expect(result.exitCode).toBe(0);

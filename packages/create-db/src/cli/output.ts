@@ -222,35 +222,54 @@ export const ENV_FILE_COMMENT =
   "# Prisma Postgres from create-db: free, no account needed. Open CLAIM_URL to keep it for free. Unclaimed, it is deleted. Claim it before you deploy or share an app that uses it.";
 
 /**
- * Write database credentials to an env file.
+ * Write database credentials to an env file. Existing `DATABASE_URL` and
+ * `CLAIM_URL` lines get the new value in place, so the file never holds two
+ * of either; keys the file lacks are appended. Other lines are left as is.
  * @param envPath - Path to the env file
  * @param connectionString - Database connection string
  * @param claimUrl - URL to claim the database
- * @returns Success or failure with error message
+ * @returns Success with the keys whose existing value was replaced, or failure with error message
  */
 export function writeEnvFile(
   envPath: string,
   connectionString: string | null,
   claimUrl: string
-): { success: true } | { success: false; error: string } {
+): { success: true; replaced: string[] } | { success: false; error: string } {
   try {
-    const lines = [
-      ENV_FILE_COMMENT,
-      `DATABASE_URL="${connectionString ?? ""}"`,
-      `CLAIM_URL="${claimUrl}"`,
-      "",
-    ];
+    const values: Record<string, string> = {
+      DATABASE_URL: connectionString ?? "",
+      CLAIM_URL: claimUrl,
+    };
+    const existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8") : "";
+    const hasComment = existing.split(/\r?\n/).includes(ENV_FILE_COMMENT);
+    const replaced = new Set<string>();
 
-    let prefix = "";
-    if (fs.existsSync(envPath)) {
-      const existing = fs.readFileSync(envPath, "utf8");
-      if (existing.length > 0 && !existing.endsWith("\n")) {
-        prefix = "\n";
+    const lines = existing.split("\n").flatMap((line) => {
+      const match = /^(\s*(?:export\s+)?)(DATABASE_URL|CLAIM_URL)\s*=[^\r]*(\r?)$/.exec(line);
+      if (!match) {
+        return [line];
       }
+
+      const [, lead, key, cr] = match;
+      const updated = `${lead}${key}="${values[key]}"${cr}`;
+      const commentFirst = key === "DATABASE_URL" && !hasComment && !replaced.has(key);
+      replaced.add(key);
+      return commentFirst ? [ENV_FILE_COMMENT + cr, updated] : [updated];
+    });
+
+    const missing = Object.keys(values).filter((key) => !replaced.has(key));
+    if (missing.length > 0) {
+      if (lines[lines.length - 1] === "") {
+        lines.pop();
+      }
+      if (!hasComment && !replaced.has("DATABASE_URL")) {
+        lines.push(ENV_FILE_COMMENT);
+      }
+      lines.push(...missing.map((key) => `${key}="${values[key]}"`), "");
     }
 
-    fs.appendFileSync(envPath, prefix + lines.join("\n"), { encoding: "utf8" });
-    return { success: true };
+    fs.writeFileSync(envPath, lines.join("\n"), { encoding: "utf8" });
+    return { success: true, replaced: [...replaced] };
   } catch (err) {
     return {
       success: false,

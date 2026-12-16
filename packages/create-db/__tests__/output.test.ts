@@ -55,7 +55,7 @@ describe("writeEnvFile", () => {
     expect(content).toContain('CLAIM_URL="https://example.com/claim"');
   });
 
-  it("appends to existing file with trailing newline", () => {
+  it("appends both keys to an existing file that has neither, with trailing newline", () => {
     fs.writeFileSync(envFilePath, "EXISTING=value\n");
 
     const result = writeEnvFile(
@@ -72,7 +72,7 @@ describe("writeEnvFile", () => {
     );
   });
 
-  it("appends newline prefix when existing file lacks trailing newline", () => {
+  it("appends both keys after a newline when the existing file lacks a trailing newline", () => {
     fs.writeFileSync(envFilePath, "EXISTING=value");
 
     const result = writeEnvFile(
@@ -86,6 +86,78 @@ describe("writeEnvFile", () => {
     const content = fs.readFileSync(envFilePath, "utf8");
     expect(content).toBe(
       `EXISTING=value\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://test"\nCLAIM_URL="https://claim"\n`
+    );
+  });
+
+  it("replaces existing values in place and leaves other lines untouched", () => {
+    fs.writeFileSync(
+      envFilePath,
+      `# app settings\nFOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://old"\nCLAIM_URL="https://old-claim"\nBAZ=qux\n`
+    );
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `# app settings\nFOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\nBAZ=qux\n`
+    );
+  });
+
+  it("replaces export lines, unquoted and single-quoted values, and spaces around =", () => {
+    fs.writeFileSync(
+      envFilePath,
+      `export DATABASE_URL = postgresql://old\nCLAIM_URL ='https://old-claim'\n`
+    );
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${ENV_FILE_COMMENT}\nexport DATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\n`
+    );
+  });
+
+  it("replaces DATABASE_URL and appends CLAIM_URL when the file has only DATABASE_URL", () => {
+    fs.writeFileSync(envFilePath, `FOO=bar\nDATABASE_URL="postgresql://old"\n`);
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL"] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `FOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\n`
+    );
+  });
+
+  it("replaces CLAIM_URL and appends DATABASE_URL when the file has only CLAIM_URL", () => {
+    fs.writeFileSync(envFilePath, `CLAIM_URL="https://old-claim"\nFOO=bar`);
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(result).toEqual({ success: true, replaced: ["CLAIM_URL"] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `CLAIM_URL="https://new-claim"\nFOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\n`
+    );
+  });
+
+  it("leaves commented-out and similarly named keys alone", () => {
+    const untouched = `# DATABASE_URL="postgresql://commented"\nDATABASE_URL_UNPOOLED="postgresql://other"\n`;
+    fs.writeFileSync(envFilePath, untouched);
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(result).toEqual({ success: true, replaced: [] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${untouched}${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\n`
+    );
+  });
+
+  it("keeps CRLF line endings on replaced lines", () => {
+    fs.writeFileSync(envFilePath, `${ENV_FILE_COMMENT}\r\nDATABASE_URL=old\r\nCLAIM_URL=old\r\n`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${ENV_FILE_COMMENT}\r\nDATABASE_URL="postgresql://new"\r\nCLAIM_URL="https://claim"\r\n`
     );
   });
 

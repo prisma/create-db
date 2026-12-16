@@ -147,7 +147,7 @@ When using `--json` with `regions`, the output is an array of region objects:
 
 ### Environment File Output
 
-When using `--env`, the following variables are appended to the specified file:
+When using `--env`, the following variables are written to the specified file. If the file already has `DATABASE_URL` or `CLAIM_URL`, that line gets the new value in place; keys it lacks are appended. Other lines are left unchanged.
 
 ```env
 DATABASE_URL="postgresql://user:pass@host:5432/postgres?sslmode=require"
