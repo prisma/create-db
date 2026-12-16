@@ -57,15 +57,28 @@ const INVALID_GRANT = new TokenExchangeError(
   '{"error":"invalid_grant","error_description":"code already used"}'
 );
 
-/** The PostHog events this request sent, by name, with their properties. */
-function sentEvents(): Array<{
+type SentEvent = {
   event: string;
   distinct_id: string;
   properties: Record<string, unknown>;
-}> {
+};
+
+/** Every PostHog event this request sent, in order. */
+function allSentEvents(): SentEvent[] {
   return mockFetch.mock.calls
     .filter(([url]) => String(url).includes("proxyhog"))
     .map(([, init]) => JSON.parse((init as { body: string }).body));
+}
+
+// The funnel's step events (DR-9991); tested on their own below.
+const STEP_EVENTS = new Set([
+  "create_db:claim_callback_received",
+  "create_db:claim_sign_in_retried",
+]);
+
+/** The outcome events this request sent, by name, with their properties. */
+function sentEvents(): SentEvent[] {
+  return allSentEvents().filter((e) => !STEP_EVENTS.has(e.event));
 }
 
 function callback(query: string) {

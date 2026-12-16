@@ -9,7 +9,9 @@ import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   type BrowserAnalyticsConfig,
+  CLAIM_BUTTON_CLICKED_EVENT,
   captureClaimPageViewedClient,
+  captureClientEvent,
 } from "@/lib/analytics-browser";
 import { parseRegion } from "@/lib/claim-callback";
 import { claimMessageVariant } from "@/lib/claim-variant";
@@ -67,6 +69,17 @@ export function ClaimContent({
       }
 
       setIsLoading(true);
+      // Step 2 of the claim funnel (DR-9991). Sent as a beacon, so it
+      // survives the browser leaving for sign-in; never blocks the click.
+      void captureClientEvent(
+        { key: analyticsKey, host: analyticsHost },
+        CLAIM_BUTTON_CLICKED_EVENT,
+        {
+          "project-id": projectID,
+          "claim-message-variant": claimMessageVariant(projectID),
+        },
+        { beacon: true }
+      );
       // Sign in in this tab, with the button left disabled: two sign-ins for
       // one database run two transfers at once, and the one that loses shows
       // "Transfer Failed" for a claim that worked.

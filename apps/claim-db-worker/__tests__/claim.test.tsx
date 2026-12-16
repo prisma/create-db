@@ -270,6 +270,35 @@ describe("claim page", () => {
     });
   });
 
+  describe("browser-side click event", () => {
+    it("sends create_db:claim_button_clicked once, as a beacon, when the button is clicked", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      render(
+        <ClaimPage
+          analytics={{ key: "phc_test", host: "https://proxyhog.example.com" }}
+        />
+      );
+
+      const button = screen.getByRole("button", { name: "Claim database" });
+      fireEvent.click(button);
+      // The button is disabled after the first click: one event per claim.
+      fireEvent.click(button);
+
+      await waitFor(() =>
+        expect(posthogMock.capture).toHaveBeenCalledWith(
+          "create_db:claim_button_clicked",
+          { "project-id": "test-project-123", "claim-message-variant": "a" },
+          { send_instantly: true, transport: "sendBeacon" }
+        )
+      );
+      expect(
+        posthogMock.capture.mock.calls.filter(
+          ([event]) => event === "create_db:claim_button_clicked"
+        )
+      ).toHaveLength(1);
+    });
+  });
+
   describe("integration", () => {
     it("simulates complete successful claim flow", async () => {
       mockSearchParams.set("projectID", "test-project-123");

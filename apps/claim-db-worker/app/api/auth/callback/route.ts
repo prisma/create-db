@@ -25,6 +25,7 @@ import {
 import { transferProject } from "@/lib/project-transfer";
 import { linkFreebuffWorkspace, reportFreebuffClaim } from "@/lib/freebuff";
 import { buildRateLimitKey } from "@/lib/server/ratelimit";
+import { type ClaimFailureStep, readOAuthErrorCode } from "@/lib/claim-funnel";
 
 export async function GET(request: NextRequest) {
   try {
@@ -77,6 +78,31 @@ export async function GET(request: NextRequest) {
     // Marks the claim events of a callback that came from the automatic
     // second sign-in.
     const retryProperties = callback.retry ? { "sign-in-retry": true } : {};
+    const failed = (step: ClaimFailureStep, error: string) =>
+      sendAnalyticsEvent(
+        "create_db:claim_failed",
+        {
+          "project-id": projectID,
+          "failure-step": step,
+          error,
+          ...retryProperties,
+        },
+        request
+      );
+
+    // Step 4 of the claim funnel: sign-in came back here.
+    const oauthError = readOAuthErrorCode(searchParams);
+    await sendAnalyticsEvent(
+      "create_db:claim_callback_received",
+      {
+        "project-id": projectID,
+        "has-code": Boolean(code),
+        ...(oauthError ? { "oauth-error": oauthError } : {}),
+        ...(callback.recover ? { recover: true } : {}),
+        ...retryProperties,
+      },
+      request
+    );
 
     let tokenData;
     try {
@@ -85,6 +111,11 @@ export async function GET(request: NextRequest) {
       // A code that was already used or has expired: sign in again, once.
       // The `retry` marker on the new redirect URI stops a second round.
       if (isInvalidGrant(error) && !callback.retry && env.CLIENT_ID) {
+        await sendAnalyticsEvent(
+          "create_db:claim_sign_in_retried",
+          { "project-id": projectID },
+          request
+        );
         const retryUri = claimCallbackUrl(baseUrl, {
           ...callback,
           retry: true,
@@ -96,15 +127,7 @@ export async function GET(request: NextRequest) {
 
       const errorMessage =
         error instanceof Error ? error.message : "Unknown error";
-      await sendAnalyticsEvent(
-        "create_db:claim_failed",
-        {
-          "project-id": projectID,
-          error: errorMessage,
-          ...retryProperties,
-        },
-        request
-      );
+      await failed("token-exchange", errorMessage);
       return redirectToError(
         request,
         "Authentication Failed",
@@ -123,15 +146,7 @@ export async function GET(request: NextRequest) {
       // A recovery expects the old project to be gone; that is not a new
       // failed claim.
       if (!(projectGone && callback.recover)) {
-        await sendAnalyticsEvent(
-          "create_db:claim_failed",
-          {
-            "project-id": projectID,
-            error: errorMessage,
-            ...retryProperties,
-          },
-          request
-        );
+        await failed("project-check", errorMessage);
       }
 
       if (projectGone) {
@@ -145,6 +160,15 @@ export async function GET(request: NextRequest) {
         if (claimed) {
           // Repairs a link that the first claim could not store.
           linkFreebuffWorkspace(projectID, claimed.workspaceId);
+          await sendAnalyticsEvent(
+            "create_db:claim_already_owned",
+            {
+              "project-id": projectID,
+              "workspace-id": claimed.workspaceId,
+              ...retryProperties,
+            },
+            request
+          );
           return redirectToSuccess(
             request,
             projectID.replace(/^proj_/, ""),
@@ -208,15 +232,7 @@ export async function GET(request: NextRequest) {
         databaseId
       );
     } else {
-      await sendAnalyticsEvent(
-        "create_db:claim_failed",
-        {
-          "project-id": projectID,
-          error: transferResult.error!,
-          ...retryProperties,
-        },
-        request
-      );
+      await failed("transfer", transferResult.error!);
       return redirectToError(
         request,
         "Transfer Failed",
@@ -266,6 +282,7 @@ async function recoverExpiredDatabase(
       "create_db:claim_failed",
       {
         "project-id": expiredProjectID,
+        "failure-step": "recovery-create",
         region,
         error: errorMessage,
         ...retryProperties,
@@ -287,6 +304,7 @@ async function recoverExpiredDatabase(
       {
         "project-id": newProjectID,
         "expired-project-id": expiredProjectID,
+        "failure-step": "recovery-transfer",
         region,
         error: transferResult.error!,
         ...retryProperties,

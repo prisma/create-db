@@ -71,6 +71,8 @@ describe("auth callback API", () => {
       );
 
       mockFetch
+        // create_db:claim_callback_received
+        .mockResolvedValueOnce({ ok: true, json: async () => ({}) })
         .mockResolvedValueOnce({
           ok: true,
           json: async () => ({

@@ -1,9 +1,12 @@
 // __tests__/success.test.tsx
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { useSearchParams } from "next/navigation";
-import SuccessPage from "../app/success/page";
+import { SuccessContent as SuccessPage } from "../app/success/SuccessContent";
+
+const posthogMock = vi.hoisted(() => ({ init: vi.fn(), capture: vi.fn() }));
+vi.mock("posthog-js", () => ({ default: posthogMock }));
 
 vi.mock("next/navigation", () => ({
   useSearchParams: vi.fn(),
@@ -50,6 +53,25 @@ describe("success page", () => {
       expect(
         screen.getByAltText("Prismo, the Prisma mascot, smiling")
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("browser-side event", () => {
+    it("sends create_db:claim_success_page_viewed with the proj_ id", async () => {
+      mockSearchParams.set("projectID", "abc123");
+      render(
+        <SuccessPage
+          analytics={{ key: "phc_test", host: "https://proxyhog.example.com" }}
+        />
+      );
+
+      await waitFor(() =>
+        expect(posthogMock.capture).toHaveBeenCalledWith(
+          "create_db:claim_success_page_viewed",
+          { "project-id": "proj_abc123" }
+        )
+      );
+      expect(posthogMock.capture).toHaveBeenCalledTimes(1);
     });
   });
 });
