@@ -10,14 +10,56 @@ import type { AcqSource } from "./acq-source";
  * domains name no source, so a hop from prisma.io, auth.prisma.io or this
  * site changes nothing.
  *
- * Campaign tags on this site's own URLs are not read: the claim button and
- * the CLI tag their links with `utm_source=create-db-frontend` / `create-db`,
- * which say how the visitor moved inside the product, not where they came from.
+ * Campaign tags count only when they name an outside source this list knows
+ * (ChatGPT adds `utm_source=chatgpt.com` to the links it cites, and its apps
+ * often send no referrer). The tags this product puts on its own links
+ * (`utm_source=create-db-frontend`, `create-db`, `utm_medium=claim_button`)
+ * say how the visitor moved inside the product, not where they came from, and
+ * are skipped. A CLI claim link (`utm_medium=cli`) is handled in acq-source.ts.
  *
- * The referrer and click id rules are a copy of `classifyReferrer` and
- * `CLICK_ID_SOURCES` in prisma/web packages/ui/src/lib/source.ts (also used by
- * the Console). Keep them in step.
+ * The utm, referrer and click id rules are copies of `EXACT_UTM_SOURCES`,
+ * `classifyReferrer` and `CLICK_ID_SOURCES` in prisma/web
+ * packages/ui/src/lib/source.ts (also used by the Console), keep them in step.
+ * Two deliberate differences: a github.com referrer names nothing here (see
+ * classifyReferrer), and a utm_source outside the table names nothing instead
+ * of `other`.
  */
+
+/** Outside utm_source values that name a source. Our own tags are not here. */
+const UTM_SOURCES: Record<string, AcqSource> = {
+  "chatgpt.com": "chatgpt",
+  chatgpt: "chatgpt",
+  openai: "chatgpt",
+  claude: "claude",
+  "claude.ai": "claude",
+  anthropic: "claude",
+  gemini: "gemini",
+  grok: "grok",
+  gravity: "other_ai",
+  google: "google",
+  bing: "bing",
+  reddit: "social",
+  youtube: "social",
+  x: "social",
+  twitter: "social",
+  vercel: "vercel",
+};
+
+/** utm_medium values that mark a hop inside the product, not a source. */
+const OWN_UTM_MEDIUMS = new Set(["cli", "claim_button"]);
+
+/** The outside source a landing's campaign tags name, if any. */
+export function classifyUtm(params: URLSearchParams): AcqSource | undefined {
+  const medium = params.get("utm_medium")?.trim().toLowerCase() ?? "";
+  if (OWN_UTM_MEDIUMS.has(medium)) return undefined;
+  const source = params.get("utm_source")?.trim().toLowerCase() ?? "";
+  if (!source) return undefined;
+  const exact = lookup(UTM_SOURCES, source);
+  if (exact) return exact;
+  if (source.includes("perplexity")) return "perplexity";
+  if (source.includes("copilot")) return "copilot";
+  return undefined;
+}
 
 /** Ad click ids that name a source on their own, in priority order. */
 const CLICK_ID_SOURCES: ReadonlyArray<readonly [string, AcqSource]> = [
@@ -62,7 +104,6 @@ const EXACT_REFERRER_HOSTS: Record<string, AcqSource> = {
   "kagi.com": "other_search",
   "t.co": "social",
   "x.com": "social",
-  "github.com": "social",
 };
 
 /** Sites whose subdomains count as the site itself, such as `old.reddit.com`. */
@@ -92,7 +133,7 @@ function lookup(
 
 function referrerHost(
   referrer: string
-): { host: string; app: boolean; path: string } | undefined {
+): { host: string; app: boolean } | undefined {
   if (!referrer || referrer.length > 2048) return undefined;
   let url: URL;
   try {
@@ -101,7 +142,7 @@ function referrerHost(
     return undefined;
   }
   if (url.protocol === "android-app:") {
-    return { host: url.hostname.toLowerCase(), app: true, path: "" };
+    return { host: url.hostname.toLowerCase(), app: true };
   }
   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) {
     return undefined;
@@ -110,7 +151,7 @@ function referrerHost(
     .toLowerCase()
     .replace(/\.$/, "")
     .replace(/^www\./, "");
-  return host ? { host, app: false, path: url.pathname } : undefined;
+  return host ? { host, app: false } : undefined;
 }
 
 /**
@@ -122,17 +163,17 @@ export function classifyReferrer(
 ): AcqSource | undefined {
   const parsed = referrerHost(referrer ?? "");
   if (!parsed) return undefined;
-  const { host, app, path } = parsed;
+  const { host, app } = parsed;
   if (app) return lookup(APP_REFERRERS, host) ?? "other";
   if (INTERNAL_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
     return undefined;
   }
-  // A sign-in page sent the visitor back, not a link. The path is only read
-  // here, never stored.
-  if (
-    host === "accounts.google.com" ||
-    (host === "github.com" && /^\/login(?:\/|$)/.test(path))
-  ) {
+  // A sign-in page sent the visitor back, not a link. GitHub sends only its
+  // origin to other sites (strict-origin-when-cross-origin), so the return
+  // from a GitHub sign-in on the claim flow looks like any github.com link:
+  // unlike prisma.io, this site gets those returns, so every github.com
+  // referrer names nothing here.
+  if (host === "accounts.google.com" || host === "github.com") {
     return undefined;
   }
 
@@ -153,10 +194,13 @@ export function classifyClickIds(params: URLSearchParams): AcqSource | undefined
   return CLICK_ID_SOURCES.find(([key]) => params.get(key))?.[1];
 }
 
-/** The landing's own touch: a click id first, then the referrer host. */
+/**
+ * The landing's own touch, in prisma/web's order: campaign tags, then a click
+ * id, then the referrer host.
+ */
 export function landingSource(
   params: URLSearchParams,
   referrer: string | null | undefined
 ): AcqSource | undefined {
-  return classifyClickIds(params) ?? classifyReferrer(referrer);
+  return classifyUtm(params) ?? classifyClickIds(params) ?? classifyReferrer(referrer);
 }

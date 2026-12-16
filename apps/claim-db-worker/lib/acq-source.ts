@@ -67,8 +67,17 @@ export function mergeAcqSource(
 ): AcqSourceTouches {
   const forwardedLast = parseAcqSource(params.get(SOURCE_PARAM));
   const forwardedFirst = parseAcqSource(params.get(FIRST_SOURCE_PARAM));
+  const fromCli =
+    params.get("utm_medium")?.trim().toLowerCase() === "cli";
+  // A CLI claim link is a touch of its own: the CLI, not an earlier visit to
+  // this site, brought the visitor. It moves the last touch to dev_tool so an
+  // old stored source is not forwarded on this claim's sign-in.
   const own =
-    forwardedLast || forwardedFirst ? undefined : landingSource(params, referrer);
+    forwardedLast || forwardedFirst
+      ? undefined
+      : fromCli
+        ? "dev_tool"
+        : landingSource(params, referrer);
   const last = forwardedLast ?? own;
   const first = forwardedFirst ?? last;
   return {

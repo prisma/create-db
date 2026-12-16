@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import {
   classifyClickIds,
+  classifyUtm,
   classifyReferrer,
   landingSource,
 } from "../lib/referrer-source";
@@ -27,6 +28,8 @@ describe("classifyReferrer", () => {
     expect(classifyReferrer("https://console.prisma.io/")).toBeUndefined();
     expect(classifyReferrer("https://accounts.google.com/")).toBeUndefined();
     expect(classifyReferrer("https://github.com/login/oauth")).toBeUndefined();
+    // GitHub sends only its origin, also when returning from a sign-in.
+    expect(classifyReferrer("https://github.com/")).toBeUndefined();
     expect(classifyReferrer("")).toBeUndefined();
     expect(classifyReferrer(null)).toBeUndefined();
     expect(classifyReferrer("not a url")).toBeUndefined();
@@ -60,6 +63,46 @@ describe("classifyClickIds and landingSource", () => {
         ""
       )
     ).toBeUndefined();
+  });
+});
+
+describe("classifyUtm", () => {
+  it("names outside sources and skips this product's own tags", () => {
+    expect(classifyUtm(new URLSearchParams("utm_source=chatgpt.com"))).toBe("chatgpt");
+    expect(classifyUtm(new URLSearchParams("utm_source=Perplexity-app"))).toBe("perplexity");
+    expect(classifyUtm(new URLSearchParams("utm_source=create-db-frontend&utm_medium=claim_button"))).toBeUndefined();
+    expect(classifyUtm(new URLSearchParams("utm_source=create-db&utm_medium=cli"))).toBeUndefined();
+    expect(classifyUtm(new URLSearchParams("utm_source=create_db_web"))).toBeUndefined();
+    expect(classifyUtm(new URLSearchParams("utm_source=freebuff"))).toBeUndefined();
+    expect(classifyUtm(new URLSearchParams("utm_source=__proto__"))).toBeUndefined();
+  });
+
+  it("wins over the referrer, like on prisma.io", () => {
+    expect(
+      landingSource(new URLSearchParams("utm_source=chatgpt.com"), "https://www.google.com/")
+    ).toBe("chatgpt");
+    expect(landingSource(new URLSearchParams("utm_source=chatgpt.com"), "")).toBe("chatgpt");
+  });
+});
+
+describe("mergeAcqSource on a CLI claim link", () => {
+  it("moves the last touch to dev_tool and keeps the first", () => {
+    expect(
+      mergeAcqSource(
+        { first: "google", last: "google" },
+        new URLSearchParams("projectID=p&utm_source=create-db&utm_medium=cli"),
+        ""
+      )
+    ).toEqual({ first: "google", last: "dev_tool" });
+    expect(
+      mergeAcqSource({}, new URLSearchParams("utm_source=create-db&utm_medium=cli"), "")
+    ).toEqual({ first: "dev_tool", last: "dev_tool" });
+  });
+
+  it("lets a prisma.io parameter still win", () => {
+    expect(
+      mergeAcqSource({}, new URLSearchParams("acq_source=claude&utm_medium=cli"), "")
+    ).toEqual({ first: "claude", last: "claude" });
   });
 });
 

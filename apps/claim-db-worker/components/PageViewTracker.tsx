@@ -5,6 +5,11 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { sendAnalyticsEvent } from "@/lib/analytics-client";
 import { acqSourceProperties, rememberAcqSource } from "@/lib/acq-source";
 
+// document.referrer stays the same for the whole document, also across
+// client-side navigations: only the first page view may use it, or it would
+// pull the last touch back to an older source.
+let referrerUsed = false;
+
 function PageViewTrackerContent() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -14,7 +19,9 @@ function PageViewTrackerContent() {
     if (!pathname || typeof window === "undefined") return;
 
     const fullPath = search ? `${pathname}?${search}` : pathname;
-    const source = rememberAcqSource(window.location.search, document.referrer);
+    const referrer = referrerUsed ? null : document.referrer;
+    referrerUsed = true;
+    const source = rememberAcqSource(window.location.search, referrer);
     void sendAnalyticsEvent("create_db:claim_page_viewed", {
       ...acqSourceProperties(source),
       path: pathname,
