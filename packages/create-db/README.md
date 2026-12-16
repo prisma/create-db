@@ -34,7 +34,8 @@ npx create-postgres@latest
 ### Commands
 
 ```bash
-npx create-db [create]   # Create a new database (default command)
+npx create-db            # Create a new database (default command)
+npx create-db create     # The same, with the command named
 npx create-db regions    # List available regions
 ```
 
