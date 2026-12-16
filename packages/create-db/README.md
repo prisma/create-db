@@ -290,6 +290,19 @@ The output includes a **claim URL** that allows you to keep the database permane
 - Prevents it from being auto-deleted
 - Lets you continue using the database as a long-term instance
 
+### Check or claim a database later
+
+Use the `projectId` from the create output:
+
+```bash
+npx create-db status proj_abc123          # unclaimed, or already claimed or expired
+npx create-db status proj_abc123 --json   # {"success":true,"projectId":"...","state":"unclaimed","claimUrl":"..."}
+npx create-db claim proj_abc123           # print the claim URL
+npx create-db claim proj_abc123 --open    # open it in your browser
+```
+
+`state` is `unclaimed` or `claimed_or_deleted`. A claimed database and one deleted at the end of its lifetime can't be told apart without signing in, so they share one state. `claim` gives no link for a database that is already claimed or expired, and exits with 1.
+
 ## Next Steps
 
 - Refer to the [Prisma Postgres documentation](https://www.prisma.io/docs/postgres/introduction/npx-create-db) for more details.

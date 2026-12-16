@@ -61,6 +61,35 @@ describe("claim page", () => {
       render(<ClaimPage />);
       expect(screen.getByText("Claim your database")).toBeInTheDocument();
     });
+
+    it("shows the claim button for an unclaimed database and for an unknown state", () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      const { unmount } = render(<ClaimPage state="unclaimed" />);
+      expect(screen.getByText("Claim your database")).toBeInTheDocument();
+      unmount();
+      render(<ClaimPage state="unknown" />);
+      expect(screen.getByText("Claim your database")).toBeInTheDocument();
+    });
+
+    it("says a claimed or deleted database is gone before any sign-in, and offers to find it", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      render(<ClaimPage state="claimed_or_deleted" />);
+
+      expect(screen.getByText("Already claimed or expired")).toBeInTheDocument();
+      expect(screen.queryByText("Claim your database")).not.toBeInTheDocument();
+      expect(screen.getByText("npx create-db@latest")).toBeInTheDocument();
+
+      // Sign-in sorts it out: the callback opens a database that is already
+      // the visitor's, and offers a new one for a deleted one.
+      fireEvent.click(screen.getByRole("button", { name: "Sign in to find it" }));
+      await waitFor(() =>
+        expect(mockFetch).toHaveBeenCalledWith(
+          "/api/auth/url",
+          expect.objectContaining({ method: "POST" })
+        )
+      );
+      expect(mockAssign).toHaveBeenCalled();
+    });
   });
 
   describe("functionality", () => {

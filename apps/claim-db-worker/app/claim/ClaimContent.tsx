@@ -14,11 +14,15 @@ import {
 import { parseRegion } from "@/lib/claim-callback";
 import { claimMessageVariant } from "@/lib/claim-variant";
 import { startClaimSignIn } from "@/lib/start-sign-in";
+import type { ProjectState } from "@/lib/project-status";
 
 export function ClaimContent({
   analytics,
+  state,
 }: {
   analytics?: BrowserAnalyticsConfig;
+  /** The database's state before sign-in; see `readProjectStatus`. */
+  state?: ProjectState;
 }) {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -88,6 +92,37 @@ export function ClaimContent({
       setIsLoading(false);
     }
   };
+
+  if (state === "claimed_or_deleted") {
+    return (
+      <StatePanel>
+        <Mascot expression="thinking" alt="Prismo, the Prisma mascot, thinking" className="mb-8 w-28 sm:w-32" />
+        <PrismaPostgresLogo />
+
+        <h1 className="text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06]">
+          Already claimed or expired
+        </h1>
+
+        <p className="mt-6 max-w-2xl text-pretty text-lg text-muted-foreground sm:text-xl">
+          This database was claimed into a Prisma account, or deleted because
+          it wasn&apos;t claimed in time. Sign in: if it&apos;s yours, we open
+          it. If it was deleted, you get a new one in one click.
+        </p>
+
+        <div className="mt-10">
+          <PrismButton onClick={handleClaimClick} disabled={isLoading} size="lg">
+            Sign in to find it
+            <ArrowRight className="h-5 w-5" aria-hidden />
+          </PrismButton>
+        </div>
+
+        <p className="mt-10 max-w-[48ch] text-pretty text-muted-foreground">
+          Or create a new database with{" "}
+          <code className="font-mono text-foreground">npx create-db@latest</code>
+        </p>
+      </StatePanel>
+    );
+  }
 
   return (
     <StatePanel>

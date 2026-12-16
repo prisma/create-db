@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { getEnv } from "@/lib/env";
 import { freebuffClaimTarget } from "@/lib/freebuff";
+import { readProjectStatus } from "@/lib/project-status";
 import { ClaimContent } from "./ClaimContent";
 
 export default async function ClaimPage({
@@ -21,10 +22,19 @@ export default async function ClaimPage({
   await connection();
   const env = getEnv();
 
+  // Before any sign-in: a database that is already claimed or deleted gets
+  // its own message instead of the claim button (DR-9408). A failed lookup
+  // shows today's page.
+  const status =
+    typeof projectID === "string" && projectID
+      ? await readProjectStatus(projectID)
+      : undefined;
+
   return (
     <Suspense fallback={<div>Loading...</div>}>
       <ClaimContent
         analytics={{ key: env.POSTHOG_API_KEY, host: env.POSTHOG_PROXY_HOST }}
+        state={status?.state}
       />
     </Suspense>
   );
