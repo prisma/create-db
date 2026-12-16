@@ -45,7 +45,7 @@ npx create-db --json
 # Show help
 npx create-db --help
 
-# Write DATABASE_URL and CLAIM_URL to .env (replaces them if the file already has them)
+# Append DATABASE_URL and CLAIM_URL to .env (the file is created if it doesn't exist)
 npx create-db --env .env
 
 # Alternative command shorthand names work the same way
@@ -223,25 +223,24 @@ npx wrangler dev --port 9999
 #### 3. Test CLI
 
 ```bash
-cd packages/create-db
-pnpm build
-node dist/cli.mjs
-node dist/cli.mjs --region us-east-1
-node dist/cli.mjs --interactive
+# From the repository root
+pnpm --filter create-db build
+node packages/create-db/dist/cli.mjs
+node packages/create-db/dist/cli.mjs --region us-east-1
+node packages/create-db/dist/cli.mjs --interactive
 ```
 
 ### Testing
 
 ```bash
-# Build, typecheck and test every package
+# From the repository root: build, typecheck and test every package
 pnpm build
 pnpm typecheck
 pnpm test
 
 # Test the CLI only
-cd packages/create-db
-pnpm test
-node dist/cli.mjs --help
+pnpm --filter create-db test
+node packages/create-db/dist/cli.mjs --help
 ```
 
 ## Architecture
