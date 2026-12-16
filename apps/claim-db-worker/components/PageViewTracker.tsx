@@ -14,7 +14,7 @@ function PageViewTrackerContent() {
     if (!pathname || typeof window === "undefined") return;
 
     const fullPath = search ? `${pathname}?${search}` : pathname;
-    const source = rememberAcqSource(window.location.search);
+    const source = rememberAcqSource(window.location.search, document.referrer);
     void sendAnalyticsEvent("create_db:claim_page_viewed", {
       ...acqSourceProperties(source),
       path: pathname,
