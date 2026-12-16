@@ -135,7 +135,7 @@ describe("writeEnvFile", () => {
 
     expect(result).toEqual({ success: true, replaced: ["CLAIM_URL"] });
     expect(fs.readFileSync(envFilePath, "utf8")).toBe(
-      `CLAIM_URL="https://new-claim"\nFOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\n`
+      `${ENV_FILE_COMMENT}\nCLAIM_URL="https://new-claim"\nFOO=bar\nDATABASE_URL="postgresql://new"\n`
     );
   });
 
@@ -159,6 +159,92 @@ describe("writeEnvFile", () => {
     expect(fs.readFileSync(envFilePath, "utf8")).toBe(
       `${ENV_FILE_COMMENT}\r\nDATABASE_URL="postgresql://new"\r\nCLAIM_URL="https://claim"\r\n`
     );
+  });
+
+  it("keeps one line per key when an older run left duplicates", () => {
+    fs.writeFileSync(
+      envFilePath,
+      `${ENV_FILE_COMMENT}\nDATABASE_URL="a"\nCLAIM_URL="b"\nFOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="c"\nCLAIM_URL="d"\n`
+    );
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\nFOO=bar\n${ENV_FILE_COMMENT}\n`
+    );
+  });
+
+  it("keeps an existing DATABASE_URL when there is no connection string", () => {
+    fs.writeFileSync(envFilePath, `DATABASE_URL="postgresql://good"\nCLAIM_URL="https://old-claim"\n`);
+
+    const result = writeEnvFile(envFilePath, null, "https://new-claim");
+
+    expect(result).toEqual({ success: true, replaced: ["CLAIM_URL"] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `DATABASE_URL="postgresql://good"\n${ENV_FILE_COMMENT}\nCLAIM_URL="https://new-claim"\n`
+    );
+  });
+
+  it("keeps an inline comment after a replaced value", () => {
+    fs.writeFileSync(envFilePath, `DATABASE_URL="postgresql://old" # prod\nCLAIM_URL=https://old # mine\n`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new" # prod\nCLAIM_URL="https://new-claim" # mine\n`
+    );
+  });
+
+  it("does not treat a # inside a value as a comment", () => {
+    fs.writeFileSync(envFilePath, `DATABASE_URL="postgresql://a # b"\nCLAIM_URL=https://old#frag\n`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\n`
+    );
+  });
+
+  it("uses CRLF for appended lines in a CRLF file", () => {
+    fs.writeFileSync(envFilePath, `FOO=1\r\nDATABASE_URL=old\r\n`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `FOO=1\r\n${ENV_FILE_COMMENT}\r\nDATABASE_URL="postgresql://new"\r\nCLAIM_URL="https://claim"\r\n`
+    );
+  });
+
+  it("uses CRLF when appending to a CRLF file without the keys", () => {
+    fs.writeFileSync(envFilePath, `FOO=1\r\nBAR=2`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `FOO=1\r\nBAR=2\r\n${ENV_FILE_COMMENT}\r\nDATABASE_URL="postgresql://new"\r\nCLAIM_URL="https://claim"\r\n`
+    );
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the file mode and leaves no temp file when rewriting", () => {
+    fs.writeFileSync(envFilePath, `DATABASE_URL=old\n`);
+    fs.chmodSync(envFilePath, 0o600);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.statSync(envFilePath).mode & 0o777).toBe(0o600);
+    expect(fs.readdirSync(tempDir)).toEqual([".env"]);
+  });
+
+  it.skipIf(process.platform === "win32")("rewrites the target of a symlinked env file and keeps the link", () => {
+    const target = path.join(tempDir, "real.env");
+    fs.writeFileSync(target, `DATABASE_URL=old\n`);
+    fs.symlinkSync(target, envFilePath);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.lstatSync(envFilePath).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(target, "utf8")).toContain('DATABASE_URL="postgresql://new"');
   });
 
   it("handles empty existing file", () => {
