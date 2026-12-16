@@ -57,28 +57,15 @@ const INVALID_GRANT = new TokenExchangeError(
   '{"error":"invalid_grant","error_description":"code already used"}'
 );
 
-type SentEvent = {
+/** The PostHog events this request sent, by name, with their properties. */
+function sentEvents(): Array<{
   event: string;
   distinct_id: string;
   properties: Record<string, unknown>;
-};
-
-/** Every PostHog event this request sent, in order. */
-function allSentEvents(): SentEvent[] {
+}> {
   return mockFetch.mock.calls
     .filter(([url]) => String(url).includes("proxyhog"))
     .map(([, init]) => JSON.parse((init as { body: string }).body));
-}
-
-// The funnel's step events (DR-9991); tested on their own below.
-const STEP_EVENTS = new Set([
-  "create_db:claim_callback_received",
-  "create_db:claim_sign_in_retried",
-]);
-
-/** The outcome events this request sent, by name, with their properties. */
-function sentEvents(): SentEvent[] {
-  return allSentEvents().filter((e) => !STEP_EVENTS.has(e.event));
 }
 
 function callback(query: string) {
@@ -123,8 +110,12 @@ describe("expired database", () => {
     expect(transferProject).not.toHaveBeenCalled();
 
     const events = sentEvents();
-    expect(events.map((e) => e.event)).toEqual(["create_db:claim_failed"]);
-    expect(events[0]!.properties["project-id"]).toBe("proj_old");
+    expect(events.map((e) => e.event)).toEqual([
+      "create_db:claim_callback_received",
+      "create_db:claim_failed",
+    ]);
+    expect(events[1]!.properties["project-id"]).toBe("proj_old");
+    expect(events[1]!.properties["already-claimed"]).toBe(false);
   });
 
   it("shows the success page when the project is already in the user's account", async () => {
@@ -151,6 +142,11 @@ describe("expired database", () => {
       "ws1",
       "db1"
     );
+    expect(sentEvents().map((e) => e.event)).toEqual([
+      "create_db:claim_callback_received",
+      "create_db:claim_failed",
+      "create_db:claim_already_owned",
+    ]);
     expect(redirectToExpired).not.toHaveBeenCalled();
   });
 
@@ -225,16 +221,23 @@ describe("expired database", () => {
     const events = sentEvents();
     // The old project's expected 404 is not a second failed claim.
     expect(events.map((e) => e.event)).toEqual([
+      "create_db:claim_callback_received",
       "create_db:claim_expired_recovered",
     ]);
-    expect(events[0]!.properties).toMatchObject({
+    expect(events[0]!.properties).toEqual({
+      $process_person_profile: false,
+      "project-id": "proj_old",
+      "has-code": true,
+      recover: true,
+    });
+    expect(events[1]!.properties).toMatchObject({
       "project-id": "proj_new",
       "expired-project-id": "proj_old",
       region: "eu-central-1",
       "workspace-id": "ws1",
       "database-id": "db2",
     });
-    expect(events[0]!.distinct_id).toBe("project:proj_new");
+    expect(events[1]!.distinct_id).toBe("project:proj_new");
   });
 
   it("still reports the recovered claim when the lookups after it fail", async () => {
@@ -263,6 +266,7 @@ describe("expired database", () => {
     await GET(request);
 
     expect(sentEvents().map((e) => e.event)).toEqual([
+      "create_db:claim_callback_received",
       "create_db:claim_expired_recovered",
     ]);
     expect(redirectToSuccess).toHaveBeenCalledWith(request, "new", "", "");
@@ -331,9 +335,13 @@ describe("expired database", () => {
 
     const events = sentEvents();
     expect(events.map((e) => e.event)).toEqual([
+      "create_db:claim_callback_received",
       "create_db:claim_expired_recovered",
     ]);
-    expect(events[0]!.properties["sign-in-retry"]).toBe(true);
+    // Every event of the second callback is marked, the new one included.
+    expect(events.every((e) => e.properties["sign-in-retry"] === true)).toBe(
+      true
+    );
   });
 
   it("uses the default region when the claim URL named none", async () => {
@@ -390,6 +398,7 @@ describe("expired database", () => {
       "Prisma API error: 500"
     );
     expect(sentEvents().map((e) => e.event)).toEqual([
+      "create_db:claim_callback_received",
       "create_db:claim_failed",
     ]);
   });
@@ -414,7 +423,11 @@ describe("sign-in retry", () => {
       "http://localhost:3000/api/auth/callback?projectID=proj_1&region=eu-central-1&retry=1"
     );
     expect(redirectToError).not.toHaveBeenCalled();
-    expect(sentEvents()).toEqual([]);
+    // The first callback: reached, then the one retry; no outcome yet.
+    expect(sentEvents().map((e) => e.event)).toEqual([
+      "create_db:claim_callback_received",
+      "create_db:claim_sign_in_retried",
+    ]);
   });
 
   it("shows the error when the second sign-in fails too", async () => {
@@ -435,8 +448,13 @@ describe("sign-in retry", () => {
       expect.stringContaining("invalid_grant")
     );
     const events = sentEvents();
-    expect(events.map((e) => e.event)).toEqual(["create_db:claim_failed"]);
-    expect(events[0]!.properties["sign-in-retry"]).toBe(true);
+    expect(events.map((e) => e.event)).toEqual([
+      "create_db:claim_callback_received",
+      "create_db:claim_failed",
+    ]);
+    expect(events.every((e) => e.properties["sign-in-retry"] === true)).toBe(
+      true
+    );
   });
 
   it("does not retry other token exchange failures", async () => {
@@ -467,7 +485,12 @@ describe("sign-in retry", () => {
     await GET(callback("projectID=proj_1&retry=1"));
 
     const events = sentEvents();
-    expect(events.map((e) => e.event)).toEqual(["create_db:claim_successful"]);
-    expect(events[0]!.properties["sign-in-retry"]).toBe(true);
+    expect(events.map((e) => e.event)).toEqual([
+      "create_db:claim_callback_received",
+      "create_db:claim_successful",
+    ]);
+    expect(events.every((e) => e.properties["sign-in-retry"] === true)).toBe(
+      true
+    );
   });
 });

@@ -297,6 +297,49 @@ describe("claim page", () => {
         )
       ).toHaveLength(1);
     });
+
+    it("is not sent again on a re-render", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      const props = {
+        analytics: { key: "phc_test", host: "https://proxyhog.example.com" },
+      };
+      const { rerender } = render(<ClaimPage {...props} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Claim database" }));
+      await waitFor(() => expect(mockAssign).toHaveBeenCalledTimes(1));
+      rerender(<ClaimPage {...props} />);
+      rerender(<ClaimPage {...props} />);
+
+      expect(
+        posthogMock.capture.mock.calls.filter(
+          ([event]) => event === "create_db:claim_button_clicked"
+        )
+      ).toHaveLength(1);
+    });
+
+    it("is sent even when the sign-in URL cannot be fetched, and the button works again", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 500 });
+      mockSearchParams.set("projectID", "test-project-123");
+      render(
+        <ClaimPage
+          analytics={{ key: "phc_test", host: "https://proxyhog.example.com" }}
+        />
+      );
+
+      const button = screen.getByRole("button", { name: "Claim database" });
+      fireEvent.click(button);
+
+      // The click is its own step: it is recorded although the hand-off to
+      // sign-in (sent by /api/auth/url) never happens.
+      await waitFor(() => expect(button).not.toBeDisabled());
+      expect(
+        posthogMock.capture.mock.calls.filter(
+          ([event]) => event === "create_db:claim_button_clicked"
+        )
+      ).toHaveLength(1);
+      expect(mockAssign).not.toHaveBeenCalled();
+    });
   });
 
   describe("integration", () => {

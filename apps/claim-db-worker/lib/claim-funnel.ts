@@ -71,20 +71,3 @@ export function readOAuthErrorCode(
   const error = searchParams.get("error");
   return error && OAUTH_ERROR_PATTERN.test(error) ? error : undefined;
 }
-
-// Query parameters that must never reach analytics: the sign-in code and
-// state, and anything the sign-in server writes as free text.
-const SECRET_PARAMS = ["code", "state", "error_description"];
-
-/** The URL with the sign-in code, state and error text removed. */
-export function scrubUrl(rawUrl: string): string {
-  try {
-    const url = new URL(rawUrl);
-    for (const param of SECRET_PARAMS) {
-      url.searchParams.delete(param);
-    }
-    return url.toString();
-  } catch {
-    return "";
-  }
-}

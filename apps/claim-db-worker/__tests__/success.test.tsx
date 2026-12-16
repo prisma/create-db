@@ -73,5 +73,24 @@ describe("success page", () => {
       );
       expect(posthogMock.capture).toHaveBeenCalledTimes(1);
     });
+
+    it("is sent once, not again on a re-render", async () => {
+      mockSearchParams.set("projectID", "proj_abc123");
+      const props = {
+        analytics: { key: "phc_test", host: "https://proxyhog.example.com" },
+      };
+      const { rerender } = render(<SuccessPage {...props} />);
+      await waitFor(() => expect(posthogMock.capture).toHaveBeenCalledTimes(1));
+      rerender(<SuccessPage {...props} />);
+      rerender(<SuccessPage {...props} />);
+
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(posthogMock.capture).toHaveBeenCalledTimes(1);
+      // An id that already has the prefix keeps it, once.
+      expect(posthogMock.capture).toHaveBeenCalledWith(
+        "create_db:claim_success_page_viewed",
+        { "project-id": "proj_abc123" }
+      );
+    });
   });
 });

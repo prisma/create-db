@@ -272,6 +272,7 @@ The system tracks usage via PostHog:
 - Claim attempts and successes
 - Claims of a replacement for an expired database (`create_db:claim_expired_recovered`)
 - Claim page views sent from the browser itself (`create_db:claim_page_viewed_client`), to tell real visits from fetches
+- One event per step of a claim, each with the claim's `project-id` (with its `proj_` prefix), so the steps join into a funnel by project: button clicked (`create_db:claim_button_clicked`, browser), sent to sign-in (`create_db:claim_sign_in_started`), back from sign-in (`create_db:claim_callback_received`), automatic second sign-in (`create_db:claim_sign_in_retried`), outcome (`create_db:claim_successful`, `create_db:claim_already_owned` or `create_db:claim_failed` with `failure-step` and, after a project check, `already-claimed`), success page viewed (`create_db:claim_success_page_viewed`, browser). Group by `project-id`, not by person: browser and server events have different distinct ids
 - Databases created in the web interface (`create_db:web_database_created`, with the project id) and copies of the command on the home page (`create_db:command_copied`). Both carry the browser's anonymous id, as the page view event does, so they can be counted per landing URL
 - Error tracking
 - Usage patterns

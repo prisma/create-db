@@ -105,8 +105,9 @@ export async function GET(request: NextRequest) {
         ...(oauthError ? { "oauth-error": oauthError } : {}),
         ...(callback.recover ? { recover: true } : {}),
         ...retryProperties,
-      },
-      request
+      }
+      // No `request`: its URL holds the sign-in code and state, which must
+      // not reach analytics as $current_url.
     );
 
     let tokenData;
@@ -118,8 +119,7 @@ export async function GET(request: NextRequest) {
       if (isInvalidGrant(error) && !callback.retry && env.CLIENT_ID) {
         await sendAnalyticsEvent(
           "create_db:claim_sign_in_retried",
-          { "project-id": projectID },
-          request
+          { "project-id": projectID }
         );
         const retryUri = claimCallbackUrl(baseUrl, {
           ...callback,
@@ -194,8 +194,7 @@ export async function GET(request: NextRequest) {
               "project-id": projectID,
               "workspace-id": claimed.workspaceId,
               ...retryProperties,
-            },
-            request
+            }
           );
           return redirectToSuccess(
             request,

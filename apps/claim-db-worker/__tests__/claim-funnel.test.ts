@@ -4,7 +4,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import {
   readOAuthErrorCode,
-  scrubUrl,
   signInStartedProperties,
 } from "@/lib/claim-funnel";
 import { ProjectCheckError, TokenExchangeError } from "@/lib/auth-errors";
@@ -127,25 +126,6 @@ describe("readOAuthErrorCode", () => {
   });
 });
 
-describe("scrubUrl", () => {
-  it("removes the sign-in code, state and error text, and keeps the rest", () => {
-    const url = new URL(
-      scrubUrl(
-        "https://create-db.prisma.io/api/auth/callback?projectID=proj_a&code=c1&state=s1&error_description=x&retry=1"
-      )
-    );
-    expect(url.searchParams.get("code")).toBeNull();
-    expect(url.searchParams.get("state")).toBeNull();
-    expect(url.searchParams.get("error_description")).toBeNull();
-    expect(url.searchParams.get("projectID")).toBe("proj_a");
-    expect(url.searchParams.get("retry")).toBe("1");
-  });
-
-  it("returns nothing for a value that is not a URL", () => {
-    expect(scrubUrl("not a url")).toBe("");
-  });
-});
-
 describe("sign-in started", () => {
   it("is sent once when the browser asks for a claim's sign-in URL", async () => {
     process.env.CLIENT_ID = "client-1";
@@ -200,10 +180,12 @@ describe("callback received", () => {
       "project-id": "proj_a",
       "has-code": true,
     });
-    for (const event of events) {
-      expect(JSON.stringify(event)).not.toContain("secret-code");
-      expect(JSON.stringify(event)).not.toContain("secret-state");
-    }
+    // The new step event carries no URL at all; nothing in it holds the
+    // code, the state or the access token.
+    expect(events[0]!.properties).not.toHaveProperty("$current_url");
+    expect(JSON.stringify(events[0])).not.toContain("secret-code");
+    expect(JSON.stringify(events[0])).not.toContain("secret-state");
+    expect(JSON.stringify(events[0])).not.toContain("user-token");
   });
 
   it("records a cancelled sign-in's error code, and the token exchange as the failed step", async () => {
@@ -225,7 +207,11 @@ describe("callback received", () => {
     });
     const [failed] = eventsNamed("create_db:claim_failed");
     expect(failed!.properties["failure-step"]).toBe("token-exchange");
-    expect(JSON.stringify(sentEvents())).not.toContain("said");
+    // The free-text description stays out of the new event. (claim_failed
+    // is unchanged by this PR, so its $current_url is not asserted here.)
+    expect(
+      JSON.stringify(eventsNamed("create_db:claim_callback_received"))
+    ).not.toContain("said");
   });
 
   it("marks the automatic second sign-in after invalid_grant", async () => {

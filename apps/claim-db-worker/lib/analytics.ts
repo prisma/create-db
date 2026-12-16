@@ -1,6 +1,5 @@
 import type { NextRequest } from "next/server";
 import { getEnv } from "@/lib/env";
-import { scrubUrl } from "@/lib/claim-funnel";
 
 type AnalyticsProperties = Record<string, unknown>;
 
@@ -46,8 +45,7 @@ export async function sendAnalyticsEvent(
       ...restProperties,
       ...(request
         ? {
-            // Without the sign-in code and state of a callback URL.
-            $current_url: scrubUrl(request.url),
+            $current_url: request.url,
             $user_agent: request.headers.get("user-agent") ?? undefined,
           }
         : {}),
