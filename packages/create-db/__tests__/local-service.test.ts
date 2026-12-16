@@ -40,6 +40,7 @@ let server: http.Server;
 let serviceUrl: string;
 let analytics: AnalyticsEvent[] = [];
 let workDir: string;
+let returnConnectionString = true;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -74,9 +75,9 @@ beforeAll(async () => {
               region: { id: "us-east-1" },
               connections: [
                 {
-                  endpoints: {
-                    direct: { connectionString: CONNECTION_STRING },
-                  },
+                  endpoints: returnConnectionString
+                    ? { direct: { connectionString: CONNECTION_STRING } }
+                    : {},
                 },
               ],
             },
@@ -96,6 +97,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   analytics = [];
+  returnConnectionString = true;
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-local-"));
 });
 
@@ -193,6 +195,39 @@ describe("claim link handoff", () => {
     const content = fs.readFileSync(path.join(workDir, ".env"), "utf8");
     expect(content.match(/^DATABASE_URL=/gm)).toHaveLength(1);
     expect(content).toContain(`DATABASE_URL="${CONNECTION_STRING}"`);
+  });
+
+  it("--env says DATABASE_URL was left unchanged when no connection string came back", async () => {
+    returnConnectionString = false;
+    fs.writeFileSync(path.join(workDir, ".env"), 'DATABASE_URL="postgresql://good"\n');
+
+    const result = await runCli(["--env", ".env", "--region", "us-east-1"]);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Wrote CLAIM_URL to .env");
+    expect(result.stdout).not.toContain("Wrote DATABASE_URL");
+    expect(result.stderr).toContain("the existing DATABASE_URL in .env was left unchanged");
+    expect(fs.readFileSync(path.join(workDir, ".env"), "utf8")).toContain(
+      'DATABASE_URL="postgresql://good"'
+    );
+  });
+
+  it("--env prints the connection string and claim URL when the file cannot be written", async () => {
+    const result = await runCli(["--env", "missing-dir/.env", "--region", "us-east-1"]);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain(CONNECTION_STRING);
+    expect(result.stdout).toContain(CLAIM_ORIGIN);
+    expect(result.stderr).toContain("Failed to write environment variables to missing-dir/.env");
+  });
+
+  it("--env --quiet prints the connection string when the file cannot be written", async () => {
+    const result = await runCli(["--quiet", "--env", "missing-dir/.env", "--region", "us-east-1"]);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe(CONNECTION_STRING);
+    expect(result.stderr).toContain(CLAIM_ORIGIN);
+    expect(result.stderr).toContain("Failed to write environment variables");
   });
 
   it("--quiet", async () => {

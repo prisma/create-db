@@ -228,19 +228,19 @@ type EnvKey = "DATABASE_URL" | "CLAIM_URL";
  * Write database credentials to an env file. The first existing
  * `DATABASE_URL` and `CLAIM_URL` line gets the new value in place, keeping
  * any inline comment, and later lines with the same key are dropped, so the
- * file ends with one of each. Keys the file lacks are appended. Other lines
- * are left as is. With no connection string, an existing `DATABASE_URL` is
- * kept.
+ * file ends with one of each; a create-db comment directly above a dropped
+ * duplicate goes too. Keys the file lacks are appended. Other lines are left
+ * as is. With no connection string, an existing `DATABASE_URL` is kept.
  * @param envPath - Path to the env file
  * @param connectionString - Database connection string
  * @param claimUrl - URL to claim the database
- * @returns Success with the keys whose existing value was replaced, or failure with error message
+ * @returns Success with the keys whose existing value was replaced or kept, or failure with error message
  */
 export function writeEnvFile(
   envPath: string,
   connectionString: string | null,
   claimUrl: string
-): { success: true; replaced: EnvKey[] } | { success: false; error: string } {
+): { success: true; replaced: EnvKey[]; kept: EnvKey[] } | { success: false; error: string } {
   try {
     const values: Record<EnvKey, string> = {
       DATABASE_URL: connectionString ?? "",
@@ -255,36 +255,43 @@ export function writeEnvFile(
     let commentWritten = existing.split(/\r?\n/).includes(ENV_FILE_COMMENT);
     const seen = new Set<EnvKey>();
     const replaced: EnvKey[] = [];
+    const kept: EnvKey[] = [];
     let changed = false;
+    const isComment = (line: string | undefined) => line?.replace(/\r$/, "") === ENV_FILE_COMMENT;
 
-    const lines = existing.split("\n").flatMap((line) => {
+    const lines: string[] = [];
+    for (const line of existing.split("\n")) {
       const match = keyLine.exec(line);
       if (!match) {
-        return [line];
+        lines.push(line);
+        continue;
       }
 
       const [, lead, name, inlineComment = "", cr] = match;
       const key = name as EnvKey;
       if (seen.has(key)) {
         changed = true;
-        return [];
+        if (isComment(lines.at(-1)) && lines.slice(0, -1).some(isComment)) {
+          lines.pop();
+        }
+        continue;
       }
 
       seen.add(key);
       if (key === "DATABASE_URL" && connectionString === null) {
-        return [line];
+        kept.push(key);
+        lines.push(line);
+        continue;
       }
 
       changed = true;
       replaced.push(key);
-      const updated = `${lead}${key}="${values[key]}"${inlineComment}${cr}`;
-      if (commentWritten) {
-        return [updated];
+      if (!commentWritten) {
+        commentWritten = true;
+        lines.push(ENV_FILE_COMMENT + cr);
       }
-
-      commentWritten = true;
-      return [ENV_FILE_COMMENT + cr, updated];
-    });
+      lines.push(`${lead}${key}="${values[key]}"${inlineComment}${cr}`);
+    }
 
     const missing = keys.filter((key) => !seen.has(key));
     const appended =
@@ -300,7 +307,7 @@ export function writeEnvFile(
     if (!changed) {
       const prefix = existing.length > 0 && !existing.endsWith("\n") ? eol : "";
       fs.appendFileSync(envPath, prefix + appended, { encoding: "utf8" });
-      return { success: true, replaced };
+      return { success: true, replaced, kept };
     }
 
     let content = lines.join("\n");
@@ -315,12 +322,14 @@ export function writeEnvFile(
       fs.writeFileSync(temp, content, { encoding: "utf8" });
       fs.chmodSync(temp, fs.statSync(target).mode & 0o7777);
       fs.renameSync(temp, target);
-    } catch (err) {
+    } catch {
+      // A rename fails where an in-place write can work: an unwritable
+      // directory, a single-file bind mount, a file held open on Windows.
       fs.rmSync(temp, { force: true });
-      throw err;
+      fs.writeFileSync(target, content, { encoding: "utf8" });
     }
 
-    return { success: true, replaced };
+    return { success: true, replaced, kept };
   } catch (err) {
     return {
       success: false,

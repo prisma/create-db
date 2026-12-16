@@ -97,7 +97,7 @@ describe("writeEnvFile", () => {
 
     const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
 
-    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"] });
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"], kept: [] });
     expect(fs.readFileSync(envFilePath, "utf8")).toBe(
       `# app settings\nFOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\nBAZ=qux\n`
     );
@@ -111,7 +111,7 @@ describe("writeEnvFile", () => {
 
     const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
 
-    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"] });
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"], kept: [] });
     expect(fs.readFileSync(envFilePath, "utf8")).toBe(
       `${ENV_FILE_COMMENT}\nexport DATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\n`
     );
@@ -122,7 +122,7 @@ describe("writeEnvFile", () => {
 
     const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim");
 
-    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL"] });
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL"], kept: [] });
     expect(fs.readFileSync(envFilePath, "utf8")).toBe(
       `FOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\n`
     );
@@ -133,7 +133,7 @@ describe("writeEnvFile", () => {
 
     const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
 
-    expect(result).toEqual({ success: true, replaced: ["CLAIM_URL"] });
+    expect(result).toEqual({ success: true, replaced: ["CLAIM_URL"], kept: [] });
     expect(fs.readFileSync(envFilePath, "utf8")).toBe(
       `${ENV_FILE_COMMENT}\nCLAIM_URL="https://new-claim"\nFOO=bar\nDATABASE_URL="postgresql://new"\n`
     );
@@ -145,7 +145,7 @@ describe("writeEnvFile", () => {
 
     const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim");
 
-    expect(result).toEqual({ success: true, replaced: [] });
+    expect(result).toEqual({ success: true, replaced: [], kept: [] });
     expect(fs.readFileSync(envFilePath, "utf8")).toBe(
       `${untouched}${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\n`
     );
@@ -161,7 +161,7 @@ describe("writeEnvFile", () => {
     );
   });
 
-  it("keeps one line per key when an older run left duplicates", () => {
+  it("keeps one line per key and one create-db comment when an older run left duplicates", () => {
     fs.writeFileSync(
       envFilePath,
       `${ENV_FILE_COMMENT}\nDATABASE_URL="a"\nCLAIM_URL="b"\nFOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="c"\nCLAIM_URL="d"\n`
@@ -169,9 +169,9 @@ describe("writeEnvFile", () => {
 
     const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
 
-    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"] });
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"], kept: [] });
     expect(fs.readFileSync(envFilePath, "utf8")).toBe(
-      `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\nFOO=bar\n${ENV_FILE_COMMENT}\n`
+      `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\nFOO=bar\n`
     );
   });
 
@@ -180,7 +180,7 @@ describe("writeEnvFile", () => {
 
     const result = writeEnvFile(envFilePath, null, "https://new-claim");
 
-    expect(result).toEqual({ success: true, replaced: ["CLAIM_URL"] });
+    expect(result).toEqual({ success: true, replaced: ["CLAIM_URL"], kept: ["DATABASE_URL"] });
     expect(fs.readFileSync(envFilePath, "utf8")).toBe(
       `DATABASE_URL="postgresql://good"\n${ENV_FILE_COMMENT}\nCLAIM_URL="https://new-claim"\n`
     );
@@ -235,6 +235,36 @@ describe("writeEnvFile", () => {
     expect(fs.statSync(envFilePath).mode & 0o777).toBe(0o600);
     expect(fs.readdirSync(tempDir)).toEqual([".env"]);
   });
+
+  it("keeps the only create-db comment when it sits above a duplicate", () => {
+    fs.writeFileSync(envFilePath, `DATABASE_URL="a"\n${ENV_FILE_COMMENT}\nDATABASE_URL="b"\n`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `DATABASE_URL="postgresql://new"\n${ENV_FILE_COMMENT}\nCLAIM_URL="https://claim"\n`
+    );
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "writes in place when the directory cannot take a temp file",
+    () => {
+      fs.writeFileSync(envFilePath, `FOO=bar\nDATABASE_URL=old\n`);
+      fs.chmodSync(tempDir, 0o555);
+
+      try {
+        const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+        expect(result).toEqual({ success: true, replaced: ["DATABASE_URL"], kept: [] });
+        expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+          `FOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\n`
+        );
+        expect(fs.readdirSync(tempDir)).toEqual([".env"]);
+      } finally {
+        fs.chmodSync(tempDir, 0o755);
+      }
+    }
+  );
 
   it.skipIf(process.platform === "win32")("rewrites the target of a symlinked env file and keeps the link", () => {
     const target = path.join(tempDir, "real.env");
