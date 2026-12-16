@@ -26,7 +26,7 @@ npx create-postgres@latest
 - Run `npx create-db@latest --json` and read the one JSON object on stdout.
 - Give the user `claimUrl` and `deletionDate`: unclaimed, the database is deleted then (or show `userMessage`, which has both).
 - Create one database per task and reuse it; don't run the command again to retry a later step.
-- `--env .env` also appends `DATABASE_URL` and `CLAIM_URL` to that file.
+- `--env .env` also writes `DATABASE_URL` and `CLAIM_URL` to that file.
 - `connectionString` (and `DATABASE_URL`) is a direct (not pooled) Postgres connection string, `postgresql://…`, for Prisma ORM, `psql` or any Postgres driver.
 
 ## CLI Usage
