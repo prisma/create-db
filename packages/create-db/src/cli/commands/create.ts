@@ -16,6 +16,11 @@ import {
   createDatabase,
 } from "../../core/services.js";
 import {
+  databaseErrorToJson,
+  interactiveNeedsTtyError,
+  noConnectionStringError,
+} from "../errors.js";
+import {
   showIntro,
   showOutro,
   showCancelled,
@@ -125,7 +130,10 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
   if (input.json || envEnabled || input.quiet) {
     if (interactiveMode) {
-      await ensureOnline();
+      // The region prompt needs a terminal; without one --json would print
+      // the prompt instead of JSON.
+      if (input.json && !process.stdin.isTTY) throw interactiveNeedsTtyError();
+      await ensureOnline({ json: input.json });
       const regions = await fetchRegions();
 
       const selectedRegion = await select({
@@ -159,7 +167,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       );
     }
 
-    await ensureOnline();
+    await ensureOnline({ json: input.json });
     const created = await createDatabase(
       region,
       userAgent,
@@ -172,7 +180,17 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
     if (input.json) {
       if (!created.success) {
-        printJson(created);
+        printJson(databaseErrorToJson(created));
+        return exitWhenFlushed(1);
+      }
+      if (!created.connectionString) {
+        // Keep the claim URL: the database exists until its deletion date.
+        printJson({
+          ...noConnectionStringError().toJson(),
+          claimUrl: created.claimUrl,
+          deletionDate: created.deletionDate,
+          projectId: created.projectId,
+        });
         return exitWhenFlushed(1);
       }
 

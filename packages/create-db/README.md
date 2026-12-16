@@ -156,6 +156,32 @@ CLAIM_URL="https://create-db.prisma.io/claim?projectID=..."
 
 The CLI also prints the claim URL and deletion time, so the person running it can claim the database before it is deleted.
 
+### JSON errors
+
+With `--json`, every failure prints one JSON object on stdout and exits with code 1. `error` says what failed, `retryable` says whether running the same command again can work, and `hint`, when present, says what to do:
+
+```json
+{
+  "success": false,
+  "error": "invalid_ttl",
+  "message": "option '-t, --ttl [duration]' argument '99h' is invalid. ...",
+  "retryable": false,
+  "hint": "Use --ttl 24h. Allowed values are 30m, or 1h-72h."
+}
+```
+
+| `error` | `retryable` | When |
+|---------|-------------|------|
+| `invalid_flag` | `false` | An unknown flag or argument |
+| `invalid_region` | `false` | An unknown `--region`; `hint` lists the regions |
+| `invalid_ttl` | `false` | A `--ttl` outside `30m` or `1h` to `72h` |
+| `interactive_needs_tty` | `false` | `--interactive` without a terminal |
+| `service_unreachable` | `true` | The Prisma Postgres API can't be reached |
+| `rate_limited` | `true` | Too many requests; wait `retryAfterSeconds` |
+| `api_error` | `false` for a 4xx `status`, else `true` | The API refused or failed the request |
+| `no_connection_string` | `true` | The database was created without a connection string; `claimUrl`, `deletionDate` and `projectId` are included |
+| `unexpected_error` | `false` | Anything else |
+
 ## Programmatic API
 
 You can also use `create-db` as a library in your Node.js applications:

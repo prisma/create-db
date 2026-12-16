@@ -1,0 +1,193 @@
+import { RegionSchema, type DatabaseError } from "../types.js";
+import { TTL_ALLOWED_VALUES_TEXT } from "../utils/ttl.js";
+
+/**
+ * The `error` values `--json` can print. An agent decides what to do from
+ * `error` and `retryable`, and shows `hint` to the person when it has one.
+ */
+export type CliErrorCode =
+  | "invalid_flag"
+  | "invalid_region"
+  | "invalid_ttl"
+  | "interactive_needs_tty"
+  | "service_unreachable"
+  | "rate_limited"
+  | "api_error"
+  | "no_connection_string"
+  | "unexpected_error";
+
+/** The one JSON object printed on stdout when a command fails with `--json`. */
+export interface CliJsonError {
+  success: false;
+  error: CliErrorCode;
+  message: string;
+  retryable: boolean;
+  hint?: string;
+  status?: number;
+  retryAfterSeconds?: number;
+  rateLimitInfo?: DatabaseError["rateLimitInfo"];
+}
+
+const REGION_IDS = RegionSchema.options;
+
+export const HINTS = {
+  invalid_flag: "Run create-db --help to see the flags.",
+  invalid_region: `Use one of: ${REGION_IDS.join(", ")}. Or leave out --region to use the nearest one.`,
+  invalid_ttl: `Use --ttl 24h. Allowed values are ${TTL_ALLOWED_VALUES_TEXT}.`,
+  interactive_needs_tty:
+    "Run without --interactive and pass --region instead, for example --region us-east-1.",
+  service_unreachable:
+    "Check the internet connection and https://www.prisma-status.com/, then retry.",
+  rate_limited: "Wait and retry. Reuse a database you already created if you can.",
+  api_error_retryable: "Retry in a few seconds.",
+  no_connection_string: "Retry. If it happens again, report it at https://github.com/prisma/create-db/issues.",
+} as const;
+
+/** A failure with a known `--json` error code, thrown inside a command. */
+export class CliError extends Error {
+  readonly code: CliErrorCode;
+  readonly retryable: boolean;
+  readonly hint?: string;
+
+  constructor(
+    code: CliErrorCode,
+    message: string,
+    options: { retryable?: boolean; hint?: string } = {}
+  ) {
+    super(message);
+    this.name = "CliError";
+    this.code = code;
+    this.retryable = options.retryable ?? false;
+    this.hint = options.hint;
+  }
+
+  toJson(): CliJsonError {
+    return {
+      success: false,
+      error: this.code,
+      message: this.message,
+      retryable: this.retryable,
+      ...(this.hint ? { hint: this.hint } : {}),
+    };
+  }
+}
+
+export function serviceUnreachableError(): CliError {
+  return new CliError(
+    "service_unreachable",
+    "Cannot reach the Prisma Postgres API server.",
+    { retryable: true, hint: HINTS.service_unreachable }
+  );
+}
+
+export function interactiveNeedsTtyError(): CliError {
+  return new CliError(
+    "interactive_needs_tty",
+    "--interactive needs a terminal to choose a region, and none is attached.",
+    { hint: HINTS.interactive_needs_tty }
+  );
+}
+
+export function noConnectionStringError(): CliError {
+  return new CliError(
+    "no_connection_string",
+    "The database was created but the service returned no connection string.",
+    { retryable: true, hint: HINTS.no_connection_string }
+  );
+}
+
+/**
+ * Map a failed create request to its `--json` error. Fields the CLI printed
+ * before (`message`, `status`, `rateLimitInfo`) are kept.
+ */
+export function databaseErrorToJson(err: DatabaseError): CliJsonError {
+  if (err.status === 429 || /rate_limit/i.test(err.error)) {
+    const retryAfterMs = err.rateLimitInfo?.retryAfterMs;
+    return {
+      success: false,
+      error: "rate_limited",
+      message: err.message,
+      retryable: true,
+      hint: HINTS.rate_limited,
+      status: err.status ?? 429,
+      retryAfterSeconds:
+        typeof retryAfterMs === "number" && retryAfterMs > 0
+          ? Math.ceil(retryAfterMs / 1000)
+          : 60,
+      ...(err.rateLimitInfo ? { rateLimitInfo: err.rateLimitInfo } : {}),
+    };
+  }
+
+  // A 5xx, or no status at all (a broken response), may pass on a retry.
+  const retryable = err.status === undefined || err.status >= 500;
+  return {
+    success: false,
+    error: "api_error",
+    message: err.message,
+    retryable,
+    ...(retryable ? { hint: HINTS.api_error_retryable } : {}),
+    ...(err.status !== undefined ? { status: err.status } : {}),
+  };
+}
+
+/**
+ * Turn an argument error from the CLI parser into a `--json` error. The parser
+ * names the option in its message, for example
+ * `option '-r, --region [value]' argument 'mars-1' is invalid`.
+ */
+export function argumentErrorToJson(message: string): CliJsonError {
+  let code: CliErrorCode = "invalid_flag";
+  if (/--region\b/.test(message)) code = "invalid_region";
+  else if (/--ttl\b/.test(message)) code = "invalid_ttl";
+
+  return {
+    success: false,
+    error: code,
+    // The TTL message ends with a list of examples for people; the hint has one.
+    message: message.split(/\n\s*\n/)[0]!.trim(),
+    retryable: false,
+    hint: HINTS[code as "invalid_flag" | "invalid_region" | "invalid_ttl"],
+  };
+}
+
+/** Whether an error means the service could not be reached at all. */
+export function isNetworkError(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  // fetch() rejects with a TypeError ("fetch failed") whose cause carries the
+  // system error code.
+  const code = (cause as { cause?: { code?: string } }).cause?.code;
+  return (
+    (cause.name === "TypeError" && /fetch failed/i.test(cause.message)) ||
+    (typeof code === "string" &&
+      /^(ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|UND_ERR_)/.test(code))
+  );
+}
+
+/** The error and its causes, outermost first: trpc-cli and oRPC wrap what a command throws. */
+function causeChain(cause: unknown): unknown[] {
+  const chain: unknown[] = [];
+  let current = cause;
+  while (current !== undefined && current !== null && chain.length < 10) {
+    chain.push(current);
+    current = (current as { cause?: unknown }).cause;
+  }
+  return chain;
+}
+
+/** Map anything a command threw to a `--json` error. */
+export function toCliJsonError(cause: unknown): CliJsonError {
+  const chain = causeChain(cause);
+  const cliError = chain.find((c): c is CliError => c instanceof CliError);
+  if (cliError) return cliError.toJson();
+  if (chain.some(isNetworkError)) return serviceUnreachableError().toJson();
+
+  const innermost = chain[chain.length - 1] ?? cause;
+  const message = innermost instanceof Error ? innermost.message : String(innermost);
+  const status = chain
+    .map((c) => (c as { status?: unknown }).status)
+    .find((s): s is number => typeof s === "number" && s >= 400);
+  if (status !== undefined) {
+    return databaseErrorToJson({ success: false, error: "api_error", message, status });
+  }
+  return { success: false, error: "unexpected_error", message, retryable: false };
+}
