@@ -1,0 +1,65 @@
+// The claim page's server part (DR-9408): the state lookup before sign-in
+// shares the rate limit and never blocks a valid claim.
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const limit = vi.hoisted(() => vi.fn());
+const readProjectStatus = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/env", () => ({
+  getEnv: vi.fn(() => ({
+    CLAIM_DB_RATE_LIMITER: { limit },
+    POSTHOG_API_KEY: "k",
+    POSTHOG_PROXY_HOST: "https://proxyhog.example.com",
+  })),
+}));
+vi.mock("@/lib/project-status", () => ({ readProjectStatus }));
+vi.mock("@/lib/freebuff", () => ({ freebuffClaimTarget: vi.fn() }));
+vi.mock("next/server", () => ({ connection: vi.fn(async () => undefined) }));
+vi.mock("next/headers", () => ({
+  headers: vi.fn(async () => new Headers({ "cf-connecting-ip": "203.0.113.9" })),
+}));
+vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+
+const { default: ClaimPage } = await import("../app/claim/page");
+
+/** The `state` the page hands to ClaimContent. */
+async function renderedState(query: Record<string, string>) {
+  const element = await ClaimPage({ searchParams: Promise.resolve(query) });
+  // <Suspense><ClaimContent state=… /></Suspense>
+  return (element.props.children as { props: { state?: string } }).props.state;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  limit.mockResolvedValue({ success: true });
+  readProjectStatus.mockResolvedValue({ state: "claimed_or_deleted" });
+});
+
+describe("claim page state lookup", () => {
+  it("looks the database up once, under the worker's rate limit", async () => {
+    await expect(renderedState({ projectID: "proj_a" })).resolves.toBe(
+      "claimed_or_deleted"
+    );
+    expect(limit).toHaveBeenCalledWith({
+      key: "GET:203.0.113.9:/claim:status",
+    });
+    expect(readProjectStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("over the limit, skips the lookup and shows today's page", async () => {
+    limit.mockResolvedValue({ success: false });
+    await expect(renderedState({ projectID: "proj_a" })).resolves.toBeUndefined();
+    expect(readProjectStatus).not.toHaveBeenCalled();
+  });
+
+  it("when the limiter itself fails, shows today's page", async () => {
+    limit.mockRejectedValue(new Error("binding down"));
+    await expect(renderedState({ projectID: "proj_a" })).resolves.toBeUndefined();
+    expect(readProjectStatus).not.toHaveBeenCalled();
+  });
+
+  it("does no lookup without a project id", async () => {
+    await expect(renderedState({})).resolves.toBeUndefined();
+    expect(limit).not.toHaveBeenCalled();
+    expect(readProjectStatus).not.toHaveBeenCalled();
+  });
+});

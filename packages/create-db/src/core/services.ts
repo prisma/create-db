@@ -12,11 +12,6 @@ const CLAIM_DB_WORKER_URL =
 
 export { flushAnalytics };
 
-/** The claim worker's base URL, for the `status` and `claim` commands. */
-export function getClaimWorkerUrl() {
-  return CLAIM_DB_WORKER_URL;
-}
-
 /**
  * Send an analytics event to the create-db worker.
  * @param eventName - Name of the event to track

@@ -23,7 +23,9 @@ export const CLAIM_PAGE_VIEWED_CLIENT_EVENT =
  */
 export async function captureClaimPageViewedClient(
   config: BrowserAnalyticsConfig | undefined,
-  projectID: string
+  projectID: string,
+  /** Extra properties, such as `claim-state`; the existing ones never change. */
+  extra: Record<string, unknown> = {}
 ): Promise<void> {
   const key = config?.key;
   const host = config?.host?.replace(/\/+$/, "");
@@ -56,6 +58,7 @@ export async function captureClaimPageViewedClient(
     });
     posthog.capture(CLAIM_PAGE_VIEWED_CLIENT_EVENT, {
       "project-id": projectID,
+      ...extra,
     });
   } catch {
     // Analytics must never break the claim page.

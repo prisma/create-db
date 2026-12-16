@@ -90,6 +90,22 @@ describe("claim page", () => {
       );
       expect(mockAssign).toHaveBeenCalled();
     });
+
+    it("tags the view event with the state, so these views stay out of page → claimed", async () => {
+      mockSearchParams.set("projectID", "proj_x");
+      render(
+        <ClaimPage
+          state="claimed_or_deleted"
+          analytics={{ key: "phc_test", host: "https://proxyhog.example.com" }}
+        />
+      );
+      await waitFor(() =>
+        expect(posthogMock.capture).toHaveBeenCalledWith(
+          "create_db:claim_page_viewed_client",
+          { "project-id": "proj_x", "claim-state": "claimed_or_deleted" }
+        )
+      );
+    });
   });
 
   describe("functionality", () => {

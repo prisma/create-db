@@ -41,12 +41,16 @@ export function ClaimContent({
   const analyticsHost = analytics?.host;
   useEffect(() => {
     if (projectID) {
+      // `claim-state` only when the server looked the database up, so views
+      // of the "already claimed or expired" page can be left out of
+      // page → claimed (DR-9408).
       void captureClaimPageViewedClient(
         { key: analyticsKey, host: analyticsHost },
-        projectID
+        projectID,
+        state ? { "claim-state": state } : {}
       );
     }
-  }, [projectID, analyticsKey, analyticsHost]);
+  }, [projectID, analyticsKey, analyticsHost, state]);
 
   // Back from sign-in restores this page from the bfcache with the button
   // still disabled.

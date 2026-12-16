@@ -36,9 +36,9 @@ describe("readProjectStatus", () => {
       }),
     });
 
+    // Only the state: nothing from the project's details is passed on.
     await expect(readProjectStatus("proj_a")).resolves.toEqual({
       state: "unclaimed",
-      createdAt: "2026-12-16T14:39:52.756Z",
     });
     expect(mockFetch).toHaveBeenCalledWith(
       "https://api.prisma.io/v1/projects/proj_a",
@@ -46,6 +46,8 @@ describe("readProjectStatus", () => {
         headers: expect.objectContaining({
           Authorization: "Bearer integration-token",
         }),
+        // The claim page waits on this; it gives up instead of hanging.
+        signal: expect.any(AbortSignal),
       })
     );
   });
@@ -72,30 +74,42 @@ describe("readProjectStatus", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it("leaves out a createdAt that isn't a date", async () => {
-    mockFetch.mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ data: { createdAt: "soon" } }),
-    });
+  it("is unknown, not a state, when the lookup times out", async () => {
+    mockFetch.mockRejectedValue(
+      Object.assign(new Error("timed out"), { name: "TimeoutError" })
+    );
     await expect(readProjectStatus("proj_a")).resolves.toEqual({
-      state: "unclaimed",
+      state: "unknown",
     });
   });
 });
 
 describe("GET /api/status", () => {
-  it("answers the state with the project id and no caching", async () => {
+  it("answers a bare 404 as claimed_or_deleted, never as one of the two, with only the state and no caching", async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
 
     const response = await status("projectID=proj_a");
 
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    await expect(response.json()).resolves.toEqual({
-      projectId: "proj_a",
-      state: "claimed_or_deleted",
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body).toEqual({ state: "claimed_or_deleted" });
+    expect(Object.keys(body)).toEqual(["state"]);
+  });
+
+  it("answers an unclaimed database with only its state", async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: { id: "proj_a", workspace: { id: "wksp_1" }, name: "n" },
+      }),
     });
+
+    const response = await status("projectID=proj_a");
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ state: "unclaimed" });
   });
 
   it("never passes on the API's response text", async () => {
@@ -111,12 +125,14 @@ describe("GET /api/status", () => {
     expect(response.status).toBe(503);
     const body = await response.text();
     expect(body).not.toContain("internal detail");
-    expect(JSON.parse(body)).toEqual({ projectId: "proj_a", state: "unknown" });
+    expect(JSON.parse(body)).toEqual({ state: "unknown" });
   });
 
   it("refuses a missing or malformed project id without a lookup", async () => {
     expect((await status("")).status).toBe(400);
     expect((await status("projectID=a%2Fb")).status).toBe(400);
+    expect((await status("projectID=..%2Fregions%2Fpostgres")).status).toBe(400);
+    expect((await status("projectID=")).status).toBe(400);
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

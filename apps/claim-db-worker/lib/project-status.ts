@@ -13,11 +13,10 @@ import { getEnv } from "@/lib/env";
  */
 export type ProjectState = "unclaimed" | "claimed_or_deleted" | "unknown";
 
-export type ProjectStatus = {
-  state: ProjectState;
-  /** When the project was created, if the API said so. */
-  createdAt?: string;
-};
+export type ProjectStatus = { state: ProjectState };
+
+// The claim page waits on this lookup; past this, it shows today's page.
+const LOOKUP_TIMEOUT_MS = 1500;
 
 // Prisma project ids, such as `proj_...` or a bare cuid.
 const PROJECT_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
@@ -27,8 +26,8 @@ export function isProjectId(value: unknown): value is string {
 }
 
 /**
- * Looks the project up with create-db's own token. Never throws and never
- * returns the API's response text.
+ * Looks the project up with create-db's own token. Never throws, never
+ * returns the API's response text and gives up after 1.5 s (`unknown`).
  */
 export async function readProjectStatus(
   projectID: string
@@ -47,27 +46,16 @@ export async function readProjectStatus(
           "Content-Type": "application/json",
           Authorization: `Bearer ${env.INTEGRATION_TOKEN}`,
         },
+        signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
       }
     );
 
+    // A bare 404 is the same for a claimed and a deleted project, so it is
+    // never reported as one of the two.
     if (response.status === 404) {
       return { state: "claimed_or_deleted" };
     }
-    if (!response.ok) {
-      return { state: "unknown" };
-    }
-
-    const body = (await response.json().catch(() => ({}))) as {
-      data?: { createdAt?: unknown };
-      createdAt?: unknown;
-    };
-    const createdAt = body.data?.createdAt ?? body.createdAt;
-    return {
-      state: "unclaimed",
-      ...(typeof createdAt === "string" && !Number.isNaN(Date.parse(createdAt))
-        ? { createdAt: new Date(createdAt).toISOString() }
-        : {}),
-    };
+    return { state: response.ok ? "unclaimed" : "unknown" };
   } catch {
     return { state: "unknown" };
   }

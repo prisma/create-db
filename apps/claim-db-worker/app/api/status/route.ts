@@ -5,9 +5,10 @@ import { buildRateLimitKey } from "@/lib/server/ratelimit";
 
 /**
  * `GET /api/status?projectID=<id>`: where a create-db database stands, for
- * the claim page, `create-db status` and agents. Answers
- * `{ projectId, state, createdAt? }`; see `ProjectState`. Holds no secrets and
- * shares the claim worker's rate limit.
+ * `create-db status` and agents. Answers `{ state }` only (see
+ * `ProjectState`): 200 for `unclaimed` and `claimed_or_deleted`, 503 for
+ * `unknown`. No ids, owner or upstream text. Rate limited like the rest of
+ * the claim worker.
  */
 export async function GET(request: NextRequest) {
   const env = getEnv();
@@ -39,7 +40,7 @@ export async function GET(request: NextRequest) {
 
   const status = await readProjectStatus(projectID);
   return NextResponse.json(
-    { projectId: projectID, ...status },
+    { state: status.state },
     {
       status: status.state === "unknown" ? 503 : 200,
       headers: { "Cache-Control": "no-store" },

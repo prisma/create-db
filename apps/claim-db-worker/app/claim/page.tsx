@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
@@ -25,8 +26,10 @@ export default async function ClaimPage({
   // Before any sign-in: a database that is already claimed or deleted gets
   // its own message instead of the claim button (DR-9408). A failed lookup
   // shows today's page.
+  // The lookup shares the worker's rate limit: over it, the page skips the
+  // lookup and shows today's page, so a valid claim is never blocked.
   const status =
-    typeof projectID === "string" && projectID
+    typeof projectID === "string" && projectID && (await mayLookUp(env))
       ? await readProjectStatus(projectID)
       : undefined;
 
@@ -38,4 +41,21 @@ export default async function ClaimPage({
       />
     </Suspense>
   );
+}
+
+async function mayLookUp(env: ReturnType<typeof getEnv>): Promise<boolean> {
+  try {
+    const h = await headers();
+    const ip =
+      h.get("cf-connecting-ip") ||
+      h.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      h.get("x-real-ip") ||
+      "unknown-ip";
+    const { success } = await env.CLAIM_DB_RATE_LIMITER.limit({
+      key: `GET:${ip}:/claim:status`,
+    });
+    return success;
+  } catch {
+    return false;
+  }
 }
