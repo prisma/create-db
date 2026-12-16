@@ -257,7 +257,27 @@ describe("outcome", () => {
 
     const [failed] = eventsNamed("create_db:claim_failed");
     expect(failed!.properties["failure-step"]).toBe("project-check");
+    expect(failed!.properties["already-claimed"]).toBe(false);
     expect(eventsNamed("create_db:claim_already_owned")).toEqual([]);
+  });
+
+  it("sends claim_failed without already-claimed when the account lookup fails", async () => {
+    vi.mocked(validateProject).mockRejectedValue(
+      new ProjectCheckError(404, "{}")
+    );
+    mockFetch.mockImplementation(async (url: string) =>
+      String(url).includes("proxyhog")
+        ? { ok: true, json: async () => ({}) }
+        : { ok: false, status: 500, json: async () => ({}) }
+    );
+
+    const res = await GET(callback("code=c&state=s&projectID=proj_a"));
+
+    const [failed] = eventsNamed("create_db:claim_failed");
+    expect(failed!.properties["failure-step"]).toBe("project-check");
+    expect(failed!.properties).not.toHaveProperty("already-claimed");
+    expect(res.headers.get("location")).toContain("/error");
+    expect(res.headers.get("location")).not.toContain("/expired");
   });
 
   it("sends claim_already_owned, next to the unchanged claim_failed, for a database claimed before", async () => {
@@ -285,6 +305,11 @@ describe("outcome", () => {
       "create_db:claim_failed",
       "create_db:claim_already_owned",
     ]);
+    const [failed] = eventsNamed("create_db:claim_failed");
+    expect(failed!.properties).toMatchObject({
+      "failure-step": "project-check",
+      "already-claimed": true,
+    });
     const [owned] = eventsNamed("create_db:claim_already_owned");
     expect(owned!.properties).toMatchObject({
       "project-id": "proj_a",

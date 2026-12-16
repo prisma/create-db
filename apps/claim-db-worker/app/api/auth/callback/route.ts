@@ -78,7 +78,11 @@ export async function GET(request: NextRequest) {
     // Marks the claim events of a callback that came from the automatic
     // second sign-in.
     const retryProperties = callback.retry ? { "sign-in-retry": true } : {};
-    const failed = (step: ClaimFailureStep, error: string) =>
+    const failed = (
+      step: ClaimFailureStep,
+      error: string,
+      extra: Record<string, unknown> = {}
+    ) =>
       sendAnalyticsEvent(
         "create_db:claim_failed",
         {
@@ -86,6 +90,7 @@ export async function GET(request: NextRequest) {
           "failure-step": step,
           error,
           ...retryProperties,
+          ...extra,
         },
         request
       );
@@ -143,20 +148,43 @@ export async function GET(request: NextRequest) {
       const projectGone = isProjectGone(error);
       const errorMessage =
         error instanceof Error ? error.message : "Unknown error";
+      // Claimed already, into this account? Looked up before claim_failed
+      // is sent, so the event can say so: `already-claimed` marks the
+      // project-check failures that are a repeat visit rather than a lost
+      // claim (DR-9986). The event and its other properties are unchanged.
+      // A lookup that fails (rather than finding nothing) still sends the
+      // event, without the property, then throws to the error page below,
+      // so it never leads to a replacement database.
+      let claimed: Awaited<ReturnType<typeof findProjectInAccount>> = null;
+      let lookupError: unknown;
+      if (projectGone) {
+        try {
+          claimed = await findProjectInAccount(
+            projectID,
+            tokenData.access_token
+          );
+        } catch (lookupFailure) {
+          lookupError = lookupFailure ?? new Error("Project lookup failed");
+        }
+      }
+
       // A recovery expects the old project to be gone; that is not a new
       // failed claim.
       if (!(projectGone && callback.recover)) {
-        await failed("project-check", errorMessage);
+        await failed(
+          "project-check",
+          errorMessage,
+          projectGone && lookupError === undefined
+            ? { "already-claimed": claimed !== null }
+            : {}
+        );
+      }
+      if (lookupError !== undefined) {
+        throw lookupError;
       }
 
       if (projectGone) {
-        // Claimed already, into this account: show that, not "expired". A
-        // lookup that fails (rather than finding nothing) throws to the error
-        // page below, so it never leads to a replacement database.
-        const claimed = await findProjectInAccount(
-          projectID,
-          tokenData.access_token
-        );
+        // Claimed already, into this account: show that, not "expired".
         if (claimed) {
           // Repairs a link that the first claim could not store.
           linkFreebuffWorkspace(projectID, claimed.workspaceId);
