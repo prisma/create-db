@@ -31,10 +31,12 @@ describe("buildClaimUrl", () => {
   it("accepts a worker URL with a trailing slash or a path", () => {
     expect(
       buildClaimUrl(`${ORIGIN}/`, { projectId: "p", utmSource: "create-db" })
-    ).toMatch(new RegExp(`^${ORIGIN}/claim\\?`));
+        .startsWith(`${ORIGIN}/claim?`)
+    ).toBe(true);
     expect(
       buildClaimUrl("http://127.0.0.1:9999/prefix", { projectId: "p", utmSource: "x" })
-    ).toMatch(/^http:\/\/127\.0\.0\.1:9999\/prefix\/claim\?/);
+        .startsWith("http://127.0.0.1:9999/prefix/claim?")
+    ).toBe(true);
   });
 
   it("adds utm_content when given", () => {
