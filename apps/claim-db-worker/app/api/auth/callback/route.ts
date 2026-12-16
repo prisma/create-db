@@ -153,7 +153,11 @@ export async function GET(request: NextRequest) {
           );
         }
 
-        if (callback.recover) {
+        // A recovery runs only on the first callback. On the automatic second
+        // sign-in the first one may already have made the replacement (a
+        // refreshed callback reuses its code), so the person gets the expired
+        // page and its one-click offer again instead of a second database.
+        if (callback.recover && !callback.retry) {
           return await recoverExpiredDatabase(
             request,
             callback,
@@ -326,6 +330,7 @@ async function recoverExpiredDatabase(
     request,
     newProjectID.replace(/^proj_/, ""),
     workspaceId,
-    databaseId
+    databaseId,
+    { recovered: true }
   );
 }

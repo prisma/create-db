@@ -206,7 +206,8 @@ describe("expired database", () => {
       request,
       "new",
       "ws1",
-      "db2"
+      "db2",
+      { recovered: true }
     );
 
     const events = sentEvents();
@@ -252,7 +253,9 @@ describe("expired database", () => {
     expect(sentEvents().map((e) => e.event)).toEqual([
       "create_db:claim_expired_recovered",
     ]);
-    expect(redirectToSuccess).toHaveBeenCalledWith(request, "new", "", "");
+    expect(redirectToSuccess).toHaveBeenCalledWith(request, "new", "", "", {
+      recovered: true,
+    });
     expect(redirectToError).not.toHaveBeenCalled();
   });
 
@@ -300,27 +303,24 @@ describe("expired database", () => {
     );
   });
 
-  it("marks a recovery that came from the second sign-in", async () => {
+  it("does not make a second replacement on the automatic second sign-in", async () => {
+    // A refreshed recovery callback reuses its code: invalid_grant, then a
+    // second sign-in with retry=1. The first callback may already have made
+    // the replacement, so this one offers the expired page again.
     vi.mocked(validateProject).mockRejectedValue(PROJECT_GONE);
-    vi.mocked(createTemporaryDatabase).mockResolvedValue({
-      response: {},
-      projectId: "proj_new",
-      region: "us-east-1",
-      name: "n",
-    });
-    vi.mocked(transferProject).mockResolvedValue({
-      success: true,
-      transferResponse: {},
-    });
     projectNotInAccount();
 
-    await GET(callback("projectID=proj_old&recover=1&retry=1"));
+    const request = callback("projectID=proj_old&region=eu-central-1&recover=1&retry=1");
+    await GET(request);
 
-    const events = sentEvents();
-    expect(events.map((e) => e.event)).toEqual([
-      "create_db:claim_expired_recovered",
-    ]);
-    expect(events[0]!.properties["sign-in-retry"]).toBe(true);
+    expect(createTemporaryDatabase).not.toHaveBeenCalled();
+    expect(transferProject).not.toHaveBeenCalled();
+    expect(redirectToExpired).toHaveBeenCalledWith(
+      request,
+      "proj_old",
+      "eu-central-1"
+    );
+    expect(sentEvents()).toEqual([]);
   });
 
   it("uses the default region when the claim URL named none", async () => {

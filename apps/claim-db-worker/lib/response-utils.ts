@@ -28,13 +28,19 @@ export function redirectToSuccess(
   request: NextRequest,
   projectID: string,
   workspaceId: string,
-  databaseId: string
+  databaseId: string,
+  options: { recovered?: boolean } = {}
 ): Response {
   const params = new URLSearchParams({
     projectID: projectID,
     workspaceId: workspaceId,
     databaseId: databaseId,
   });
+  // A new database that replaced an expired one: the success page must not
+  // say the app's old connection string still works (DR-10023).
+  if (options.recovered) {
+    params.set("recovered", "1");
+  }
 
   const baseUrl = getBaseUrl(request);
   const successUrl = `${baseUrl}/success?${params.toString()}`;
