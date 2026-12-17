@@ -126,6 +126,16 @@ export function databaseErrorToJson(err: DatabaseError): CliJsonError {
     };
   }
 
+  if (err.error === "invalid_claim_url" && err.status === undefined) {
+    return {
+      success: false,
+      error: "api_error",
+      message: err.message,
+      retryable: false,
+      hint: "Correct CLAIM_DB_WORKER_URL or unset it to use the default claim service.",
+    };
+  }
+
   // A 5xx, or no status at all (a broken response), may pass on a retry.
   const retryable = err.status === undefined || err.status >= 500;
   return {

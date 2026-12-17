@@ -43,6 +43,20 @@ describe("argumentErrorToJson", () => {
 });
 
 describe("databaseErrorToJson", () => {
+  it("requires a configuration fix before retrying an invalid claim URL", () => {
+    const error = databaseErrorToJson({
+      success: false,
+      error: "invalid_claim_url",
+      message: "Invalid claim worker URL.",
+    });
+    expect(error).toMatchObject({
+      error: "api_error",
+      retryable: false,
+      hint: expect.stringContaining("CLAIM_DB_WORKER_URL"),
+    });
+    expect(error).not.toHaveProperty("status");
+  });
+
   it("maps the service's 429 to rate_limited with retryAfterSeconds", () => {
     const rateLimitInfo = { retryAfterMs: 12_500, currentCount: 101, maxRequests: 100 };
     const json = databaseErrorToJson({
