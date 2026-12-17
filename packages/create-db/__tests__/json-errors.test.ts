@@ -358,6 +358,41 @@ describe("create --json errors", () => {
     expect(output.deletionDate).toEqual(expect.any(String));
   });
 
+  it.each([
+    ["", "pooled"],
+    ["  ", "pooled"],
+    [42, "pooled"],
+    ["postgresql://direct/db", "direct"],
+  ])("selects the %j direct URL or a usable fallback (%s)", async (direct, expected) => {
+    createResponse = {
+      status: 201,
+      body: {
+        data: {
+          id: "proj_fallback",
+          database: {
+            connections: [
+              { endpoints: { direct: { connectionString: "" } } },
+              {
+                endpoints: {
+                  direct: { connectionString: direct },
+                  pooled: { connectionString: "postgresql://pooled/db" },
+                },
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    const result = await runCli(["--json", "--region", "us-east-1", "--env", ".env"]);
+    expect(result.exitCode).toBe(0);
+    const connectionString = `postgresql://${expected}/db`;
+    expect(JSON.parse(result.stdout)).toMatchObject({ success: true, connectionString });
+    expect(fs.readFileSync(path.join(workDir, ".env"), "utf8"))
+      .toContain(`DATABASE_URL="${connectionString}"`);
+    expect(createRequests).toBe(1);
+  });
+
   it.each([null, "  "])(
     "updates only CLAIM_URL when the connection string is missing or blank (%j)",
     async (connectionString) => {

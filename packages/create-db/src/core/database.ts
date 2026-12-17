@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { version } from "../../package.json";
-import type { ApiResponse, CreateDatabaseResult } from "../types.js";
+import type { ApiResponse, Connection, CreateDatabaseResult } from "../types.js";
 import { sendAnalytics } from "../utils/analytics.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
@@ -41,6 +41,26 @@ function serviceMessage(body: unknown, fallback: string): string {
     return body.message;
   }
   return fallback;
+}
+
+function selectConnectionString(connections: Connection[], isCli: boolean): string | null {
+  if (isCli) {
+    for (const kind of ["direct", "pooled"] as const) {
+      for (const connection of connections) {
+        const value = connection?.endpoints?.[kind]?.connectionString;
+        if (typeof value === "string" && value.trim()) return value;
+      }
+    }
+    return null;
+  }
+
+  // Preserve create()'s first matching connection and nullish fallback.
+  const connection = connections.find(
+    (c) => c.endpoints?.direct?.connectionString || c.endpoints?.pooled?.connectionString
+  );
+  return connection?.endpoints?.direct?.connectionString
+    ?? connection?.endpoints?.pooled?.connectionString
+    ?? null;
 }
 
 export async function createDatabaseCore(
@@ -186,15 +206,7 @@ export async function createDatabaseCore(
 
   const database = result.data?.database ?? result.databases?.[0];
 
-  const connection = database?.connections?.find(
-    (c) =>
-      Boolean(c.endpoints?.direct?.connectionString) ||
-      Boolean(c.endpoints?.pooled?.connectionString),
-  );
-  const connectionString =
-    connection?.endpoints?.direct?.connectionString
-    ?? connection?.endpoints?.pooled?.connectionString
-    ?? null;
+  const connectionString = selectConnectionString(database?.connections ?? [], isCli);
 
   const claimUrl = buildClaimUrl(claimDbWorkerUrl, {
     projectId,
@@ -227,11 +239,7 @@ export async function createDatabaseCore(
 
   return {
     success: true,
-    // writeEnvFile keeps an existing DATABASE_URL only for a null value.
-    connectionString:
-      isCli && (typeof connectionString !== "string" || !connectionString.trim())
-        ? null
-        : connectionString,
+    connectionString,
     claimUrl,
     deletionDate: expiryDate.toISOString(),
     region: database?.region?.id || region,
