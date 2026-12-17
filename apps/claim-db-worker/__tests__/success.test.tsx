@@ -68,18 +68,23 @@ describe("success page", () => {
       await waitFor(() =>
         expect(posthogMock.capture).toHaveBeenCalledWith(
           "create_db:claim_success_page_viewed",
-          { "project-id": "proj_abc123" }
+          {
+            "project-id": "proj_abc123",
+            "claim-message-variant": "final",
+          }
         )
       );
       expect(posthogMock.capture).toHaveBeenCalledTimes(1);
     });
 
-    it("is sent once, not again on a re-render", async () => {
+    it("deduplicates StrictMode replay and re-renders while tracking a changed project", async () => {
       mockSearchParams.set("projectID", "proj_abc123");
       const props = {
         analytics: { key: "phc_test", host: "https://proxyhog.example.com" },
       };
-      const { rerender } = render(<SuccessPage {...props} />);
+      const { rerender } = render(<SuccessPage {...props} />, {
+        reactStrictMode: true,
+      });
       await waitFor(() => expect(posthogMock.capture).toHaveBeenCalledTimes(1));
       rerender(<SuccessPage {...props} />);
       rerender(<SuccessPage {...props} />);
@@ -89,7 +94,20 @@ describe("success page", () => {
       // An id that already has the prefix keeps it, once.
       expect(posthogMock.capture).toHaveBeenCalledWith(
         "create_db:claim_success_page_viewed",
-        { "project-id": "proj_abc123" }
+        {
+          "project-id": "proj_abc123",
+          "claim-message-variant": "final",
+        }
+      );
+      mockSearchParams.set("projectID", "another");
+      rerender(<SuccessPage {...props} />);
+      await waitFor(() => expect(posthogMock.capture).toHaveBeenCalledTimes(2));
+      expect(posthogMock.capture).toHaveBeenLastCalledWith(
+        "create_db:claim_success_page_viewed",
+        {
+          "project-id": "proj_another",
+          "claim-message-variant": "final",
+        }
       );
     });
   });

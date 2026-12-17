@@ -1,9 +1,14 @@
 // The sign-in callback's recovery paths: an expired database, and a sign-in
 // code that the token exchange rejects.
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { drainWorkerTasks } from "./worker-tasks";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import { GET } from "../app/api/auth/callback/route";
 import { ProjectCheckError, TokenExchangeError } from "@/lib/auth-errors";
+
+afterEach(async () => {
+  await drainWorkerTasks();
+});
 
 vi.mock("@/lib/env", () => ({
   getEnv: vi.fn(() => ({
@@ -109,6 +114,7 @@ describe("expired database", () => {
     expect(createTemporaryDatabase).not.toHaveBeenCalled();
     expect(transferProject).not.toHaveBeenCalled();
 
+    await drainWorkerTasks();
     const events = sentEvents();
     expect(events.map((e) => e.event)).toEqual([
       "create_db:claim_callback_received",
@@ -142,6 +148,7 @@ describe("expired database", () => {
       "ws1",
       "db1"
     );
+    await drainWorkerTasks();
     expect(sentEvents().map((e) => e.event)).toEqual([
       "create_db:claim_callback_received",
       "create_db:claim_failed",
@@ -218,6 +225,7 @@ describe("expired database", () => {
       "db2"
     );
 
+    await drainWorkerTasks();
     const events = sentEvents();
     // The old project's expected 404 is not a second failed claim.
     expect(events.map((e) => e.event)).toEqual([
@@ -227,6 +235,7 @@ describe("expired database", () => {
     expect(events[0]!.properties).toEqual({
       $process_person_profile: false,
       "project-id": "proj_old",
+      "claim-message-variant": "final",
       "has-code": true,
       recover: true,
     });
@@ -265,6 +274,7 @@ describe("expired database", () => {
     const request = callback("projectID=proj_old&recover=1");
     await GET(request);
 
+    await drainWorkerTasks();
     expect(sentEvents().map((e) => e.event)).toEqual([
       "create_db:claim_callback_received",
       "create_db:claim_expired_recovered",
@@ -333,6 +343,7 @@ describe("expired database", () => {
 
     await GET(callback("projectID=proj_old&recover=1&retry=1"));
 
+    await drainWorkerTasks();
     const events = sentEvents();
     expect(events.map((e) => e.event)).toEqual([
       "create_db:claim_callback_received",
@@ -397,6 +408,7 @@ describe("expired database", () => {
       expect.any(String),
       "Prisma API error: 500"
     );
+    await drainWorkerTasks();
     expect(sentEvents().map((e) => e.event)).toEqual([
       "create_db:claim_callback_received",
       "create_db:claim_failed",
@@ -424,6 +436,7 @@ describe("sign-in retry", () => {
     );
     expect(redirectToError).not.toHaveBeenCalled();
     // The first callback: reached, then the one retry; no outcome yet.
+    await drainWorkerTasks();
     expect(sentEvents().map((e) => e.event)).toEqual([
       "create_db:claim_callback_received",
       "create_db:claim_sign_in_retried",
@@ -447,6 +460,7 @@ describe("sign-in retry", () => {
       expect.any(String),
       expect.stringContaining("invalid_grant")
     );
+    await drainWorkerTasks();
     const events = sentEvents();
     expect(events.map((e) => e.event)).toEqual([
       "create_db:claim_callback_received",
@@ -484,6 +498,7 @@ describe("sign-in retry", () => {
 
     await GET(callback("projectID=proj_1&retry=1"));
 
+    await drainWorkerTasks();
     const events = sentEvents();
     expect(events.map((e) => e.event)).toEqual([
       "create_db:claim_callback_received",

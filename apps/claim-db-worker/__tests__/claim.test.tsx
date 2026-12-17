@@ -234,17 +234,20 @@ describe("claim page", () => {
     it("sends create_db:claim_page_viewed_client with posthog-js, without cookies", async () => {
       mockSearchParams.set("projectID", "test-project-123");
       render(
-        <ClaimPage
-          analytics={{ key: "phc_test", host: "https://proxyhog.example.com/" }}
-        />
+        <React.StrictMode>
+          <ClaimPage
+            analytics={{ key: "phc_test", host: "https://proxyhog.example.com/" }}
+          />
+        </React.StrictMode>
       );
 
       await waitFor(() =>
         expect(posthogMock.capture).toHaveBeenCalledWith(
           "create_db:claim_page_viewed_client",
-          { "project-id": "test-project-123" }
+          { "project-id": "proj_test-project-123", "claim-message-variant": "final" }
         )
       );
+      expect(posthogMock.capture).toHaveBeenCalledTimes(1);
       expect(posthogMock.init).toHaveBeenCalledWith(
         "phc_test",
         expect.objectContaining({
@@ -288,7 +291,7 @@ describe("claim page", () => {
       await waitFor(() =>
         expect(posthogMock.capture).toHaveBeenCalledWith(
           "create_db:claim_button_clicked",
-          { "project-id": "test-project-123", "claim-message-variant": "a" },
+          { "project-id": "proj_test-project-123", "claim-message-variant": "final" },
           { send_instantly: true, transport: "sendBeacon" }
         )
       );

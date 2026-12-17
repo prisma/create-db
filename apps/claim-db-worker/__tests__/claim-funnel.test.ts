@@ -1,12 +1,21 @@
 // The claim funnel's step events (DR-9991): one per step, keyed on
 // `project-id`, and never with the sign-in code or state.
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { drainWorkerTasks } from "./worker-tasks";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import {
+  analyticsProjectId,
   readOAuthErrorCode,
   signInStartedProperties,
 } from "@/lib/claim-funnel";
 import { ProjectCheckError, TokenExchangeError } from "@/lib/auth-errors";
+
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  await drainWorkerTasks();
+});
 
 vi.mock("@/lib/env", () => ({
   getEnv: vi.fn(() => ({
@@ -48,6 +57,7 @@ const { transferProject } = await import("@/lib/project-transfer");
 
 type SentEvent = {
   event: string;
+  timestamp: string;
   distinct_id: string;
   properties: Record<string, unknown>;
 };
@@ -78,14 +88,17 @@ beforeEach(() => {
 });
 
 describe("signInStartedProperties", () => {
+  function read(uri: unknown) {
+    return signInStartedProperties(uri, "https://create-db.prisma.io");
+  }
   it("reads the project id and markers of a claim callback URL", () => {
     expect(
-      signInStartedProperties(
+      read(
         "https://create-db.prisma.io/api/auth/callback?projectID=proj_abc&region=eu-central-1"
       )
     ).toEqual({ "project-id": "proj_abc" });
     expect(
-      signInStartedProperties(
+      read(
         "https://create-db.prisma.io/api/auth/callback?projectID=proj_abc&recover=1&retry=1"
       )
     ).toEqual({
@@ -96,27 +109,33 @@ describe("signInStartedProperties", () => {
   });
 
   it("ignores anything that is not a claim callback with a project id", () => {
-    expect(signInStartedProperties(undefined)).toBeUndefined();
-    expect(signInStartedProperties("not a url")).toBeUndefined();
     expect(
-      signInStartedProperties("https://create-db.prisma.io/other?projectID=p")
+      read("https://other.invalid/api/auth/callback?projectID=proj_abc")
+    ).toBeUndefined();
+    expect(read(undefined)).toBeUndefined();
+    expect(read("not a url")).toBeUndefined();
+    expect(
+      read("https://create-db.prisma.io/other?projectID=p")
     ).toBeUndefined();
     expect(
-      signInStartedProperties("https://create-db.prisma.io/api/auth/callback")
+      read("https://create-db.prisma.io/api/auth/callback")
     ).toBeUndefined();
     expect(
-      signInStartedProperties(
-        "https://create-db.prisma.io/api/auth/callback?projectID=<script>"
-      )
+      read("https://create-db.prisma.io/api/auth/callback?projectID=<script>")
     ).toBeUndefined();
   });
 });
 
 describe("readOAuthErrorCode", () => {
-  it("passes only a code-shaped error, never the description", () => {
+  it("passes only known errors, never the description", () => {
+    expect(
+      readOAuthErrorCode(new URLSearchParams("error=private_text"))
+    ).toBeUndefined();
     expect(
       readOAuthErrorCode(
-        new URLSearchParams("error=access_denied&error_description=Jane+said+no")
+        new URLSearchParams(
+          "error=access_denied&error_description=Jane+said+no"
+        )
       )
     ).toBe("access_denied");
     expect(
@@ -128,9 +147,10 @@ describe("readOAuthErrorCode", () => {
 
 describe("sign-in started", () => {
   it("is sent once when the browser asks for a claim's sign-in URL", async () => {
-    process.env.CLIENT_ID = "client-1";
+    vi.stubEnv("CLIENT_ID", "client-1");
     await POST(
-      new NextRequest("https://create-db.prisma.io/api/auth/url", {
+      new NextRequest("https://create-db.prisma.io/api/auth/url?secret=query", {
+        headers: { "user-agent": "private-agent" },
         method: "POST",
         body: JSON.stringify({
           redirectUri:
@@ -139,16 +159,21 @@ describe("sign-in started", () => {
       })
     );
 
+    await drainWorkerTasks();
     const events = sentEvents();
     expect(events.map((e) => e.event)).toEqual([
       "create_db:claim_sign_in_started",
     ]);
-    expect(events[0]!.properties["project-id"]).toBe("proj_abc");
+    expect(events[0]!.properties).toEqual({
+      "project-id": "proj_abc",
+      "claim-message-variant": "final",
+      $process_person_profile: false,
+    });
     expect(events[0]!.distinct_id).toBe("project:proj_abc");
   });
 
   it("is not sent for a sign-in URL that is not a claim", async () => {
-    process.env.CLIENT_ID = "client-1";
+    vi.stubEnv("CLIENT_ID", "client-1");
     await POST(
       new NextRequest("https://create-db.prisma.io/api/auth/url", {
         method: "POST",
@@ -157,6 +182,7 @@ describe("sign-in started", () => {
         }),
       })
     );
+    await drainWorkerTasks();
     expect(sentEvents()).toEqual([]);
   });
 });
@@ -171,6 +197,7 @@ describe("callback received", () => {
 
     await GET(callback("code=secret-code&state=secret-state&projectID=proj_a"));
 
+    await drainWorkerTasks();
     const events = sentEvents();
     expect(events.map((e) => e.event)).toEqual([
       "create_db:claim_callback_received",
@@ -180,12 +207,9 @@ describe("callback received", () => {
       "project-id": "proj_a",
       "has-code": true,
     });
-    // The new step event carries no URL at all; nothing in it holds the
-    // code, the state or the access token.
-    expect(events[0]!.properties).not.toHaveProperty("$current_url");
-    expect(JSON.stringify(events[0])).not.toContain("secret-code");
-    expect(JSON.stringify(events[0])).not.toContain("secret-state");
-    expect(JSON.stringify(events[0])).not.toContain("user-token");
+    expect(JSON.stringify(events)).not.toMatch(
+      /secret-code|secret-state|user-token|current_url|user_agent|callback\?/
+    );
   });
 
   it("records a cancelled sign-in's error code, and the token exchange as the failed step", async () => {
@@ -199,6 +223,7 @@ describe("callback received", () => {
       )
     );
 
+    await drainWorkerTasks();
     const [received] = eventsNamed("create_db:claim_callback_received");
     expect(received!.properties).toMatchObject({
       "project-id": "proj_a",
@@ -207,11 +232,9 @@ describe("callback received", () => {
     });
     const [failed] = eventsNamed("create_db:claim_failed");
     expect(failed!.properties["failure-step"]).toBe("token-exchange");
-    // The free-text description stays out of the new event. (claim_failed
-    // is unchanged by this PR, so its $current_url is not asserted here.)
-    expect(
-      JSON.stringify(eventsNamed("create_db:claim_callback_received"))
-    ).not.toContain("said");
+    expect(JSON.stringify(sentEvents())).not.toMatch(
+      /said|invalid_request|current_url|user_agent|error_description/
+    );
   });
 
   it("marks the automatic second sign-in after invalid_grant", async () => {
@@ -221,6 +244,7 @@ describe("callback received", () => {
 
     await GET(callback("code=c&state=s&projectID=proj_a"));
 
+    await drainWorkerTasks();
     expect(sentEvents().map((e) => e.event)).toEqual([
       "create_db:claim_callback_received",
       "create_db:claim_sign_in_retried",
@@ -241,6 +265,7 @@ describe("outcome", () => {
 
     await GET(callback("code=c&state=s&projectID=proj_a"));
 
+    await drainWorkerTasks();
     const [failed] = eventsNamed("create_db:claim_failed");
     expect(failed!.properties["failure-step"]).toBe("project-check");
     expect(failed!.properties["already-claimed"]).toBe(false);
@@ -259,6 +284,7 @@ describe("outcome", () => {
 
     const res = await GET(callback("code=c&state=s&projectID=proj_a"));
 
+    await drainWorkerTasks();
     const [failed] = eventsNamed("create_db:claim_failed");
     expect(failed!.properties["failure-step"]).toBe("project-check");
     expect(failed!.properties).not.toHaveProperty("already-claimed");
@@ -266,7 +292,7 @@ describe("outcome", () => {
     expect(res.headers.get("location")).not.toContain("/expired");
   });
 
-  it("sends claim_already_owned, next to the unchanged claim_failed, for a database claimed before", async () => {
+  it("sends claim_already_owned, next to claim_failed, for a database claimed before", async () => {
     vi.mocked(validateProject).mockRejectedValue(
       new ProjectCheckError(404, "{}")
     );
@@ -286,6 +312,7 @@ describe("outcome", () => {
 
     await GET(callback("code=c&state=s&projectID=proj_a"));
 
+    await drainWorkerTasks();
     expect(sentEvents().map((e) => e.event)).toEqual([
       "create_db:claim_callback_received",
       "create_db:claim_failed",
@@ -314,10 +341,185 @@ describe("outcome", () => {
 
     await GET(callback("code=c&state=s&projectID=proj_a"));
 
+    await drainWorkerTasks();
     const [failed] = eventsNamed("create_db:claim_failed");
-    expect(failed!.properties).toMatchObject({
-      "failure-step": "transfer",
-      error: "nope",
-    });
+    expect(failed!.properties["failure-step"]).toBe("transfer");
+    expect(failed!.properties).not.toHaveProperty("error");
+    expect(JSON.stringify(sentEvents())).not.toContain("nope");
   });
+});
+
+describe("claim telemetry boundaries", () => {
+  it.each([
+    "",
+    "proj_",
+    "proj_proj_duplicate",
+    "proj_person@example.invalid",
+    "a/b",
+    "user?code=private",
+    "a".repeat(101),
+  ])("ignores malformed project ids (%s)", (id) => {
+    expect(analyticsProjectId(id)).toBeUndefined();
+  });
+
+  it("skips telemetry for an invalid id without changing the exchange", async () => {
+    vi.mocked(exchangeCodeForToken).mockRejectedValue(new Error("private"));
+    await GET(callback("code=c&state=s&projectID=private%40example.invalid"));
+    await drainWorkerTasks();
+    expect(exchangeCodeForToken).toHaveBeenCalledOnce();
+    expect(sentEvents()).toEqual([]);
+  });
+
+  it("returns the auth URL and a retry redirect while delivery hangs, then drains in order", async () => {
+    vi.stubEnv("CLIENT_ID", "client-1");
+    vi.useFakeTimers();
+    const now = new Date("2026-01-01T00:00:00Z");
+    vi.setSystemTime(now);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const signals: AbortSignal[] = [];
+    mockFetch.mockImplementation((_url: string, init: RequestInit) => {
+      signals.push(init.signal!);
+      return new Promise(() => {});
+    });
+    const signIn = await POST(
+      new NextRequest("https://create-db.prisma.io/api/auth/url", {
+        method: "POST",
+        body: JSON.stringify({
+          redirectUri:
+            "https://create-db.prisma.io/api/auth/callback?projectID=a&recover=1",
+        }),
+      })
+    );
+    expect(signIn.status).toBe(200);
+    vi.mocked(exchangeCodeForToken).mockRejectedValue(
+      new TokenExchangeError(400, '{"error":"invalid_grant"}')
+    );
+    const response = await GET(
+      callback("code=c&state=s&projectID=a&recover=1")
+    );
+    expect(response.headers.get("location")).toContain(
+      "https://auth.prisma.io/"
+    );
+    expect(sentEvents().map((e) => e.event)).toEqual([
+      "create_db:claim_sign_in_started",
+      "create_db:claim_callback_received",
+    ]);
+    expect(signals.every((signal) => !signal.aborted)).toBe(true);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await drainWorkerTasks()).toBe(3);
+    expect(signals).toHaveLength(3);
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    expect(sentEvents()[2]!.event).toBe("create_db:claim_sign_in_retried");
+    for (const e of sentEvents()) {
+      expect(e.timestamp).toBe(now.toISOString());
+      expect(e.distinct_id).toBe("project:proj_a");
+      expect(e.properties).toMatchObject({
+        "project-id": "proj_a",
+        recover: true,
+      });
+    }
+    expect(errors).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([false, true])(
+    "returns success before any analytics resolves (already owned: %s)",
+    async (owned) => {
+      if (owned) {
+        vi.mocked(validateProject).mockRejectedValue(
+          new ProjectCheckError(404, "private")
+        );
+      } else {
+        vi.mocked(validateProject).mockResolvedValue(undefined);
+        vi.mocked(transferProject).mockResolvedValue({
+          success: true,
+          transferResponse: {},
+        });
+      }
+      let release!: () => void;
+      const delivery = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      mockFetch.mockImplementation(async (url: string) => {
+        if (url.includes("proxyhog")) await delivery;
+        const data = url.endsWith("/databases")
+          ? [{ id: "db_123" }]
+          : { workspace: { id: "wksp_456" } };
+        return { ok: true, json: async () => ({ data }) };
+      });
+      try {
+        const response = await GET(
+          callback("code=private&state=private&projectID=a")
+        );
+        expect(response.headers.get("location")).toContain("/success");
+        expect(sentEvents().map((e) => e.event)).toEqual([
+          "create_db:claim_callback_received",
+        ]);
+      } finally {
+        release();
+      }
+      expect(await drainWorkerTasks()).toBe(owned ? 3 : 2);
+      expect(sentEvents().at(-1)?.event).toBe(
+        owned ? "create_db:claim_already_owned" : "create_db:claim_successful"
+      );
+      expect(JSON.stringify(sentEvents())).not.toContain("private");
+    }
+  );
+
+  it("keeps the success redirect and the next event when delivery rejects", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(validateProject).mockResolvedValue(undefined);
+    vi.mocked(transferProject).mockResolvedValue({
+      success: true,
+      transferResponse: {},
+    });
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.includes("proxyhog")) throw new Error("private-transport-detail");
+      return { ok: true, json: async () => ({}) };
+    });
+    const response = await GET(callback("code=c&state=s&projectID=a"));
+    expect(response.headers.get("location")).toContain("/success");
+    expect(await drainWorkerTasks()).toBe(2);
+    expect(sentEvents().map((e) => e.event)).toEqual([
+      "create_db:claim_callback_received",
+      "create_db:claim_successful",
+    ]);
+    expect(JSON.stringify(errors.mock.calls)).not.toContain("private");
+  });
+});
+
+it("redacts legacy view properties and ignores arbitrary client additions at the server boundary", async () => {
+  const { GET: view } = await import("../app/api/claim/route");
+  const { POST: analytics } = await import("../app/api/analytics/route");
+  await view(
+    new NextRequest(
+      "https://create-db.prisma.io/api/claim?projectID=abc&utm_source=private%40example.invalid&utm_medium=cli",
+      { headers: { "user-agent": "private-browser" } }
+    )
+  );
+  await analytics(
+    new NextRequest("https://create-db.prisma.io/api/analytics", {
+      method: "POST",
+      body: JSON.stringify({
+        event: "create_db:claim_page_viewed",
+        properties: {
+          url: "private",
+          referrer: "private",
+          full_path: "/error?details=private",
+          path: "/private",
+          "acq-source": "google",
+          distinct_id: "private",
+        },
+      }),
+    })
+  );
+  expect(sentEvents().map((e) => e.properties)).toEqual([
+    {
+      "project-id": "proj_abc",
+      "claim-message-variant": "final",
+      utm_medium: "cli",
+      $process_person_profile: false,
+    },
+    { path: "other", "acq-source": "google", $process_person_profile: false },
+  ]);
+  expect(JSON.stringify(sentEvents())).not.toContain("private");
 });

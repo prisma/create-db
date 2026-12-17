@@ -16,18 +16,57 @@
  */
 
 /** The callback step that failed, on `create_db:claim_failed`. */
-export type ClaimFailureStep =
-  | "token-exchange"
-  | "project-check"
-  | "transfer"
-  | "recovery-create"
-  | "recovery-transfer";
+export const FAILURE_STEPS = [
+  "token-exchange",
+  "project-check",
+  "transfer",
+  "recovery-create",
+  "recovery-transfer",
+] as const;
+export type ClaimFailureStep = (typeof FAILURE_STEPS)[number];
 
-// Prisma project ids, such as `proj_...` or a bare cuid.
-const PROJECT_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
+export function analyticsId(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/.test(value)
+    ? value
+    : undefined;
+}
 
-// OAuth error codes are short snake_case words, such as `access_denied`.
-const OAUTH_ERROR_PATTERN = /^[a-z_]{1,40}$/;
+/** Keep the original id for OAuth and API requests. Normalize only telemetry. */
+export function analyticsProjectId(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const bare = analyticsId(value.replace(/^proj_/, ""));
+  if (
+    !bare ||
+    bare.startsWith("proj_") ||
+    bare === "undefined" ||
+    bare === "null"
+  ) {
+    return undefined;
+  }
+  return analyticsId(`proj_${bare}`);
+}
+
+// Only known OAuth response codes. Even a lowercase word can be private.
+const OAUTH_ERRORS = new Set([
+  "invalid_request",
+  "unauthorized_client",
+  "access_denied",
+  "unsupported_response_type",
+  "invalid_scope",
+  "server_error",
+  "temporarily_unavailable",
+  "login_required",
+  "interaction_required",
+  "account_selection_required",
+  "consent_required",
+]);
+
+export function oauthErrorCode(value: unknown): string | undefined {
+  return typeof value === "string" && OAUTH_ERRORS.has(value)
+    ? value
+    : undefined;
+}
 
 /**
  * The properties of `create_db:claim_sign_in_started`, read from the callback
@@ -35,7 +74,8 @@ const OAUTH_ERROR_PATTERN = /^[a-z_]{1,40}$/;
  * not a claim callback with a project id.
  */
 export function signInStartedProperties(
-  redirectUri: unknown
+  redirectUri: unknown,
+  origin: string
 ): Record<string, unknown> | undefined {
   if (typeof redirectUri !== "string") {
     return undefined;
@@ -46,11 +86,16 @@ export function signInStartedProperties(
   } catch {
     return undefined;
   }
-  if (url.pathname !== "/api/auth/callback") {
+  if (
+    url.origin !== origin ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/api/auth/callback"
+  ) {
     return undefined;
   }
-  const projectID = url.searchParams.get("projectID");
-  if (!projectID || !PROJECT_ID_PATTERN.test(projectID)) {
+  const projectID = analyticsProjectId(url.searchParams.get("projectID"));
+  if (!projectID) {
     return undefined;
   }
   return {
@@ -62,12 +107,11 @@ export function signInStartedProperties(
 
 /**
  * The OAuth `error` code the sign-in sent back instead of a code, such as
- * `access_denied` when the person cancels. Only a code-shaped value passes;
+ * `access_denied` when the person cancels. Only a known code passes;
  * the free-text `error_description` is never read.
  */
 export function readOAuthErrorCode(
   searchParams: URLSearchParams
 ): string | undefined {
-  const error = searchParams.get("error");
-  return error && OAUTH_ERROR_PATTERN.test(error) ? error : undefined;
+  return oauthErrorCode(searchParams.get("error"));
 }

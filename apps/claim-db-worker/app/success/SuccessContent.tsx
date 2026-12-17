@@ -6,11 +6,10 @@ import { Mascot } from "@/components/brand/Brand";
 import { StatePanel } from "@/components/brand/StatePanel";
 import { ArrowUpRight } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useEffect } from "react";
 import {
   type BrowserAnalyticsConfig,
   CLAIM_SUCCESS_PAGE_VIEWED_EVENT,
-  captureClientEvent,
+  useClaimPageView,
 } from "@/lib/analytics-browser";
 
 export function SuccessContent({
@@ -23,23 +22,7 @@ export function SuccessContent({
   const workspaceId = searchParams.get("workspaceId");
   const databaseId = searchParams.get("databaseId");
 
-  // Last step of the claim funnel (DR-9991). The callback strips `proj_`
-  // from the id in this URL; the claim events keep it, so it is put back.
-  const analyticsKey = analytics?.key;
-  const analyticsHost = analytics?.host;
-  useEffect(() => {
-    if (projectID) {
-      void captureClientEvent(
-        { key: analyticsKey, host: analyticsHost },
-        CLAIM_SUCCESS_PAGE_VIEWED_EVENT,
-        {
-          "project-id": projectID.startsWith("proj_")
-            ? projectID
-            : `proj_${projectID}`,
-        }
-      );
-    }
-  }, [projectID, analyticsKey, analyticsHost]);
+  useClaimPageView(analytics, CLAIM_SUCCESS_PAGE_VIEWED_EVENT, projectID);
 
   const consoleUrl =
     workspaceId && projectID && databaseId

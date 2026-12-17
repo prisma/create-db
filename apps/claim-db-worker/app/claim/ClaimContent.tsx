@@ -10,7 +10,8 @@ import { useEffect, useState } from "react";
 import {
   type BrowserAnalyticsConfig,
   CLAIM_BUTTON_CLICKED_EVENT,
-  captureClaimPageViewedClient,
+  CLAIM_PAGE_VIEWED_CLIENT_EVENT,
+  useClaimPageView,
   captureClientEvent,
 } from "@/lib/analytics-browser";
 import { parseRegion } from "@/lib/claim-callback";
@@ -33,17 +34,7 @@ export function ClaimContent({
     }
   }, [pathname, projectID, router]);
 
-  // Sent from the browser itself, next to the server-side view events.
-  const analyticsKey = analytics?.key;
-  const analyticsHost = analytics?.host;
-  useEffect(() => {
-    if (projectID) {
-      void captureClaimPageViewedClient(
-        { key: analyticsKey, host: analyticsHost },
-        projectID
-      );
-    }
-  }, [projectID, analyticsKey, analyticsHost]);
+  useClaimPageView(analytics, CLAIM_PAGE_VIEWED_CLIENT_EVENT, projectID);
 
   // Back from sign-in restores this page from the bfcache with the button
   // still disabled.
@@ -68,15 +59,11 @@ export function ClaimContent({
       }
 
       setIsLoading(true);
-      // Step 2 of the claim funnel (DR-9991). Sent as a beacon, so it
-      // survives the browser leaving for sign-in; never blocks the click.
+      // Request a beacon without delaying sign-in.
       void captureClientEvent(
-        { key: analyticsKey, host: analyticsHost },
+        analytics,
         CLAIM_BUTTON_CLICKED_EVENT,
-        {
-          "project-id": projectID,
-          "claim-message-variant": claimMessageVariant(projectID),
-        },
+        { "project-id": projectID },
         { beacon: true }
       );
       // Sign in in this tab, with the button left disabled: two sign-ins for

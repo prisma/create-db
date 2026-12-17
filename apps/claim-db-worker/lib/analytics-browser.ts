@@ -1,5 +1,8 @@
 "use client";
 
+import { useEffect, useRef } from "react";
+import { anonymousId, claimAnalyticsProperties } from "@/lib/claim-analytics";
+import { analyticsProjectId } from "@/lib/claim-funnel";
 import { getDistinctId } from "@/lib/analytics-client";
 
 /** The PostHog project key and host the server-side events use. */
@@ -36,10 +39,38 @@ function getClient(key: string, host: string) {
   clientKey = key;
   client = import("posthog-js")
     .then(({ default: posthog }) => {
+      const distinctId = anonymousId(getDistinctId());
       posthog.init(key, {
         api_host: host,
         persistence: "memory",
-        bootstrap: { distinctID: getDistinctId() },
+        bootstrap: { distinctID: distinctId },
+        debug: false,
+        ip: false,
+        save_campaign_params: false,
+        save_referrer: false,
+        // The SDK adds URL, referrer, session and other properties after
+        // capture(). Rebuild the whole envelope, including dropping $set_once.
+        before_send: ({ event, properties, uuid, timestamp }) => {
+          if (
+            event !== CLAIM_PAGE_VIEWED_CLIENT_EVENT &&
+            event !== CLAIM_BUTTON_CLICKED_EVENT &&
+            event !== CLAIM_SUCCESS_PAGE_VIEWED_EVENT
+          )
+            return null;
+          const safe = claimAnalyticsProperties(event, properties);
+          if (!safe) return null;
+          return {
+            event,
+            uuid,
+            timestamp,
+            properties: {
+              token: key,
+              distinct_id: distinctId,
+              $process_person_profile: false,
+              ...safe,
+            },
+          };
+        },
         person_profiles: "never",
         autocapture: false,
         capture_pageview: false,
@@ -67,12 +98,15 @@ function getClient(key: string, host: string) {
  * Sends one claim-flow event straight from the browser with posthog-js. It
  * only fires where the page's JavaScript runs, so a real browser visit can be
  * told apart from an agent or bot that fetches the page. With `beacon`, the
- * event is sent at once with `sendBeacon`, so it survives the browser leaving
- * the page right after. Never throws.
+ * SDK requests immediate delivery with `sendBeacon`. Delivery is best effort,
+ * especially if the page unloads before the import finishes. Never throws.
  */
 export async function captureClientEvent(
   config: BrowserAnalyticsConfig | undefined,
-  event: string,
+  event:
+    | typeof CLAIM_PAGE_VIEWED_CLIENT_EVENT
+    | typeof CLAIM_SUCCESS_PAGE_VIEWED_EVENT
+    | typeof CLAIM_BUTTON_CLICKED_EVENT,
   properties: Record<string, unknown>,
   options: { beacon?: boolean } = {}
 ): Promise<void> {
@@ -83,29 +117,45 @@ export async function captureClientEvent(
   }
 
   try {
+    const safe = claimAnalyticsProperties(event, properties);
+    if (!safe) return;
     const posthog = await getClient(key, host);
     if (!posthog) {
       return;
     }
     if (options.beacon) {
-      posthog.capture(event, properties, {
+      posthog.capture(event, safe, {
         send_instantly: true,
         transport: "sendBeacon",
       });
     } else {
-      posthog.capture(event, properties);
+      posthog.capture(event, safe);
     }
   } catch {
     // Analytics must never break the claim flow.
   }
 }
 
-/** `create_db:claim_page_viewed_client`, once per claim page view. */
-export function captureClaimPageViewedClient(
+/** Effects can replay on the same mounted page. Keep the guard local so
+ * another project or a genuine new mount still counts as a new view. */
+export function useClaimPageView(
   config: BrowserAnalyticsConfig | undefined,
-  projectID: string
-): Promise<void> {
-  return captureClientEvent(config, CLAIM_PAGE_VIEWED_CLIENT_EVENT, {
-    "project-id": projectID,
-  });
+  event:
+    | typeof CLAIM_PAGE_VIEWED_CLIENT_EVENT
+    | typeof CLAIM_SUCCESS_PAGE_VIEWED_EVENT,
+  projectID: string | null
+) {
+  const lastView = useRef<string | null>(null);
+  const project = analyticsProjectId(projectID);
+  const key = config?.key;
+  const host = config?.host;
+  useEffect(() => {
+    if (!project || !key || !host) {
+      lastView.current = null;
+      return;
+    }
+    if (lastView.current === project) return;
+    lastView.current = project;
+    void captureClientEvent({ key, host }, event, { "project-id": project });
+  }, [event, project, key, host]);
 }

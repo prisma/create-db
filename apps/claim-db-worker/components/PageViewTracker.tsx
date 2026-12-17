@@ -1,7 +1,8 @@
 "use client";
 
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import { pagePath } from "@/lib/claim-analytics";
 import { sendAnalyticsEvent } from "@/lib/analytics-client";
 import { acqSourceProperties, rememberAcqSource } from "@/lib/acq-source";
 
@@ -15,20 +16,19 @@ function PageViewTrackerContent() {
   const searchParams = useSearchParams();
   const search = searchParams?.toString() ?? "";
 
+  const lastView = useRef<string | null>(null);
   useEffect(() => {
     if (!pathname || typeof window === "undefined") return;
 
-    const fullPath = search ? `${pathname}?${search}` : pathname;
+    const view = `${pathname}?${search}`;
+    if (lastView.current === view) return;
+    lastView.current = view;
     const referrer = referrerUsed ? null : document.referrer;
     referrerUsed = true;
     const source = rememberAcqSource(window.location.search, referrer);
     void sendAnalyticsEvent("create_db:claim_page_viewed", {
       ...acqSourceProperties(source),
-      path: pathname,
-      full_path: fullPath,
-      url: window.location.href,
-      referrer: document.referrer || "",
-      timestamp: new Date().toISOString(),
+      path: pagePath(pathname),
     });
   }, [pathname, search]);
 
