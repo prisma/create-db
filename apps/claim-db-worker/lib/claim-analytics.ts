@@ -85,7 +85,12 @@ export function claimAnalyticsProperties(
         }),
       };
     }
-    case "create_db:claim_page_viewed_client":
+    case "create_db:claim_page_viewed_client": {
+      const state = input["claim-state"];
+      return state === "unclaimed" || state === "claimed_or_deleted" || state === "unknown"
+        ? { ...base, "claim-state": state }
+        : base;
+    }
     case "create_db:claim_button_clicked":
     case "create_db:claim_success_page_viewed":
       return base;

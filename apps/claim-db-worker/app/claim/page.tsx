@@ -1,8 +1,11 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { checkStatusLimit } from "@/lib/server/status-limit";
 import { getEnv } from "@/lib/env";
 import { freebuffClaimTarget } from "@/lib/freebuff";
+import { readProjectStatus } from "@/lib/project-status";
 import { ClaimContent } from "./ClaimContent";
 
 export default async function ClaimPage({
@@ -21,11 +24,56 @@ export default async function ClaimPage({
   await connection();
   const env = getEnv();
 
+  const status =
+    typeof projectID === "string" && projectID
+      ? await claimPageStatus(projectID)
+      : undefined;
+
   return (
     <Suspense fallback={<div>Loading...</div>}>
       <ClaimContent
         analytics={{ key: env.POSTHOG_API_KEY, host: env.POSTHOG_PROXY_HOST }}
+        state={status?.state}
       />
     </Suspense>
   );
+}
+
+// The status notice is optional. Give the limiter and the upstream request
+// one shared deadline so a slow dependency cannot hold up sign-in.
+const PAGE_STATUS_TIMEOUT_MS = 350;
+
+async function claimPageStatus(projectID: string) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(undefined);
+      controller.abort();
+    }, PAGE_STATUS_TIMEOUT_MS);
+  });
+  try {
+    const lookup = mayLookUp().then((allowed) =>
+      allowed && !controller.signal.aborted
+        ? readProjectStatus(projectID, controller.signal)
+        : undefined
+    );
+    return await Promise.race([lookup, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function mayLookUp(): Promise<boolean> {
+  try {
+    const h = await headers();
+    const ip =
+      h.get("cf-connecting-ip") ||
+      h.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      h.get("x-real-ip") ||
+      "unknown-ip";
+    return (await checkStatusLimit(`GET:${ip}:/claim:status`)) === "allowed";
+  } catch {
+    return false;
+  }
 }

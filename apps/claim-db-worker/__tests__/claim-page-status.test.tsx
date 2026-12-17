@@ -1,0 +1,97 @@
+// The claim page's server part (DR-9408): the state lookup before sign-in
+// shares the rate limit and never blocks a valid claim.
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const limit = vi.hoisted(() => vi.fn());
+const readProjectStatus = vi.hoisted(() => vi.fn());
+const context = vi.hoisted(() => vi.fn());
+vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: context }));
+vi.mock("@/lib/env", () => ({
+  getEnv: vi.fn(() => ({
+    POSTHOG_API_KEY: "k",
+    POSTHOG_PROXY_HOST: "https://proxyhog.example.com",
+  })),
+}));
+vi.mock("@/lib/project-status", () => ({ readProjectStatus }));
+vi.mock("@/lib/freebuff", () => ({ freebuffClaimTarget: vi.fn() }));
+vi.mock("next/server", () => ({ connection: vi.fn(async () => undefined) }));
+vi.mock("next/headers", () => ({
+  headers: vi.fn(async () => new Headers({ "cf-connecting-ip": "203.0.113.9" })),
+}));
+vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+
+const { default: ClaimPage } = await import("../app/claim/page");
+
+/** The `state` the page hands to ClaimContent. */
+async function renderedState(query: Record<string, string>) {
+  const element = await ClaimPage({ searchParams: Promise.resolve(query) });
+  // <Suspense><ClaimContent state=… /></Suspense>
+  return (element.props.children as { props: { state?: string } }).props.state;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  context.mockReturnValue({ env: { CLAIM_DB_RATE_LIMITER: { limit } } });
+  limit.mockResolvedValue({ success: true });
+  readProjectStatus.mockResolvedValue({ state: "claimed_or_deleted" });
+});
+
+describe("claim page state lookup", () => {
+  it("looks the database up once, under the worker's rate limit", async () => {
+    await expect(renderedState({ projectID: "proj_a" })).resolves.toBe(
+      "claimed_or_deleted"
+    );
+    expect(limit).toHaveBeenCalledWith({
+      key: "GET:203.0.113.9:/claim:status",
+    });
+    expect(readProjectStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops waiting for a slow lookup and cancels the request", async () => {
+    vi.useFakeTimers();
+    try {
+      readProjectStatus.mockReturnValueOnce(new Promise(() => {}));
+      const result = renderedState({ projectID: "proj_a" });
+      await vi.advanceTimersByTimeAsync(350);
+      await expect(result).resolves.toBeUndefined();
+      expect(readProjectStatus.mock.calls[0][1].aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does no late lookup when the limiter outlasts the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      limit.mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve({ success: true }), 500))
+      );
+      const result = renderedState({ projectID: "proj_a" });
+      await vi.advanceTimersByTimeAsync(350);
+      await expect(result).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(readProjectStatus).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("over the limit, skips the lookup and shows today's page", async () => {
+    limit.mockResolvedValue({ success: false });
+    await expect(renderedState({ projectID: "proj_a" })).resolves.toBeUndefined();
+    expect(readProjectStatus).not.toHaveBeenCalled();
+  });
+
+  it("when the limiter itself fails, shows today's page", async () => {
+    limit.mockRejectedValue(new Error("binding down"));
+    await expect(renderedState({ projectID: "proj_a" })).resolves.toBeUndefined();
+    expect(readProjectStatus).not.toHaveBeenCalled();
+  });
+
+  it("does no lookup without a project id", async () => {
+    await expect(renderedState({})).resolves.toBeUndefined();
+    expect(limit).not.toHaveBeenCalled();
+    expect(readProjectStatus).not.toHaveBeenCalled();
+  });
+});

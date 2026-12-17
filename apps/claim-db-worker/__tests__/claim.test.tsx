@@ -62,6 +62,51 @@ describe("claim page", () => {
       expect(screen.getByText("Claim your database")).toBeInTheDocument();
       expect(screen.getByRole("button")).toHaveTextContent(/^Claim database$/);
     });
+
+    it("shows the claim button for an unclaimed database and for an unknown state", () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      const { unmount } = render(<ClaimPage state="unclaimed" />);
+      expect(screen.getByText("Claim your database")).toBeInTheDocument();
+      unmount();
+      render(<ClaimPage state="unknown" />);
+      expect(screen.getByText("Claim your database")).toBeInTheDocument();
+    });
+
+    it("offers to check an unavailable link without assuming it was claimed", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      render(<ClaimPage state="claimed_or_deleted" />);
+
+      expect(screen.getByText("This database may already be claimed or expired")).toBeInTheDocument();
+      expect(screen.queryByText("Claim your database")).not.toBeInTheDocument();
+      expect(screen.getByText("npx create-db@latest")).toBeInTheDocument();
+
+      // Sign-in sorts it out: the callback opens a database that is already
+      // the visitor's, and offers a new one for a deleted one.
+      fireEvent.click(screen.getByRole("button", { name: "Sign in to check" }));
+      await waitFor(() =>
+        expect(mockFetch).toHaveBeenCalledWith(
+          "/api/auth/url",
+          expect.objectContaining({ method: "POST" })
+        )
+      );
+      expect(mockAssign).toHaveBeenCalled();
+    });
+
+    it("tags the view event with the state, so these views stay out of page → claimed", async () => {
+      mockSearchParams.set("projectID", "proj_x");
+      render(
+        <ClaimPage
+          state="claimed_or_deleted"
+          analytics={{ key: "phc_status_test", host: "https://proxyhog.example.com" }}
+        />
+      );
+      await waitFor(() =>
+        expect(posthogMock.capture).toHaveBeenCalledWith(
+          "create_db:claim_page_viewed_client",
+          { "project-id": "proj_x", "claim-message-variant": "final", "claim-state": "claimed_or_deleted" }
+        )
+      );
+    });
   });
 
   describe("functionality", () => {

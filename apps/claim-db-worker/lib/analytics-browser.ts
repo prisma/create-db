@@ -143,7 +143,8 @@ export function useClaimPageView(
   event:
     | typeof CLAIM_PAGE_VIEWED_CLIENT_EVENT
     | typeof CLAIM_SUCCESS_PAGE_VIEWED_EVENT,
-  projectID: string | null
+  projectID: string | null,
+  state?: import("./project-status").ProjectState
 ) {
   const lastView = useRef<string | null>(null);
   const project = analyticsProjectId(projectID);
@@ -156,6 +157,6 @@ export function useClaimPageView(
     }
     if (lastView.current === project) return;
     lastView.current = project;
-    void captureClientEvent({ key, host }, event, { "project-id": project });
-  }, [event, project, key, host]);
+    void captureClientEvent({ key, host }, event, { "project-id": project, "claim-state": state });
+  }, [event, project, key, host, state]);
 }

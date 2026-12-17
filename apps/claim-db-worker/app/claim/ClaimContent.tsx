@@ -16,11 +16,15 @@ import {
 } from "@/lib/analytics-browser";
 import { parseRegion } from "@/lib/claim-callback";
 import { startClaimSignIn } from "@/lib/start-sign-in";
+import type { ProjectState } from "@/lib/project-status";
 
 export function ClaimContent({
   analytics,
+  state,
 }: {
   analytics?: BrowserAnalyticsConfig;
+  /** The database's state before sign-in; see `readProjectStatus`. */
+  state?: ProjectState;
 }) {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -34,7 +38,7 @@ export function ClaimContent({
     }
   }, [pathname, projectID, router]);
 
-  useClaimPageView(analytics, CLAIM_PAGE_VIEWED_CLIENT_EVENT, projectID);
+  useClaimPageView(analytics, CLAIM_PAGE_VIEWED_CLIENT_EVENT, projectID, state);
 
   // Back from sign-in restores this page from the bfcache with the button
   // still disabled.
@@ -87,6 +91,31 @@ export function ClaimContent({
       setIsLoading(false);
     }
   };
+
+  if (state === "claimed_or_deleted") {
+    return (
+      <StatePanel>
+        <Mascot expression="thinking" alt="Prismo, the Prisma mascot, thinking" className="mb-8 w-28 sm:w-32" />
+        <PrismaPostgresLogo />
+
+        <h1 className="text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06]">
+          This database may already be claimed or expired
+        </h1>
+
+        <div className="mt-10">
+          <PrismButton onClick={handleClaimClick} disabled={isLoading} size="lg">
+            Sign in to check
+            <ArrowRight className="h-5 w-5" aria-hidden />
+          </PrismButton>
+        </div>
+
+        <p className="mt-10 max-w-[48ch] text-pretty text-muted-foreground">
+          Or create a new database with{" "}
+          <code className="font-mono text-foreground">npx create-db@latest</code>
+        </p>
+      </StatePanel>
+    );
+  }
 
   return (
     <StatePanel>
