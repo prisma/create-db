@@ -9,7 +9,10 @@ import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   type BrowserAnalyticsConfig,
-  captureClaimPageViewedClient,
+  CLAIM_BUTTON_CLICKED_EVENT,
+  CLAIM_PAGE_VIEWED_CLIENT_EVENT,
+  useClaimPageView,
+  captureClientEvent,
 } from "@/lib/analytics-browser";
 import { parseRegion } from "@/lib/claim-callback";
 import { startClaimSignIn } from "@/lib/start-sign-in";
@@ -31,17 +34,7 @@ export function ClaimContent({
     }
   }, [pathname, projectID, router]);
 
-  // Sent from the browser itself, next to the server-side view events.
-  const analyticsKey = analytics?.key;
-  const analyticsHost = analytics?.host;
-  useEffect(() => {
-    if (projectID) {
-      void captureClaimPageViewedClient(
-        { key: analyticsKey, host: analyticsHost },
-        projectID
-      );
-    }
-  }, [projectID, analyticsKey, analyticsHost]);
+  useClaimPageView(analytics, CLAIM_PAGE_VIEWED_CLIENT_EVENT, projectID);
 
   // Back from sign-in restores this page from the bfcache with the button
   // still disabled.
@@ -66,6 +59,13 @@ export function ClaimContent({
       }
 
       setIsLoading(true);
+      // Request a beacon without delaying sign-in.
+      void captureClientEvent(
+        analytics,
+        CLAIM_BUTTON_CLICKED_EVENT,
+        { "project-id": projectID },
+        { beacon: true }
+      );
       // Sign in in this tab, with the button left disabled: two sign-ins for
       // one database run two transfers at once, and the one that loses shows
       // "Transfer Failed" for a claim that worked.

@@ -36,8 +36,7 @@ export async function GET(request: NextRequest) {
       "project-id": projectID,
       utm_source: utmSource || undefined,
       utm_medium: utmMedium || undefined,
-    },
-    request
+    }
   );
 
   return NextResponse.json({ success: true });
