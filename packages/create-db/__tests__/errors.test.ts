@@ -1,0 +1,248 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import {
+  CliError,
+  argumentErrorToJson,
+  databaseErrorToJson,
+  interactiveNeedsTtyError,
+  noConnectionStringError,
+  serviceUnreachableError,
+  toCliJsonError,
+} from "../src/cli/errors.js";
+
+describe("argumentErrorToJson", () => {
+  it("maps an invalid --ttl to invalid_ttl and drops the examples", () => {
+    const json = argumentErrorToJson(
+      "option '-t, --ttl [duration]' argument '99h' is invalid. Could not create database: --ttl value \"99h\" is invalid.\nAllowed values are 30m, or 1h-72h.\n\nExamples:\nnpx create-db --ttl 72h"
+    );
+    expect(json).toMatchObject({ success: false, error: "invalid_ttl", retryable: false });
+    expect(json.message).not.toContain("Examples:");
+    expect(json.hint).toContain("--ttl 24h");
+  });
+
+  it("maps an invalid --region to invalid_region with the regions in the hint", () => {
+    const json = argumentErrorToJson(
+      "option '-r, --region [value]' argument 'mars-1' is invalid. Allowed choices are us-east-1."
+    );
+    expect(json).toMatchObject({ error: "invalid_region", retryable: false });
+    for (const region of ["ap-southeast-1", "eu-west-3", "us-east-1", "us-west-1"]) {
+      expect(json.hint).toContain(region);
+    }
+  });
+
+  it("maps an unknown flag or argument to invalid_flag", () => {
+    expect(argumentErrorToJson("unknown option '--bogus'")).toMatchObject({
+      error: "invalid_flag",
+      retryable: false,
+      hint: "Run create-db --help to see the flags.",
+    });
+    expect(
+      argumentErrorToJson("too many arguments for 'create'. Expected 0 arguments but got 1.")
+        .error
+    ).toBe("invalid_flag");
+  });
+});
+
+describe("databaseErrorToJson", () => {
+  it("requires a configuration fix before retrying an invalid claim URL", () => {
+    const error = databaseErrorToJson({
+      success: false,
+      error: "invalid_claim_url",
+      message: "Invalid claim worker URL.",
+    });
+    expect(error).toMatchObject({
+      error: "api_error",
+      retryable: false,
+      hint: expect.stringContaining("CLAIM_DB_WORKER_URL"),
+    });
+    expect(error).not.toHaveProperty("status");
+  });
+
+  it("maps the service's 429 to rate_limited with retryAfterSeconds", () => {
+    const rateLimitInfo = { retryAfterMs: 12_500, currentCount: 101, maxRequests: 100 };
+    const json = databaseErrorToJson({
+      success: false,
+      error: "RATE_LIMIT_EXCEEDED",
+      message: "Too many requests",
+      rateLimitInfo,
+      status: 429,
+    });
+    expect(json).toEqual({
+      success: false,
+      error: "rate_limited",
+      message: "Too many requests",
+      retryable: true,
+      hint: expect.any(String),
+      status: 429,
+      retryAfterSeconds: 13,
+      rateLimitInfo,
+    });
+  });
+
+  it("leaves out retryAfterSeconds when the service sends no retry time", () => {
+    const json = databaseErrorToJson({
+      success: false,
+      error: "rate_limit_exceeded",
+      message: "busy",
+      status: 429,
+    });
+    expect(json).toMatchObject({ error: "rate_limited", retryable: true, status: 429 });
+    expect(json).not.toHaveProperty("retryAfterSeconds");
+    expect(json).not.toHaveProperty("rateLimitInfo");
+  });
+
+  it("marks a 5xx api_error retryable and a 4xx one not", () => {
+    const err = { success: false as const, error: "api_error", message: "boom" };
+    expect(databaseErrorToJson({ ...err, status: 503 })).toMatchObject({
+      error: "api_error",
+      retryable: true,
+      status: 503,
+    });
+    const clientError = databaseErrorToJson({ ...err, status: 400 });
+    expect(clientError).toMatchObject({ error: "api_error", retryable: false, status: 400 });
+    expect(clientError.hint).toEqual(expect.any(String));
+  });
+
+  it("keeps raw and details from the service error", () => {
+    expect(
+      databaseErrorToJson({
+        success: false,
+        error: "invalid_json",
+        message: "Unexpected response from create service.",
+        raw: "<html>bad gateway</html>",
+        status: 502,
+      })
+    ).toMatchObject({ error: "api_error", raw: "<html>bad gateway</html>", status: 502 });
+    const details = { message: "Region not allowed", status: 400 };
+    expect(
+      databaseErrorToJson({ success: false, error: "api_error", message: "x", details, status: 400 })
+    ).toMatchObject({ details });
+  });
+
+  it("maps an unparseable response to api_error", () => {
+    expect(
+      databaseErrorToJson({
+        success: false,
+        error: "invalid_json",
+        message: "Unexpected response from create service.",
+        status: 502,
+      })
+    ).toMatchObject({ error: "api_error", retryable: true });
+  });
+});
+
+describe("toCliJsonError", () => {
+  it("uses a CliError as is, even when wrapped", () => {
+    const wrapped = new Error("wrapper", { cause: interactiveNeedsTtyError() });
+    expect(toCliJsonError(wrapped)).toMatchObject({
+      error: "interactive_needs_tty",
+      retryable: false,
+    });
+  });
+
+  it("maps a failed fetch to service_unreachable", () => {
+    const fetchError = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+    });
+    expect(toCliJsonError(fetchError)).toMatchObject({
+      error: "service_unreachable",
+      retryable: true,
+    });
+  });
+
+  it("maps an error with an HTTP status to api_error", () => {
+    const err = Object.assign(new Error("Failed to fetch regions. Status: 503"), { status: 503 });
+    expect(toCliJsonError(err)).toMatchObject({ error: "api_error", retryable: true, status: 503 });
+  });
+
+  it("maps anything else to unexpected_error, with a hint", () => {
+    expect(toCliJsonError(new Error("weird"))).toEqual({
+      success: false,
+      error: "unexpected_error",
+      message: "weird",
+      retryable: false,
+      hint: expect.any(String),
+    });
+  });
+
+  it("gives every code a boolean retryable", () => {
+    for (const err of [serviceUnreachableError(), noConnectionStringError(), interactiveNeedsTtyError()]) {
+      expect(err).toBeInstanceOf(CliError);
+      expect(typeof err.toJson().retryable).toBe("boolean");
+    }
+    expect(serviceUnreachableError().retryable).toBe(true);
+    expect(noConnectionStringError().retryable).toBe(true);
+  });
+});
+
+describe("ensureOnline with json", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("throws service_unreachable when the service can't be reached", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new TypeError("fetch failed"))
+    );
+    const { ensureOnline } = await import("../src/core/services.js");
+    await expect(ensureOnline({ json: true })).rejects.toMatchObject({
+      code: "service_unreachable",
+      retryable: true,
+    });
+  });
+
+  it("throws service_unreachable when the health check fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 503 })));
+    const { ensureOnline } = await import("../src/core/services.js");
+    await expect(ensureOnline({ json: true })).rejects.toMatchObject({
+      code: "service_unreachable",
+    });
+  });
+});
+
+describe("the library's create() is unchanged", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  const respond = (status: number, body: unknown) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).endsWith("/analytics")
+          ? new Response("{}", { status: 202 })
+          : new Response(typeof body === "string" ? body : JSON.stringify(body), { status })
+      )
+    );
+
+  it("keeps the library's status and message from the nested error", async () => {
+    respond(503, { error: { status: 400, message: "Bad request" } });
+    const { create } = await import("../src/index.js");
+    expect(await create()).toMatchObject({ success: false, status: 400, message: "Bad request" });
+  });
+
+  it("keeps the library's body-based result for a response with no error field", async () => {
+    respond(500, {});
+    const { create } = await import("../src/index.js");
+    expect(await create()).toMatchObject({ success: true, connectionString: null });
+  });
+
+  it.each([
+    [429, { error: "RATE_LIMIT_EXCEEDED", message: "m", rateLimitInfo: { retryAfterMs: 1000, currentCount: 2, maxRequests: 1 } }, "RATE_LIMIT_EXCEEDED"],
+    [429, { error: "rate_limited", message: "m" }, "rate_limit_exceeded"],
+    [500, "<html>", "invalid_json"],
+    [400, { error: { message: "bad", status: 400 } }, "api_error"],
+  ])("returns the same error values as before (%i)", async (status, body, expected) => {
+    respond(status, body);
+    const { create } = await import("../src/index.js");
+    const result = await create({ region: "us-east-1" });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBe(expected);
+      expect(result).not.toHaveProperty("retryable");
+      expect(result).not.toHaveProperty("hint");
+    }
+  });
+});

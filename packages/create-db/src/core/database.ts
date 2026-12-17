@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { version } from "../../package.json";
-import type { ApiResponse, CreateDatabaseResult } from "../types.js";
+import type { ApiResponse, Connection, CreateDatabaseResult } from "../types.js";
 import { sendAnalytics } from "../utils/analytics.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
@@ -27,6 +27,40 @@ export function readFreebuffClickId(
 ): string | undefined {
   const value = env.PRISMA_FREEBUFF_BFCID;
   return value && FREEBUFF_CLICK_ID_PATTERN.test(value) ? value : undefined;
+}
+
+function serviceMessage(body: unknown, fallback: string): string {
+  if (!body || typeof body !== "object") return fallback;
+  const error = "error" in body ? body.error : undefined;
+  const nested =
+    error && typeof error === "object" && "message" in error
+      ? error.message
+      : undefined;
+  if (typeof nested === "string" && nested.trim()) return nested;
+  if ("message" in body && typeof body.message === "string" && body.message.trim()) {
+    return body.message;
+  }
+  return fallback;
+}
+
+function selectConnectionString(connections: Connection[], isCli: boolean): string | null {
+  if (isCli) {
+    for (const kind of ["direct", "pooled"] as const) {
+      for (const connection of connections) {
+        const value = connection?.endpoints?.[kind]?.connectionString;
+        if (typeof value === "string" && value.trim()) return value;
+      }
+    }
+    return null;
+  }
+
+  // Preserve create()'s first matching connection and nullish fallback.
+  const connection = connections.find(
+    (c) => c.endpoints?.direct?.connectionString || c.endpoints?.pooled?.connectionString
+  );
+  return connection?.endpoints?.direct?.connectionString
+    ?? connection?.endpoints?.pooled?.connectionString
+    ?? null;
 }
 
 export async function createDatabaseCore(
@@ -75,6 +109,8 @@ export async function createDatabaseCore(
     body: JSON.stringify(payload),
   });
 
+  // The public create() API keeps its existing body-based error handling.
+  const isCli = source !== "programmatic";
   if (resp.status === 429) {
     void sendAnalytics(
       "create_db:database_creation_failed",
@@ -83,27 +119,37 @@ export async function createDatabaseCore(
       createDbWorkerUrl
     );
 
-    // Try to parse the rate limit response from the server
-    try {
-      const errorData = await resp.json();
-      if (errorData.error === "RATE_LIMIT_EXCEEDED" && errorData.rateLimitInfo) {
-        return {
-          success: false,
-          error: "RATE_LIMIT_EXCEEDED",
-          message: errorData.message,
-          rateLimitInfo: errorData.rateLimitInfo,
-          status: 429,
-        };
-      }
-    } catch {
-      // If parsing fails, fall through to generic message
+    const fallback =
+      "We're experiencing a high volume of requests. Please try again later.";
+    const body = await resp.json().catch(() => null);
+    if (isCli) {
+      // Both worker error codes can carry the same retry information.
+      const info = body?.rateLimitInfo;
+      return {
+        success: false,
+        error: "rate_limited",
+        message: serviceMessage(body, fallback),
+        ...(Number.isFinite(info?.retryAfterMs) && info.retryAfterMs > 0
+          ? { rateLimitInfo: info }
+          : {}),
+        status: resp.status,
+      };
+    }
+
+    if (body?.error === "RATE_LIMIT_EXCEEDED" && body.rateLimitInfo) {
+      return {
+        success: false,
+        error: "RATE_LIMIT_EXCEEDED",
+        message: body.message,
+        rateLimitInfo: body.rateLimitInfo,
+        status: 429,
+      };
     }
 
     return {
       success: false,
       error: "rate_limit_exceeded",
-      message:
-        "We're experiencing a high volume of requests. Please try again later.",
+      message: fallback,
       status: 429,
     };
   }
@@ -129,13 +175,22 @@ export async function createDatabaseCore(
     };
   }
 
-  if (result.error) {
+  const projectId = result?.data?.id ?? result?.id ?? "";
+  // A failed HTTP request can still carry a success-shaped body. Reject it
+  // before producing credentials, a claim link or a database_created event.
+  const invalidResponse =
+    isCli && (!resp.ok || typeof projectId !== "string" || !projectId.trim());
+  if (invalidResponse || result.error) {
+    const error = result?.error;
+    const message = isCli
+      ? serviceMessage(result, `Unexpected response from create service (HTTP ${resp.status}).`)
+      : error?.message || "Unknown error";
     void sendAnalytics(
       "create_db:database_creation_failed",
       {
         region,
         "error-type": "api_error",
-        "error-message": result.error.message,
+        "error-message": error?.message,
       },
       runId,
       createDbWorkerUrl
@@ -143,24 +198,15 @@ export async function createDatabaseCore(
     return {
       success: false,
       error: "api_error",
-      message: result.error.message || "Unknown error",
-      details: result.error,
-      status: result.error.status ?? resp.status,
+      message,
+      details: error,
+      status: isCli ? resp.status : error?.status ?? resp.status,
     };
   }
 
   const database = result.data?.database ?? result.databases?.[0];
-  const projectId = result.data?.id ?? result.id ?? "";
 
-  const connection = database?.connections?.find(
-    (c) =>
-      Boolean(c.endpoints?.direct?.connectionString) ||
-      Boolean(c.endpoints?.pooled?.connectionString),
-  );
-  const connectionString =
-    connection?.endpoints?.direct?.connectionString
-    ?? connection?.endpoints?.pooled?.connectionString
-    ?? null;
+  const connectionString = selectConnectionString(database?.connections ?? [], isCli);
 
   const claimUrl = buildClaimUrl(claimDbWorkerUrl, {
     projectId,

@@ -1,29 +1,23 @@
-import pc from "picocolors";
 import type { Region, RegionsResponse } from "../types.js";
 
+/** Throws if the worker's health check fails or the worker can't be reached. */
 export async function checkOnline(workerUrl: string): Promise<void> {
+  let res: Response;
   try {
-    const res = await fetch(`${workerUrl}/health`);
-    if (!res.ok) throw new Error("API not available");
+    res = await fetch(`${workerUrl}/health`);
   } catch {
-    console.error(
-      pc.bold(pc.red("\n✖ Error: Cannot reach Prisma Postgres API server.\n"))
-    );
-    console.error(
-      pc.dim(
-        `Check your internet connection or visit ${pc.green("https://www.prisma-status.com/")}\n`
-      )
-    );
     throw new Error("Cannot reach API server");
   }
+  if (!res.ok) throw new Error("Cannot reach API server");
 }
 
 export async function getRegions(workerUrl: string): Promise<Region[]> {
   const res = await fetch(`${workerUrl}/regions`);
 
   if (!res.ok) {
-    throw new Error(
-      `Failed to fetch regions. Status: ${res.status} ${res.statusText}`
+    throw Object.assign(
+      new Error(`Failed to fetch regions. Status: ${res.status} ${res.statusText}`),
+      { status: res.status }
     );
   }
 
