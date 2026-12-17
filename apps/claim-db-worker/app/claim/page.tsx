@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { checkStatusLimit } from "@/lib/server/status-limit";
 import { getEnv } from "@/lib/env";
 import { freebuffClaimTarget } from "@/lib/freebuff";
 import { readProjectStatus } from "@/lib/project-status";
@@ -29,7 +30,7 @@ export default async function ClaimPage({
   // The lookup shares the worker's rate limit: over it, the page skips the
   // lookup and shows today's page, so a valid claim is never blocked.
   const status =
-    typeof projectID === "string" && projectID && (await mayLookUp(env))
+    typeof projectID === "string" && projectID && (await mayLookUp())
       ? await readProjectStatus(projectID)
       : undefined;
 
@@ -43,7 +44,7 @@ export default async function ClaimPage({
   );
 }
 
-async function mayLookUp(env: ReturnType<typeof getEnv>): Promise<boolean> {
+async function mayLookUp(): Promise<boolean> {
   try {
     const h = await headers();
     const ip =
@@ -51,10 +52,7 @@ async function mayLookUp(env: ReturnType<typeof getEnv>): Promise<boolean> {
       h.get("x-forwarded-for")?.split(",")[0]?.trim() ||
       h.get("x-real-ip") ||
       "unknown-ip";
-    const { success } = await env.CLAIM_DB_RATE_LIMITER.limit({
-      key: `GET:${ip}:/claim:status`,
-    });
-    return success;
+    return (await checkStatusLimit(`GET:${ip}:/claim:status`)) === "allowed";
   } catch {
     return false;
   }

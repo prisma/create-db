@@ -104,18 +104,12 @@ export function ClaimContent({
         <PrismaPostgresLogo />
 
         <h1 className="text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06]">
-          Already claimed or expired
+          This database may already be claimed or expired
         </h1>
-
-        <p className="mt-6 max-w-2xl text-pretty text-lg text-muted-foreground sm:text-xl">
-          This database was claimed into a Prisma account, or deleted because
-          it wasn&apos;t claimed in time. Sign in: if it&apos;s yours, we open
-          it. If it was deleted, you get a new one in one click.
-        </p>
 
         <div className="mt-10">
           <PrismButton onClick={handleClaimClick} disabled={isLoading} size="lg">
-            Sign in to find it
+            Sign in to check
             <ArrowRight className="h-5 w-5" aria-hidden />
           </PrismButton>
         </div>

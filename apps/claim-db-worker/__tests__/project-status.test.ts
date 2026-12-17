@@ -3,9 +3,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const limit = vi.hoisted(() => vi.fn());
+const context = vi.hoisted(() => vi.fn());
+vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: context }));
 vi.mock("@/lib/env", () => ({
   getEnv: vi.fn(() => ({
-    CLAIM_DB_RATE_LIMITER: { limit },
     INTEGRATION_TOKEN: "integration-token",
   })),
 }));
@@ -22,6 +23,7 @@ function status(query: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  context.mockReturnValue({ env: { CLAIM_DB_RATE_LIMITER: { limit } } });
   mockFetch.mockReset();
   limit.mockResolvedValue({ success: true });
 });
@@ -133,6 +135,18 @@ describe("GET /api/status", () => {
     expect((await status("projectID=a%2Fb")).status).toBe(400);
     expect((await status("projectID=..%2Fregions%2Fpostgres")).status).toBe(400);
     expect((await status("projectID=")).status).toBe(400);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("skips upstream when the Worker binding is missing or fails", async () => {
+    context.mockReturnValueOnce({ env: {} });
+    limit.mockRejectedValueOnce(new Error("unavailable"));
+    for (let i = 0; i < 2; i++) {
+      const response = await status("projectID=proj_a");
+      expect(response.status).toBe(503);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({ state: "unknown" });
+    }
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

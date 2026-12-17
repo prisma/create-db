@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getEnv } from "@/lib/env";
+import { checkStatusLimit } from "@/lib/server/status-limit";
 import { isProjectId, readProjectStatus } from "@/lib/project-status";
 import { buildRateLimitKey } from "@/lib/server/ratelimit";
 
@@ -11,19 +11,20 @@ import { buildRateLimitKey } from "@/lib/server/ratelimit";
  * the claim worker.
  */
 export async function GET(request: NextRequest) {
-  const env = getEnv();
+  const headers = { "Cache-Control": "no-store" };
   const url = new URL(request.url);
 
-  const { success } = await env.CLAIM_DB_RATE_LIMITER.limit({
-    key: buildRateLimitKey(request),
-  });
-  if (!success) {
+  const limit = await checkStatusLimit(buildRateLimitKey(request));
+  if (limit === "unavailable") {
+    return NextResponse.json({ state: "unknown" }, { status: 503, headers });
+  }
+  if (limit === "denied") {
     return NextResponse.json(
       {
         error: "rate_limited",
         message: "Rate limit exceeded. Please try again later.",
       },
-      { status: 429 }
+      { status: 429, headers }
     );
   }
 
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
         error: "invalid_project_id",
         message: "Pass the database's project id as ?projectID=.",
       },
-      { status: 400 }
+      { status: 400, headers }
     );
   }
 
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
     { state: status.state },
     {
       status: status.state === "unknown" ? 503 : 200,
-      headers: { "Cache-Control": "no-store" },
+      headers,
     }
   );
 }

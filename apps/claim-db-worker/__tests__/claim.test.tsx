@@ -71,17 +71,17 @@ describe("claim page", () => {
       expect(screen.getByText("Claim your database")).toBeInTheDocument();
     });
 
-    it("says a claimed or deleted database is gone before any sign-in, and offers to find it", async () => {
+    it("offers to check an unavailable link without assuming it was claimed", async () => {
       mockSearchParams.set("projectID", "test-project-123");
       render(<ClaimPage state="claimed_or_deleted" />);
 
-      expect(screen.getByText("Already claimed or expired")).toBeInTheDocument();
+      expect(screen.getByText("This database may already be claimed or expired")).toBeInTheDocument();
       expect(screen.queryByText("Claim your database")).not.toBeInTheDocument();
       expect(screen.getByText("npx create-db@latest")).toBeInTheDocument();
 
       // Sign-in sorts it out: the callback opens a database that is already
       // the visitor's, and offers a new one for a deleted one.
-      fireEvent.click(screen.getByRole("button", { name: "Sign in to find it" }));
+      fireEvent.click(screen.getByRole("button", { name: "Sign in to check" }));
       await waitFor(() =>
         expect(mockFetch).toHaveBeenCalledWith(
           "/api/auth/url",
@@ -96,7 +96,7 @@ describe("claim page", () => {
       render(
         <ClaimPage
           state="claimed_or_deleted"
-          analytics={{ key: "phc_test", host: "https://proxyhog.example.com" }}
+          analytics={{ key: "phc_status_test", host: "https://proxyhog.example.com" }}
         />
       );
       await waitFor(() =>

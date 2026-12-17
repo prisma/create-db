@@ -4,9 +4,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const limit = vi.hoisted(() => vi.fn());
 const readProjectStatus = vi.hoisted(() => vi.fn());
+const context = vi.hoisted(() => vi.fn());
+vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: context }));
 vi.mock("@/lib/env", () => ({
   getEnv: vi.fn(() => ({
-    CLAIM_DB_RATE_LIMITER: { limit },
     POSTHOG_API_KEY: "k",
     POSTHOG_PROXY_HOST: "https://proxyhog.example.com",
   })),
@@ -30,6 +31,7 @@ async function renderedState(query: Record<string, string>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  context.mockReturnValue({ env: { CLAIM_DB_RATE_LIMITER: { limit } } });
   limit.mockResolvedValue({ success: true });
   readProjectStatus.mockResolvedValue({ state: "claimed_or_deleted" });
 });
