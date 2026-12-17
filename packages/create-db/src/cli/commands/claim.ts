@@ -3,8 +3,14 @@ import { z } from "zod";
 import { isClaimWorkerUrl } from "../../core/claim-url.js";
 import { getClaimWorkerUrl } from "../../core/services.js";
 import { projectClaimUrl, lookupProjectStatus } from "../../core/status.js";
-import { openUrlInBrowser, printError, printJson, printSuccess } from "../output.js";
-import { exitWhenFlushed, failLookup } from "./status.js";
+import {
+  exitWhenFlushed,
+  openUrlInBrowser,
+  printError,
+  printJson,
+  printSuccess,
+} from "../output.js";
+import { failLookup } from "./status.js";
 
 export const ClaimFlags = z.object({
   projectId: z

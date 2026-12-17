@@ -1,3 +1,4 @@
+import { HINTS, type CliJsonError } from "../cli/errors.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
 import { getCommandName } from "./database.js";
 
@@ -13,32 +14,12 @@ export type ProjectState = "unclaimed" | "claimed_or_deleted";
 
 export type ProjectStatus = { projectId: string; state: ProjectState };
 
-export type StatusError = {
-  success: false;
-  error:
-    | "invalid_project_id"
-    | "rate_limited"
-    | "service_unreachable"
-    | "api_error";
-  message: string;
-  retryable: boolean;
+export type StatusError = CliJsonError & {
+  error: "invalid_project_id" | "rate_limited" | "service_unreachable" | "api_error";
   hint: string;
-  status?: number;
 };
 
 export type StatusLookup = { success: true; status: ProjectStatus } | StatusError;
-
-// The hints #126 uses for the same errors, so agents see one wording.
-const HINTS = {
-  invalid_claim_url:
-    "Correct CLAIM_DB_WORKER_URL or unset it to use the default claim service.",
-  invalid_project_id:
-    "Use the projectId that create-db printed, such as proj_abc123.",
-  rate_limited: "Wait and retry. Reuse a database you already created if you can.",
-  service_unreachable:
-    "Check the internet connection and https://www.prisma-status.com/, then retry.",
-  api_error_retryable: "Retry in a few seconds.",
-} as const;
 
 // Prisma project ids, such as `proj_...` or a bare cuid.
 const PROJECT_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;

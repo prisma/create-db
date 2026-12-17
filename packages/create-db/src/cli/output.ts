@@ -10,6 +10,20 @@ import { setClaimUrlParam } from "../core/claim-url.js";
 
 type OperationResult = { success: true } | { success: false; error: string };
 
+/**
+ * Exit once stdout and stderr have flushed, so JSON written to a pipe isn't
+ * cut off. trpc-cli exits with 0 after the handler returns, so setting
+ * `process.exitCode` and returning would lose the failure code.
+ */
+export async function exitWhenFlushed(code: number): Promise<never> {
+  await Promise.all(
+    [process.stdout, process.stderr].map(
+      (stream) => new Promise<void>((resolve) => stream.write("", () => resolve()))
+    )
+  );
+  process.exit(code);
+}
+
 /** Display the CLI intro message. */
 export function showIntro() {
   intro(pc.bold(pc.cyan("🚀 Creating a Prisma Postgres database")));
