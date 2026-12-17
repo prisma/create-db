@@ -1,1 +1,1 @@
-pnpm exec commitlint --edit ".git/COMMIT_EDITMSG"
+pnpm exec commitlint --edit "$1"
