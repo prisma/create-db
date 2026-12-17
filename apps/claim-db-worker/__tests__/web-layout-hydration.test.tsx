@@ -1,7 +1,7 @@
 import React, { act } from "react";
 import { renderToString } from "react-dom/server";
-import { hydrateRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { hydrateRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebLayout from "../app/web/WebLayoutClient";
 import { DropProvider } from "../app/contexts/DropContext";
 
@@ -15,6 +15,7 @@ vi.mock("@/lib/custom-toast", () => ({ customToast: vi.fn() }));
 // Vitest would run the CSS module through the app's Tailwind PostCSS setup.
 vi.mock("../app/web/workspace.module.css", () => ({ default: {} }));
 
+let root: Root | undefined;
 const EXPIRED_TEXT = "has expired or has been claimed";
 
 function App() {
@@ -58,10 +59,9 @@ async function hydrateReturningVisit() {
 
   const errors: unknown[] = [];
   await act(async () => {
-    hydrateRoot(container, <App />, {
+    root = hydrateRoot(container, <App />, {
       onRecoverableError: (error) => errors.push(error),
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
   });
   observer.disconnect();
 
@@ -69,7 +69,16 @@ async function hydrateReturningVisit() {
 }
 
 describe("web workspace hydration", () => {
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  });
+
   afterEach(() => {
+    act(() => root?.unmount());
+    root = undefined;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
     document.body.innerHTML = "";
     document.cookie = "temp_db_info=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
   });
@@ -92,7 +101,7 @@ describe("web workspace hydration", () => {
     expect(container.textContent).not.toContain(EXPIRED_TEXT);
 
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 2100));
+      await vi.advanceTimersByTimeAsync(2000);
     });
 
     expect(container.textContent).toContain(EXPIRED_TEXT);
