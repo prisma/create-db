@@ -203,6 +203,18 @@ describe("the library's create() is unchanged", () => {
       )
     );
 
+  it("keeps the library's status and message from the nested error", async () => {
+    respond(503, { error: { status: 400, message: "Bad request" } });
+    const { create } = await import("../src/index.js");
+    expect(await create()).toMatchObject({ success: false, status: 400, message: "Bad request" });
+  });
+
+  it("keeps the library's body-based result for a response with no error field", async () => {
+    respond(500, {});
+    const { create } = await import("../src/index.js");
+    expect(await create()).toMatchObject({ success: true, connectionString: null });
+  });
+
   it.each([
     [429, { error: "RATE_LIMIT_EXCEEDED", message: "m", rateLimitInfo: { retryAfterMs: 1000, currentCount: 2, maxRequests: 1 } }, "RATE_LIMIT_EXCEEDED"],
     [429, { error: "rate_limited", message: "m" }, "rate_limit_exceeded"],

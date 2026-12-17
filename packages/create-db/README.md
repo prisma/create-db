@@ -158,7 +158,13 @@ The CLI also prints the claim URL and deletion time, so the person running it ca
 
 ### JSON errors
 
-With `--json`, every failure prints one JSON object on stdout and exits with code 1. `error` says what failed, `retryable` says whether running the same command again can work, and `hint`, when present, says what to do:
+With `--json`, a failed command exits with code 1 and prints one JSON object on stdout. Interactive prompts go to stderr. Check the exit code as well as `success`.
+
+If the database was created with a connection string but `--env` could not write the file, stdout still contains the success object with `success: true`, `connectionString` and `claimUrl`. The file error goes to stderr. Save the returned values yourself. Running the command again creates another database.
+
+If the service created a project without a connection string, use `claimUrl` to claim that project and get its connection string. With `--env`, the CLI writes the new `CLAIM_URL` and keeps an existing `DATABASE_URL`, which still points to the previous database.
+
+For errors with `success: false`, `error` says what failed, `retryable` says whether another attempt can work, and `hint` says what to do.
 
 ```json
 {
@@ -173,12 +179,12 @@ With `--json`, every failure prints one JSON object on stdout and exits with cod
 | `error` | `retryable` | When |
 |---------|-------------|------|
 | `invalid_flag` | `false` | An unknown flag or argument |
-| `invalid_region` | `false` | An unknown `--region`; `hint` lists the regions |
+| `invalid_region` | `false` | An unknown or unavailable `--region` |
 | `invalid_ttl` | `false` | A `--ttl` outside `30m` or `1h` to `72h` |
 | `interactive_needs_tty` | `false` | `--interactive` without a terminal |
 | `service_unreachable` | `true` | The Prisma Postgres API can't be reached |
 | `rate_limited` | `true` | Too many requests; `retryAfterSeconds` is included when the service says how long to wait |
-| `api_error` | `false` for a 4xx `status`, else `true` | The API refused or failed the request |
+| `api_error` | `true` for a 5xx or missing HTTP status, otherwise `false` | The API refused the request or returned an unusable response |
 | `no_connection_string` | `true` | The database was created without a connection string; `claimUrl`, `deletionDate` and `projectId` are included |
 | `unexpected_error` | `false` | Anything else |
 

@@ -7,7 +7,7 @@ import path from "path";
 import fs from "fs";
 import os from "os";
 
-// Every `--json` failure prints exactly one JSON object on stdout and exits 1.
+// A failed `--json` command prints exactly one JSON object on stdout and exits 1.
 // The CLI runs against a local stand-in for the create service, so no real
 // database is created.
 
@@ -20,17 +20,19 @@ type CreateMode =
   | "rate_limited_worker"
   | "server_error"
   | "client_error"
-  | "empty_500"
   | "health_500"
   | "no_connection_string";
 let createMode: CreateMode = "ok";
+let createResponse: { status: number; body: unknown } | undefined;
+let events: string[] = [];
 let server: http.Server;
 let serviceUrl: string;
 let workDir: string;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
-    req.resume();
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
       const json = (status: number, data: unknown) => {
         res.writeHead(status, { "Content-Type": "application/json" });
@@ -39,11 +41,15 @@ beforeAll(async () => {
       if (req.url === "/health") {
         return createMode === "health_500" ? json(500, {}) : json(200, { status: "ok" });
       }
-      if (req.url === "/analytics") return json(202, {});
+      if (req.url === "/analytics") {
+        events.push(JSON.parse(body).eventName);
+        return json(202, {});
+      }
       if (req.url === "/regions") {
         return json(200, [{ id: "us-east-1", name: "US East", status: "available" }]);
       }
       if (req.url === "/create") {
+        if (createResponse) return json(createResponse.status, createResponse.body);
         switch (createMode) {
           case "rate_limited":
             return json(429, {
@@ -57,8 +63,6 @@ beforeAll(async () => {
               message: "Rate limit exceeded. Please try again later.",
               path: "/create",
             });
-          case "empty_500":
-            return json(500, {});
           case "server_error":
             return json(500, { error: { message: "Internal error", status: 500 } });
           case "client_error":
@@ -94,6 +98,8 @@ afterAll(async () => {
 
 beforeEach(() => {
   createMode = "ok";
+  createResponse = undefined;
+  events = [];
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-json-errors-"));
 });
 
@@ -101,8 +107,8 @@ afterEach(() => {
   fs.rmSync(workDir, { recursive: true, force: true });
 });
 
-const runCli = (args: string[], workerUrl = serviceUrl) =>
-  execa("node", [CLI_PATH, ...args], {
+const runCli = (args: string[], workerUrl = serviceUrl, nodeArgs: string[] = []) =>
+  execa("node", [...nodeArgs, CLI_PATH, ...args], {
     cwd: workDir,
     extendEnv: false,
     env: {
@@ -121,7 +127,8 @@ async function jsonFailure(args: string[], workerUrl?: string) {
   expect(result.exitCode).toBe(1);
   const output = JSON.parse(result.stdout);
   expect(output.success).toBe(false);
-  expect(typeof output.message).toBe("string");
+  expect(output.message).toEqual(expect.stringMatching(/\S/));
+  expect(output.hint).toEqual(expect.stringMatching(/\S/));
   expect(typeof output.retryable).toBe("boolean");
   return { output, stderr: result.stderr };
 }
@@ -151,14 +158,58 @@ describe("create --json errors", () => {
     expect(output.hint).toContain("us-east-1");
   });
 
-  it("invalid_flag: --bogus --json", async () => {
-    const { output } = await jsonFailure(["--bogus", "--json"]);
-    expect(output).toMatchObject({ error: "invalid_flag", retryable: false });
+  it.each(["--bogus", "--ttl-foo", "--region-foo", "--ttlx", "--regionx"])(
+    "invalid_flag for %s, even when the parser suggests a known option",
+    async (flag) => {
+      const { output } = await jsonFailure([flag, "--json"]);
+      expect(output).toMatchObject({ error: "invalid_flag", retryable: false });
+    }
+  );
+
+  it.each([["-t", "invalid_ttl"], ["-r", "invalid_region"], ["-e", "invalid_flag"]])(
+    "classifies a missing value for %s",
+    async (flag, error) => {
+      const { output } = await jsonFailure([flag, "--json"]);
+      expect(output.error).toBe(error);
+    }
+  );
+
+  it("does not recommend a region the service rejected", async () => {
+    const { output } = await jsonFailure(["--region", "eu-west-3", "--json"]);
+    expect(output.error).toBe("invalid_region");
+    expect(output.message).toContain("us-east-1");
+    expect(output.hint).not.toContain("eu-west-3");
   });
 
-  it("interactive_needs_tty: --interactive --json without a terminal", async () => {
-    const { output } = await jsonFailure(["--interactive", "--json"]);
-    expect(output).toMatchObject({ error: "interactive_needs_tty", retryable: false });
+  it("rejects non-terminal stdin before any lookup, including geolocation", async () => {
+    const shim = path.join(workDir, "offline.cjs");
+    fs.writeFileSync(shim, "global.fetch = () => process.exit(99);");
+    const result = await runCli(["--interactive", "--json"], serviceUrl, ["--require", shim]);
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: "interactive_needs_tty",
+      retryable: false,
+    });
+  });
+
+  it("keeps the interactive prompt on stderr when creation fails", async () => {
+    createMode = "server_error";
+    const shim = path.join(workDir, "terminal.cjs");
+    fs.writeFileSync(shim, `
+      process.stdin.isTTY = true;
+      process.stdin.setRawMode = () => process.stdin;
+    `);
+    const child = runCli(
+      ["--interactive", "--json", "--region", "us-east-1"],
+      serviceUrl,
+      ["--require", shim]
+    );
+    // Wait until the prompt has started reading keys before pressing Enter.
+    child.stderr.once("data", () => child.stdin.write("\r"));
+    const result = await child;
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("Choose a region");
+    expect(JSON.parse(result.stdout)).toMatchObject({ error: "api_error", status: 500 });
   });
 
   it("service_unreachable: create", async () => {
@@ -181,11 +232,59 @@ describe("create --json errors", () => {
     expect(output).not.toHaveProperty("retryAfterSeconds");
   });
 
-  it("a 5xx with an empty body is a retryable failure, never success", async () => {
-    createMode = "empty_500";
+  it.each([
+    { status: 400, body: {}, retryable: false },
+    { status: 500, body: {}, retryable: true },
+    { status: 503, body: { error: { status: 400, message: "Oops" } }, retryable: true },
+    { status: 400, body: { error: { status: 503, message: {} } }, retryable: false },
+    { status: 201, body: { data: { database: {} } }, retryable: false },
+    { status: 200, body: null, retryable: false },
+    {
+      status: 500,
+      body: {
+        data: {
+          id: "proj_invalid",
+          database: {
+            connections: [{ endpoints: { direct: { connectionString: "postgresql://secret" } } }],
+          },
+        },
+      },
+      retryable: true,
+    },
+  ])("uses HTTP $status for an invalid response ($body)", async ({ status, body, retryable }) => {
+    createResponse = { status, body };
+    const { output, stderr } = await jsonFailure(["--json", "--region", "us-east-1", "--env", ".env"]);
+    expect(output).toMatchObject({ error: "api_error", status, retryable });
+    expect(output).not.toHaveProperty("claimUrl");
+    expect(output).not.toHaveProperty("deletionDate");
+    expect(JSON.stringify(output) + stderr).not.toContain("postgresql://secret");
+    expect(fs.existsSync(path.join(workDir, ".env"))).toBe(false);
+    expect(events).toContain("create_db:database_creation_failed");
+    expect(events).not.toContain("create_db:database_created");
+  });
+
+  it("keeps the worker message for a string error code", async () => {
+    createResponse = {
+      status: 503,
+      body: { error: "rate_limiter_error", message: "Limiter unavailable" },
+    };
     const { output } = await jsonFailure(["--json", "--region", "us-east-1"]);
-    expect(output.success).toBe(false);
-    expect(output.retryable).toBe(true);
+    expect(output).toMatchObject({
+      error: "api_error", status: 503, retryable: true, message: "Limiter unavailable",
+    });
+  });
+
+  it.each([
+    { error: "RATE_LIMIT_EXCEEDED" },
+    { error: "rate_limited", message: {} },
+    { error: "rate_limited", message: " " },
+  ])("preserves retry time with an unusable message ($error)", async (body) => {
+    const rateLimitInfo = { retryAfterMs: 41_001 };
+    createResponse = { status: 429, body: { ...body, rateLimitInfo } };
+    const { output } = await jsonFailure(["--json", "--region", "us-east-1"]);
+    expect(output).toMatchObject({
+      error: "rate_limited", retryAfterSeconds: 42, rateLimitInfo, status: 429,
+    });
   });
 
   it("service_unreachable when the health check fails", async () => {
@@ -230,6 +329,51 @@ describe("create --json errors", () => {
     expect(new URL(output.claimUrl).searchParams.get("projectID")).toBe("proj_empty");
     expect(output.deletionDate).toEqual(expect.any(String));
   });
+
+  it.each([null, "  "])(
+    "updates only CLAIM_URL when the connection string is missing or blank (%j)",
+    async (connectionString) => {
+      createResponse = {
+        status: 201,
+        body: {
+          data: {
+            id: "proj_empty",
+            database: { connections: [{ endpoints: { direct: { connectionString } } }] },
+          },
+        },
+      };
+      const envPath = path.join(workDir, ".env");
+      fs.writeFileSync(envPath, "DATABASE_URL=old\nAPI_KEY=keep\nCLAIM_URL=stale\n");
+      const { output } = await jsonFailure(["--json", "--region", "us-east-1", "--env", ".env"]);
+      expect(output.error).toBe("no_connection_string");
+      expect(output.hint).toContain("claimUrl");
+      expect(new URL(output.claimUrl).searchParams.get("utm_content")).toBe("json");
+      const assignments = fs.readFileSync(envPath, "utf8").split("\n")
+        .filter((line) => /^\w+=/.test(line));
+      expect(assignments).toEqual([
+        "DATABASE_URL=old",
+        "API_KEY=keep",
+        `CLAIM_URL="${output.claimUrl}"`,
+      ]);
+    }
+  );
+
+  it.each(["ok", "no_connection_string"] as const)(
+    "retains the JSON result when --env cannot be written (%s)",
+    async (mode) => {
+      createMode = mode;
+      const result = await runCli(["--json", "--region", "us-east-1", "--env", "missing/.env"]);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain("Failed to write environment variables");
+      const output = JSON.parse(result.stdout);
+      expect(output.claimUrl).toContain(`projectID=${output.projectId}`);
+      if (mode === "ok") {
+        expect(output).toMatchObject({ success: true, connectionString: "postgresql://u:p@h/db" });
+      } else {
+        expect(output).toMatchObject({ success: false, error: "no_connection_string" });
+      }
+    }
+  );
 
   it("still succeeds with exit 0 when nothing fails", async () => {
     const result = await runCli(["--json", "--region", "us-east-1"]);

@@ -44,7 +44,8 @@ export const HINTS = {
     "Running the same command again will fail the same way. Check the message, or report it at https://github.com/prisma/create-db/issues.",
   unexpected_error:
     "Report it at https://github.com/prisma/create-db/issues with the message.",
-  no_connection_string: "Retry. If it happens again, report it at https://github.com/prisma/create-db/issues.",
+  no_connection_string:
+    "Use claimUrl to claim this database and get its connection string. Running create-db again creates another database.",
 } as const;
 
 /** A failure with a known `--json` error code, thrown inside a command. */
@@ -105,7 +106,10 @@ export function noConnectionStringError(): CliError {
  * before (`message`, `status`, `rateLimitInfo`) are kept.
  */
 export function databaseErrorToJson(err: DatabaseError): CliJsonError {
-  if (err.status === 429 || /rate_limit/i.test(err.error)) {
+  if (
+    err.status === 429 ||
+    (err.status === undefined && /^rate_limit(ed|_exceeded)$/i.test(err.error))
+  ) {
     // Only the service knows when to retry; when it sends no time, say none.
     const retryAfterMs = err.rateLimitInfo?.retryAfterMs;
     return {
@@ -115,7 +119,7 @@ export function databaseErrorToJson(err: DatabaseError): CliJsonError {
       retryable: true,
       hint: HINTS.rate_limited,
       status: err.status ?? 429,
-      ...(typeof retryAfterMs === "number" && retryAfterMs > 0
+      ...(typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs > 0
         ? { retryAfterSeconds: Math.ceil(retryAfterMs / 1000) }
         : {}),
       ...(err.rateLimitInfo ? { rateLimitInfo: err.rateLimitInfo } : {}),
@@ -143,9 +147,12 @@ export function databaseErrorToJson(err: DatabaseError): CliJsonError {
  * `option '-r, --region [value]' argument 'mars-1' is invalid`.
  */
 export function argumentErrorToJson(message: string): CliJsonError {
+  // Match only the option declaration. Unknown flags can include a real
+  // option name in a suggestion, and arguments can contain flag names too.
+  const option = /^option '(?:-\w, )?(--[\w-]+)(?=[ '])/.exec(message)?.[1];
   let code: CliErrorCode = "invalid_flag";
-  if (/--region\b/.test(message)) code = "invalid_region";
-  else if (/--ttl\b/.test(message)) code = "invalid_ttl";
+  if (option === "--region") code = "invalid_region";
+  else if (option === "--ttl") code = "invalid_ttl";
 
   return {
     success: false,
@@ -153,7 +160,7 @@ export function argumentErrorToJson(message: string): CliJsonError {
     // The TTL message ends with a list of examples for people; the hint has one.
     message: message.split(/\n\s*\n/)[0]!.trim(),
     retryable: false,
-    hint: HINTS[code as "invalid_flag" | "invalid_region" | "invalid_ttl"],
+    hint: HINTS[code],
   };
 }
 

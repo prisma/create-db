@@ -1,10 +1,6 @@
 import dotenv from "dotenv";
 import pc from "picocolors";
-import {
-  CliError,
-  HINTS,
-  serviceUnreachableError,
-} from "../cli/errors.js";
+import { CliError, serviceUnreachableError } from "../cli/errors.js";
 import { sendAnalytics, flushAnalytics } from "../utils/analytics.js";
 import { createDatabaseCore } from "./database.js";
 import { checkOnline, getRegions, validateRegion } from "./regions.js";
@@ -74,7 +70,7 @@ export async function validateRegionId(region: string) {
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("Invalid region")) {
       throw new CliError("invalid_region", error.message, {
-        hint: HINTS.invalid_region,
+        hint: "Run create-db regions to list available regions, then pass one with --region.",
       });
     }
     throw error;

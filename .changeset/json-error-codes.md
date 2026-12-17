@@ -4,12 +4,13 @@
 "create-postgres": minor
 ---
 
-With `--json`, every failure now prints one JSON object with `error`, `message`, `retryable` and, when there is one, `hint`, and exits with code 1.
+With `--json`, a failed command exits with code 1 and prints one object on stdout. Errors include `error`, `message`, `retryable` and `hint`. Interactive prompts go to stderr.
 
-Changed `error` values in `--json` output:
+- `invalid_arguments` becomes `invalid_flag`, `invalid_region` or `invalid_ttl`.
+- `RATE_LIMIT_EXCEEDED` and `rate_limit_exceeded` become `rate_limited`, with `retryAfterSeconds` when the service supplies a retry time.
+- `invalid_json` becomes `api_error`. The CLI now rejects HTTP errors even when the response contains database credentials.
+- Network and region failures previously reported as `unexpected_error` now use `service_unreachable`, `api_error` or `invalid_region`. Failed health checks now return `service_unreachable` in JSON.
+- `--interactive` without a terminal returns `interactive_needs_tty`.
+- A created project without a connection string returns `no_connection_string` with its claim URL instead of `success: true`. Use that URL to recover the existing database. With `--env`, the CLI still writes the new `CLAIM_URL` and preserves an existing `DATABASE_URL`.
 
-- `invalid_arguments` is now one of three codes: `invalid_flag`, `invalid_region` or `invalid_ttl`.
-- `RATE_LIMIT_EXCEEDED` and `rate_limit_exceeded` are now `rate_limited`, with `retryAfterSeconds` when the service sends a retry time.
-- `invalid_json` (a response the CLI couldn't parse) is now `api_error`.
-
-New: `service_unreachable` (was plain text on stderr), `interactive_needs_tty` (the region prompt used to be written to stdout) and `no_connection_string` (used to print `success: true` with a null `connectionString`). Output without `--json` and the `create()` API are unchanged.
+If only the `--env` write fails, stdout still contains `success: true` with the connection string and claim URL. The CLI reports the file error on stderr and exits with code 1. The programmatic `create()` API is unchanged.
