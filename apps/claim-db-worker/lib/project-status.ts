@@ -15,7 +15,7 @@ export type ProjectState = "unclaimed" | "claimed_or_deleted" | "unknown";
 
 export type ProjectStatus = { state: ProjectState };
 
-// The claim page waits on this lookup; past this, it shows today's page.
+// The status API can wait longer than the sign-in page.
 const LOOKUP_TIMEOUT_MS = 1500;
 
 // Prisma project ids, such as `proj_...` or a bare cuid.
@@ -27,10 +27,11 @@ export function isProjectId(value: unknown): value is string {
 
 /**
  * Looks the project up with create-db's own token. Never throws, never
- * returns the API's response text and gives up after 1.5 s (`unknown`).
+ * returns the API's response text and defaults to a 1.5 s timeout (`unknown`).
  */
 export async function readProjectStatus(
-  projectID: string
+  projectID: string,
+  signal?: AbortSignal
 ): Promise<ProjectStatus> {
   if (!isProjectId(projectID)) {
     return { state: "unknown" };
@@ -46,7 +47,7 @@ export async function readProjectStatus(
           "Content-Type": "application/json",
           Authorization: `Bearer ${env.INTEGRATION_TOKEN}`,
         },
-        signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+        signal: signal ?? AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
       }
     );
 

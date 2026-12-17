@@ -24,14 +24,9 @@ export default async function ClaimPage({
   await connection();
   const env = getEnv();
 
-  // Before any sign-in: a database that is already claimed or deleted gets
-  // its own message instead of the claim button (DR-9408). A failed lookup
-  // shows today's page.
-  // The lookup shares the worker's rate limit: over it, the page skips the
-  // lookup and shows today's page, so a valid claim is never blocked.
   const status =
-    typeof projectID === "string" && projectID && (await mayLookUp())
-      ? await readProjectStatus(projectID)
+    typeof projectID === "string" && projectID
+      ? await claimPageStatus(projectID)
       : undefined;
 
   return (
@@ -42,6 +37,31 @@ export default async function ClaimPage({
       />
     </Suspense>
   );
+}
+
+// The status notice is optional. Give the limiter and the upstream request
+// one shared deadline so a slow dependency cannot hold up sign-in.
+const PAGE_STATUS_TIMEOUT_MS = 350;
+
+async function claimPageStatus(projectID: string) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(undefined);
+      controller.abort();
+    }, PAGE_STATUS_TIMEOUT_MS);
+  });
+  try {
+    const lookup = mayLookUp().then((allowed) =>
+      allowed && !controller.signal.aborted
+        ? readProjectStatus(projectID, controller.signal)
+        : undefined
+    );
+    return await Promise.race([lookup, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function mayLookUp(): Promise<boolean> {

@@ -54,6 +54,13 @@ describe("readProjectStatus", () => {
     );
   });
 
+  it("passes the page deadline to the upstream fetch", async () => {
+    const { signal } = new AbortController();
+    mockFetch.mockResolvedValue({ ok: true, status: 200 });
+    await readProjectStatus("proj_a", signal);
+    expect(mockFetch.mock.calls[0][1].signal).toBe(signal);
+  });
+
   it("is claimed_or_deleted when the API no longer finds it", async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
     await expect(readProjectStatus("proj_a")).resolves.toEqual({

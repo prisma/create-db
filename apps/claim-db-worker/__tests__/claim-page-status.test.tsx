@@ -47,6 +47,36 @@ describe("claim page state lookup", () => {
     expect(readProjectStatus).toHaveBeenCalledTimes(1);
   });
 
+  it("stops waiting for a slow lookup and cancels the request", async () => {
+    vi.useFakeTimers();
+    try {
+      readProjectStatus.mockReturnValueOnce(new Promise(() => {}));
+      const result = renderedState({ projectID: "proj_a" });
+      await vi.advanceTimersByTimeAsync(350);
+      await expect(result).resolves.toBeUndefined();
+      expect(readProjectStatus.mock.calls[0][1].aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does no late lookup when the limiter outlasts the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      limit.mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve({ success: true }), 500))
+      );
+      const result = renderedState({ projectID: "proj_a" });
+      await vi.advanceTimersByTimeAsync(350);
+      await expect(result).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(readProjectStatus).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("over the limit, skips the lookup and shows today's page", async () => {
     limit.mockResolvedValue({ success: false });
     await expect(renderedState({ projectID: "proj_a" })).resolves.toBeUndefined();
