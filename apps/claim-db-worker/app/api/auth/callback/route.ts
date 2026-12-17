@@ -152,7 +152,9 @@ export async function GET(request: NextRequest) {
           );
         }
 
-        if (callback.recover) {
+        // A refreshed callback reuses its code. Its automatic sign-in retry
+        // must not create another replacement without an explicit click.
+        if (callback.recover && !callback.retry) {
           return await recoverExpiredDatabase(
             request,
             callback,
