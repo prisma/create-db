@@ -1,0 +1,129 @@
+import { HINTS, type CliJsonError } from "../cli/errors.js";
+import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
+import { getCommandName } from "./database.js";
+
+/**
+ * Where a create-db database stands, from the claim worker's
+ * `GET /api/status` (DR-9408). The worker answers `{ state }` only:
+ *
+ * - `unclaimed`: still create-db's; it can be claimed.
+ * - `claimed_or_deleted`: the project was not found. It may have been
+ *   claimed or deleted, or the ID may be incorrect.
+ */
+export type ProjectState = "unclaimed" | "claimed_or_deleted";
+
+export type ProjectStatus = { projectId: string; state: ProjectState };
+
+export type StatusError = CliJsonError & {
+  error: "invalid_project_id" | "rate_limited" | "service_unreachable" | "api_error";
+  hint: string;
+};
+
+export type StatusLookup = { success: true; status: ProjectStatus } | StatusError;
+
+// Prisma project ids, such as `proj_...` or a bare cuid.
+const PROJECT_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
+
+export function isProjectId(value: string): boolean {
+  return PROJECT_ID_PATTERN.test(value);
+}
+
+/** Use the same command attribution as create, without an output mode. */
+export function projectClaimUrl(claimWorkerUrl: string, projectId: string): string {
+  return buildClaimUrl(claimWorkerUrl, { projectId, utmSource: getCommandName() });
+}
+
+function apiError(status: number, message: string): StatusError {
+  const retryable = status >= 500;
+  return {
+    success: false,
+    error: "api_error",
+    message,
+    retryable,
+    hint: retryable
+      ? HINTS.api_error_retryable
+      : "Check that the claim service supports this version of create-db. You can still sign in with the original claim link.",
+    status,
+  };
+}
+
+/**
+ * Asks the claim worker where a database stands. Never throws. An invalid id
+ * makes no request. Any answer other than a 200 with a known `state` is an
+ * error, never a state.
+ */
+export async function lookupProjectStatus(
+  claimWorkerUrl: string,
+  projectId: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<StatusLookup> {
+  if (!isProjectId(projectId)) {
+    return {
+      success: false,
+      error: "invalid_project_id",
+      message: `"${projectId}" is not a project id.`,
+      retryable: false,
+      hint: HINTS.invalid_project_id,
+    };
+  }
+
+  if (!isClaimWorkerUrl(claimWorkerUrl)) {
+    return {
+      success: false,
+      error: "api_error",
+      message: "Invalid claim worker URL.",
+      retryable: false,
+      hint: HINTS.invalid_claim_url,
+    };
+  }
+
+  const url = new URL(`${claimWorkerUrl.replace(/\/+$/, "")}/api/status`);
+  url.searchParams.set("projectID", projectId);
+
+  let response: Response;
+  let body: { state?: unknown } | undefined;
+  try {
+    response = await fetchImpl(url, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (response.status === 200) {
+      // A body read can time out after the headers arrive. Only a complete
+      // but malformed response belongs on the unknown-state path below.
+      body = await response.json().catch((error: unknown) => {
+        if (error instanceof SyntaxError) return undefined;
+        throw error;
+      });
+    }
+  } catch {
+    return {
+      success: false,
+      error: "service_unreachable",
+      message: "Cannot reach the claim service.",
+      retryable: true,
+      hint: HINTS.service_unreachable,
+    };
+  }
+
+  if (response.status === 429) {
+    return {
+      success: false,
+      error: "rate_limited",
+      message: "Too many status checks from this address.",
+      retryable: true,
+      hint: HINTS.rate_limited,
+      status: 429,
+    };
+  }
+
+  if (body?.state === "unclaimed" || body?.state === "claimed_or_deleted") {
+    return { success: true, status: { projectId, state: body.state } };
+  }
+
+  return apiError(
+    response.status,
+    response.status === 200
+      ? "The claim service gave an answer this version of create-db doesn't know."
+      : `The claim service could not check the database (status ${response.status}).`
+  );
+}

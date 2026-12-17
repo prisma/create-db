@@ -6,6 +6,7 @@ import { TTL_ALLOWED_VALUES_TEXT } from "../utils/ttl.js";
  * `error` and `retryable`, and shows `hint` to the person when it has one.
  */
 export type CliErrorCode =
+  | "invalid_project_id"
   | "invalid_flag"
   | "invalid_region"
   | "invalid_ttl"
@@ -31,6 +32,10 @@ export interface CliJsonError {
 const REGION_IDS = RegionSchema.options;
 
 export const HINTS = {
+  invalid_claim_url:
+    "Correct CLAIM_DB_WORKER_URL or unset it to use the default claim service.",
+  invalid_project_id:
+    "Use the projectId that create-db printed, such as proj_abc123.",
   invalid_flag: "Run create-db --help to see the flags.",
   invalid_region: `Use one of: ${REGION_IDS.join(", ")}. Or leave out --region to use the nearest one.`,
   invalid_ttl: `Use --ttl 24h. Allowed values are ${TTL_ALLOWED_VALUES_TEXT}.`,
@@ -132,7 +137,7 @@ export function databaseErrorToJson(err: DatabaseError): CliJsonError {
       error: "api_error",
       message: err.message,
       retryable: false,
-      hint: "Correct CLAIM_DB_WORKER_URL or unset it to use the default claim service.",
+      hint: HINTS.invalid_claim_url,
     };
   }
 

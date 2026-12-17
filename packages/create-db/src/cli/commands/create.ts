@@ -21,6 +21,7 @@ import {
   noConnectionStringError,
 } from "../errors.js";
 import {
+  exitWhenFlushed,
   showIntro,
   showOutro,
   showCancelled,
@@ -64,20 +65,6 @@ function applyOpenFlag(result: DatabaseResult, quiet: boolean) {
   if (!quiet) {
     printSuccess("Opened claim URL in browser");
   }
-}
-
-/**
- * Exit once stdout and stderr have flushed, so JSON written to a pipe isn't
- * cut off. trpc-cli exits with 0 after the handler returns, so setting
- * `process.exitCode` and returning would lose the failure code.
- */
-async function exitWhenFlushed(code: number): Promise<never> {
-  await Promise.all(
-    [process.stdout, process.stderr].map(
-      (stream) => new Promise<void>((resolve) => stream.write("", () => resolve()))
-    )
-  );
-  process.exit(code);
 }
 
 export async function handleCreate(input: CreateFlagsInput): Promise<void> {

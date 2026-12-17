@@ -12,7 +12,14 @@ import {
 } from "./cli/flags.js";
 import { version } from "../package.json";
 import { getCommandName } from "./core/database.js";
-import { handleCreate, handleRegions } from "./cli/commands/index.js";
+import {
+  handleCreate,
+  handleRegions,
+  handleStatus,
+  handleClaim,
+  StatusFlags,
+  ClaimFlags,
+} from "./cli/commands/index.js";
 import { createDatabase, fetchRegions } from "./core/services.js";
 import { parseTtlToMilliseconds, TTL_RANGE_TEXT } from "./utils/ttl.js";
 
@@ -46,6 +53,19 @@ const router = os.router({
     .meta({ description: "List available Prisma Postgres regions" })
     .input(RegionsFlags)
     .handler(async ({ input }) => handleRegions(input)),
+
+  status: os
+    .meta({
+      description:
+        "Check whether a database is unclaimed, or already claimed or expired",
+    })
+    .input(StatusFlags)
+    .handler(async ({ input }) => handleStatus(input)),
+
+  claim: os
+    .meta({ description: "Print or open the claim URL of a database" })
+    .input(ClaimFlags)
+    .handler(async ({ input }) => handleClaim(input)),
 });
 
 /**

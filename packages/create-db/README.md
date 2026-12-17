@@ -331,6 +331,32 @@ The output includes a **claim URL** that allows you to keep the database permane
 - Prevents it from being auto-deleted
 - Lets you continue using the database as a long-term instance
 
+### Check or claim a database later
+
+Use the `projectId` from the create output:
+
+```bash
+npx create-db status proj_abc123          # unclaimed, or already claimed or expired
+npx create-db status proj_abc123 --json   # {"success":true,"projectId":"...","state":"unclaimed","claimUrl":"..."}
+npx create-db claim proj_abc123           # print the claim URL
+npx create-db claim proj_abc123 --open    # open it in your browser
+```
+
+`unclaimed` means the database is available to claim. `claimed_or_deleted` means the service could not find it among unclaimed databases. It may already be claimed, expired, or the project ID may be incorrect. Use `claim` to get the link and sign in to check. If the status service is unavailable, `claim` still gives you the link.
+
+| Command | Exit code |
+|---|---|
+| `status`, database `unclaimed` or `claimed_or_deleted` | 0 |
+| `status`, state can't be read (service down, rate limited, unexpected answer) | 1 |
+| `claim`, any state | 0 |
+| either, invalid project ID or misconfigured `CLAIM_DB_WORKER_URL` | 1, no request made |
+
+With `--json`, both commands report an invalid project ID or claim service URL with `success: false`, `error`, `message`, `retryable`, and `hint`.
+
+If the status lookup fails, `status --json` exits with code 1 and uses the same error format. The lookup error is `rate_limited`, `service_unreachable`, or `api_error`.
+
+In that case, `claim --json` still exits with code 0 and returns `success: true`, `projectId`, and `claimUrl` without `state`. Success means the CLI generated a link. You still need to open it and sign in to claim the database.
+
 ## Next Steps
 
 - Refer to the [Prisma Postgres documentation](https://www.prisma.io/docs/postgres/introduction/npx-create-db) for more details.
