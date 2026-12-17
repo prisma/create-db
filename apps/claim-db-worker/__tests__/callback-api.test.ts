@@ -1,7 +1,12 @@
 // __tests__/callback-api.test.ts
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { drainWorkerTasks } from "./worker-tasks";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { GET } from "../app/api/auth/callback/route";
 import { NextRequest } from "next/server";
+
+afterEach(async () => {
+  await drainWorkerTasks();
+});
 
 vi.mock("@/lib/env", () => ({
   getEnv: vi.fn(() => ({
@@ -71,6 +76,8 @@ describe("auth callback API", () => {
       );
 
       mockFetch
+        // create_db:claim_callback_received
+        .mockResolvedValueOnce({ ok: true, json: async () => ({}) })
         .mockResolvedValueOnce({
           ok: true,
           json: async () => ({
@@ -110,6 +117,7 @@ describe("auth callback API", () => {
         "test-database-123" // databaseId
       );
 
+      await drainWorkerTasks();
       expect(mockFetch).toHaveBeenCalledWith(
         expect.stringContaining("proxyhog.prisma-data.net"),
         expect.objectContaining({

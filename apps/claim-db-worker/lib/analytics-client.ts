@@ -1,5 +1,7 @@
 "use client";
 
+import { anonymousId } from "./claim-analytics";
+
 const DISTINCT_ID_STORAGE_KEY = "create_db:distinct_id";
 
 /** This browser's anonymous analytics id, kept in localStorage. */
@@ -37,11 +39,15 @@ export async function sendAnalyticsEvent(
         "Content-Type": "application/json",
       },
       keepalive: true,
+      referrerPolicy: "no-referrer",
       body: JSON.stringify({
         event,
         properties: {
           ...properties,
-          distinct_id: getDistinctId(),
+          distinct_id:
+            event === "create_db:claim_page_viewed"
+              ? anonymousId(getDistinctId())
+              : getDistinctId(),
         },
       }),
     });

@@ -238,6 +238,47 @@ describe("claim link handoff", () => {
   });
 });
 
+describe("claim URL encoding", () => {
+  const USER_AGENT = "a b&c#d";
+
+  it("--json keeps projectID and the user agent intact", async () => {
+    const result = await runCli([
+      "--json",
+      "--region",
+      "us-east-1",
+      "--user-agent",
+      USER_AGENT,
+    ]);
+    expect(result.exitCode).toBe(0);
+    const json = JSON.parse(result.stdout);
+    const url = new URL(json.claimUrl);
+    expect(url.origin).toBe(CLAIM_ORIGIN);
+    expect(url.searchParams.get("projectID")).toBe(PROJECT_ID);
+    expect(url.searchParams.get("utm_source")).toBe(USER_AGENT);
+    expect(url.searchParams.get("utm_content")).toBe("json");
+    expect(json.finalStep.endsWith(json.claimUrl)).toBe(true);
+  });
+
+  it("--env writes the same encoded claim URL", async () => {
+    const result = await runCli([
+      "--env",
+      ".env.local",
+      "--region",
+      "us-east-1",
+      "--user-agent",
+      USER_AGENT,
+    ]);
+    expect(result.exitCode).toBe(0);
+    const env = fs.readFileSync(path.join(workDir, ".env.local"), "utf8");
+    const claimUrl = /^CLAIM_URL="([^"]*)"$/m.exec(env)?.[1];
+    expect(claimUrl).toBeDefined();
+    const url = new URL(claimUrl!);
+    expect(url.searchParams.get("projectID")).toBe(PROJECT_ID);
+    expect(url.searchParams.get("utm_source")).toBe(USER_AGENT);
+    expect(url.searchParams.get("utm_content")).toBe("env");
+  });
+});
+
 describe("the create_db:database_created event", () => {
   it.each([
     [["--json"], true],

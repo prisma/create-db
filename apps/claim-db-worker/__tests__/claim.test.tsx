@@ -103,7 +103,7 @@ describe("claim page", () => {
       await waitFor(() =>
         expect(posthogMock.capture).toHaveBeenCalledWith(
           "create_db:claim_page_viewed_client",
-          { "project-id": "proj_x", "claim-state": "claimed_or_deleted" }
+          { "project-id": "proj_x", "claim-message-variant": "final", "claim-state": "claimed_or_deleted" }
         )
       );
     });
@@ -279,17 +279,20 @@ describe("claim page", () => {
     it("sends create_db:claim_page_viewed_client with posthog-js, without cookies", async () => {
       mockSearchParams.set("projectID", "test-project-123");
       render(
-        <ClaimPage
-          analytics={{ key: "phc_test", host: "https://proxyhog.example.com/" }}
-        />
+        <React.StrictMode>
+          <ClaimPage
+            analytics={{ key: "phc_test", host: "https://proxyhog.example.com/" }}
+          />
+        </React.StrictMode>
       );
 
       await waitFor(() =>
         expect(posthogMock.capture).toHaveBeenCalledWith(
           "create_db:claim_page_viewed_client",
-          { "project-id": "test-project-123" }
+          { "project-id": "proj_test-project-123", "claim-message-variant": "final" }
         )
       );
+      expect(posthogMock.capture).toHaveBeenCalledTimes(1);
       expect(posthogMock.init).toHaveBeenCalledWith(
         "phc_test",
         expect.objectContaining({
@@ -313,6 +316,78 @@ describe("claim page", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(posthogMock.init).not.toHaveBeenCalled();
       expect(posthogMock.capture).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("browser-side click event", () => {
+    it("sends create_db:claim_button_clicked once, as a beacon, when the button is clicked", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      render(
+        <ClaimPage
+          analytics={{ key: "phc_test", host: "https://proxyhog.example.com" }}
+        />
+      );
+
+      const button = screen.getByRole("button", { name: "Claim database" });
+      fireEvent.click(button);
+      // The button is disabled after the first click: one event per claim.
+      fireEvent.click(button);
+
+      await waitFor(() =>
+        expect(posthogMock.capture).toHaveBeenCalledWith(
+          "create_db:claim_button_clicked",
+          { "project-id": "proj_test-project-123", "claim-message-variant": "final" },
+          { send_instantly: true, transport: "sendBeacon" }
+        )
+      );
+      expect(
+        posthogMock.capture.mock.calls.filter(
+          ([event]) => event === "create_db:claim_button_clicked"
+        )
+      ).toHaveLength(1);
+    });
+
+    it("is not sent again on a re-render", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      const props = {
+        analytics: { key: "phc_test", host: "https://proxyhog.example.com" },
+      };
+      const { rerender } = render(<ClaimPage {...props} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Claim database" }));
+      await waitFor(() => expect(mockAssign).toHaveBeenCalledTimes(1));
+      rerender(<ClaimPage {...props} />);
+      rerender(<ClaimPage {...props} />);
+
+      expect(
+        posthogMock.capture.mock.calls.filter(
+          ([event]) => event === "create_db:claim_button_clicked"
+        )
+      ).toHaveLength(1);
+    });
+
+    it("is sent even when the sign-in URL cannot be fetched, and the button works again", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 500 });
+      mockSearchParams.set("projectID", "test-project-123");
+      render(
+        <ClaimPage
+          analytics={{ key: "phc_test", host: "https://proxyhog.example.com" }}
+        />
+      );
+
+      const button = screen.getByRole("button", { name: "Claim database" });
+      fireEvent.click(button);
+
+      // The click is its own step: it is recorded although the hand-off to
+      // sign-in (sent by /api/auth/url) never happens.
+      await waitFor(() => expect(button).not.toBeDisabled());
+      expect(
+        posthogMock.capture.mock.calls.filter(
+          ([event]) => event === "create_db:claim_button_clicked"
+        )
+      ).toHaveLength(1);
+      expect(mockAssign).not.toHaveBeenCalled();
     });
   });
 
