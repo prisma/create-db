@@ -14,6 +14,17 @@ export interface ClaimUrlParams {
   utmContent?: string;
 }
 
+/** Accept HTTP(S) worker URLs, including local servers and path prefixes. */
+export function isClaimWorkerUrl(value: string): boolean {
+  if (!/^https?:\/\//i.test(value) || /[?#\s]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Build the claim URL for a project.
  * @param claimDbWorkerUrl - Origin of the claim worker, with or without a trailing slash

@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { buildClaimUrl, setClaimUrlParam } from "../src/core/claim-url.js";
+import { createDatabaseCore } from "../src/core/database.js";
 
 const ORIGIN = "https://create-db.prisma.io";
 
@@ -63,5 +64,36 @@ describe("setClaimUrlParam", () => {
       "env"
     );
     expect(new URL(tagged).searchParams.getAll("utm_content")).toEqual(["env"]);
+  });
+});
+
+describe("claim worker configuration", () => {
+  it.each([
+    "localhost",
+    "http://",
+    "file:///tmp/test",
+    "https://user:secret@example.com",
+    "https://example.com/?token=secret",
+    "https://example.com/#fragment",
+  ])("rejects %s before creating a database", async (claimWorkerUrl) => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ data: { id: "proj_a" } })
+    );
+    try {
+      const result = await createDatabaseCore(
+        "us-east-1",
+        "https://create.example.com",
+        claimWorkerUrl
+      );
+      expect(fetch).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        success: false,
+        error: "invalid_claim_url",
+        message: expect.stringContaining("CLAIM_DB_WORKER_URL"),
+      });
+      expect(JSON.stringify(result)).not.toContain("secret");
+    } finally {
+      fetch.mockRestore();
+    }
   });
 });
