@@ -12,7 +12,6 @@ import {
   captureClaimPageViewedClient,
 } from "@/lib/analytics-browser";
 import { parseRegion } from "@/lib/claim-callback";
-import { claimMessageVariant } from "@/lib/claim-variant";
 import { startClaimSignIn } from "@/lib/start-sign-in";
 
 export function ClaimContent({
@@ -101,9 +100,7 @@ export function ClaimContent({
 
       <div className="mt-10">
         <PrismButton onClick={handleClaimClick} disabled={isLoading} size="lg">
-          {projectID && claimMessageVariant(projectID) === "b"
-            ? "Keep it free, no card"
-            : "Claim database"}
+          Claim database
           <ArrowRight className="h-5 w-5" aria-hidden />
         </PrismButton>
       </div>

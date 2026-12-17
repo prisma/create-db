@@ -3,7 +3,6 @@ import { version } from "../../package.json";
 import type { ApiResponse, CreateDatabaseResult } from "../types.js";
 import { sendAnalytics } from "../utils/analytics.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
-import { claimMessageVariant } from "../utils/claim-variant.js";
 import { buildClaimUrl } from "./claim-url.js";
 
 export function getCommandName(): string {
@@ -174,8 +173,7 @@ export async function createDatabaseCore(
       region,
       utm_source: getCommandName(),
       "project-id": projectId,
-      // WTP E6 claim message test; the claim worker derives the same value.
-      "claim-message-variant": claimMessageVariant(projectId),
+      "claim-message-variant": "final",
       "cli-version": version,
       platform: process.platform,
     },

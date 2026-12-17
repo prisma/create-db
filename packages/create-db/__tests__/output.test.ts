@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { log } from "@clack/prompts";
+import { stripVTControlCharacters } from "node:util";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -11,6 +13,7 @@ import {
   formatJsonResult,
   formatFinalStep,
   printClaimReminder,
+  printDatabaseResult,
   createSpinner,
 } from "../src/cli/output.js";
 import type { DatabaseResult } from "../src/types.js";
@@ -482,42 +485,45 @@ describe("createSpinner", () => {
   });
 });
 
-describe("claim message variants (WTP E6)", () => {
-  const variantA: DatabaseResult = { ...sampleResult, projectId: "proj_cmabc123" };
-  const variantB: DatabaseResult = {
-    ...sampleResult,
-    projectId: "proj_cmh0lvb3j00ab2vfz7y6q1k2e",
-  };
+describe.each([
+  "proj_cmabc123",
+  "cmabc123",
+  "test-project-123",
+  "proj_cmh0lvb3j00ab2vfz7y6q1k2e",
+  "cmh0lvb3j00ab2vfz7y6q1k2e",
+  "cmh0lvb3j00ab2vfz7y6q1k2f",
+])("claim message for %s", (projectId) => {
+  const result = { ...sampleResult, projectId };
+  const deletion = formatDeletionDate(result.deletionDate);
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("variant a keeps the claim-first user message", () => {
-    expect(formatUserMessage(variantA).startsWith("Your Prisma Postgres database is ready: free")).toBe(true);
+  it("prints the claim link first in the terminal", () => {
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const messages = vi.spyOn(log, "message");
+    printDatabaseResult(result);
+    expect(messages.mock.calls.slice(-4).map(([line]) => stripVTControlCharacters(line))).toEqual([
+      "  Keep your database for free:",
+      `  ${result.claimUrl}`,
+      `  Database will be deleted on ${deletion} if not claimed.`,
+      "  Deploying or sharing an app with it? Claim it first: an unclaimed database is deleted and the app stops working.",
+    ]);
   });
 
-  it("variant b puts the deletion time before the claim URL and says no card", () => {
-    const message = formatUserMessage(variantB);
-    const deletion = formatDeletionDate(variantB.deletionDate);
-    expect(message.indexOf(deletion)).toBeLessThan(message.indexOf(variantB.claimUrl));
-    expect(message).toContain("no card");
-    expect(message).toContain("before you deploy or share");
+  it("puts the claim link before the deletion date in JSON", () => {
+    expect(formatUserMessage(result)).toBe(
+      `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${deletion}. Claim it before you deploy or share an app that uses it.`
+    );
+    expect(formatJsonResult(result).nextStep.endsWith(result.claimUrl)).toBe(true);
   });
 
-  it("variant b reminder leads with the deletion time and keeps the claim URL", () => {
+  it("prints the claim link first in the reminder", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    printClaimReminder(variantB);
-    const line = String(log.mock.calls[0][0]);
-    expect(line.startsWith("Unclaimed, this database is deleted on")).toBe(true);
-    expect(line).toContain(variantB.claimUrl);
-    expect(line).toContain("no card");
-  });
-
-  it("nextStep still ends with the claim URL in both variants", () => {
-    for (const result of [variantA, variantB]) {
-      const json = formatJsonResult(result);
-      expect(json.nextStep.endsWith(result.claimUrl)).toBe(true);
-    }
+    printClaimReminder(result);
+    expect(log.mock.calls).toEqual([
+      [`Keep your database for free: ${result.claimUrl} (deleted on ${deletion} if not claimed)`],
+    ]);
   });
 });
