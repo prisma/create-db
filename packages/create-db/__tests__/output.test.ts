@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { log } from "@clack/prompts";
+import { stripVTControlCharacters } from "node:util";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -11,6 +13,7 @@ import {
   formatJsonResult,
   formatFinalStep,
   printClaimReminder,
+  printDatabaseResult,
   createSpinner,
 } from "../src/cli/output.js";
 import type { DatabaseResult } from "../src/types.js";
@@ -55,7 +58,7 @@ describe("writeEnvFile", () => {
     expect(content).toContain('CLAIM_URL="https://example.com/claim"');
   });
 
-  it("appends to existing file with trailing newline", () => {
+  it("appends both keys to an existing file that has neither, with trailing newline", () => {
     fs.writeFileSync(envFilePath, "EXISTING=value\n");
 
     const result = writeEnvFile(
@@ -72,7 +75,7 @@ describe("writeEnvFile", () => {
     );
   });
 
-  it("appends newline prefix when existing file lacks trailing newline", () => {
+  it("appends both keys after a newline when the existing file lacks a trailing newline", () => {
     fs.writeFileSync(envFilePath, "EXISTING=value");
 
     const result = writeEnvFile(
@@ -87,6 +90,194 @@ describe("writeEnvFile", () => {
     expect(content).toBe(
       `EXISTING=value\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://test"\nCLAIM_URL="https://claim"\n`
     );
+  });
+
+  it("replaces existing values in place and leaves other lines untouched", () => {
+    fs.writeFileSync(
+      envFilePath,
+      `# app settings\nFOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://old"\nCLAIM_URL="https://old-claim"\nBAZ=qux\n`
+    );
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"], kept: [] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `# app settings\nFOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\nBAZ=qux\n`
+    );
+  });
+
+  it("replaces export lines, unquoted and single-quoted values, and spaces around =", () => {
+    fs.writeFileSync(
+      envFilePath,
+      `export DATABASE_URL = postgresql://old\nCLAIM_URL ='https://old-claim'\n`
+    );
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"], kept: [] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${ENV_FILE_COMMENT}\nexport DATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\n`
+    );
+  });
+
+  it("replaces DATABASE_URL and appends CLAIM_URL when the file has only DATABASE_URL", () => {
+    fs.writeFileSync(envFilePath, `FOO=bar\nDATABASE_URL="postgresql://old"\n`);
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL"], kept: [] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `FOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\n`
+    );
+  });
+
+  it("replaces CLAIM_URL and appends DATABASE_URL when the file has only CLAIM_URL", () => {
+    fs.writeFileSync(envFilePath, `CLAIM_URL="https://old-claim"\nFOO=bar`);
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(result).toEqual({ success: true, replaced: ["CLAIM_URL"], kept: [] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${ENV_FILE_COMMENT}\nCLAIM_URL="https://new-claim"\nFOO=bar\nDATABASE_URL="postgresql://new"\n`
+    );
+  });
+
+  it("leaves commented-out and similarly named keys alone", () => {
+    const untouched = `# DATABASE_URL="postgresql://commented"\nDATABASE_URL_UNPOOLED="postgresql://other"\n`;
+    fs.writeFileSync(envFilePath, untouched);
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(result).toEqual({ success: true, replaced: [], kept: [] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${untouched}${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\n`
+    );
+  });
+
+  it("keeps CRLF line endings on replaced lines", () => {
+    fs.writeFileSync(envFilePath, `${ENV_FILE_COMMENT}\r\nDATABASE_URL=old\r\nCLAIM_URL=old\r\n`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${ENV_FILE_COMMENT}\r\nDATABASE_URL="postgresql://new"\r\nCLAIM_URL="https://claim"\r\n`
+    );
+  });
+
+  it("keeps one line per key and one create-db comment when an older run left duplicates", () => {
+    fs.writeFileSync(
+      envFilePath,
+      `${ENV_FILE_COMMENT}\nDATABASE_URL="a"\nCLAIM_URL="b"\nFOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="c"\nCLAIM_URL="d"\n`
+    );
+
+    const result = writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"], kept: [] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\nFOO=bar\n`
+    );
+  });
+
+  it("keeps an existing DATABASE_URL when there is no connection string", () => {
+    fs.writeFileSync(envFilePath, `DATABASE_URL="postgresql://good"\nCLAIM_URL="https://old-claim"\n`);
+
+    const result = writeEnvFile(envFilePath, null, "https://new-claim");
+
+    expect(result).toEqual({ success: true, replaced: ["CLAIM_URL"], kept: ["DATABASE_URL"] });
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `DATABASE_URL="postgresql://good"\n${ENV_FILE_COMMENT}\nCLAIM_URL="https://new-claim"\n`
+    );
+  });
+
+  it("keeps an inline comment after a replaced value", () => {
+    fs.writeFileSync(envFilePath, `DATABASE_URL="postgresql://old" # prod\nCLAIM_URL=https://old # mine\n`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new" # prod\nCLAIM_URL="https://new-claim" # mine\n`
+    );
+  });
+
+  it("does not treat a # inside a value as a comment", () => {
+    fs.writeFileSync(envFilePath, `DATABASE_URL="postgresql://a # b"\nCLAIM_URL=https://old#frag\n`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://new-claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://new-claim"\n`
+    );
+  });
+
+  it("uses CRLF for appended lines in a CRLF file", () => {
+    fs.writeFileSync(envFilePath, `FOO=1\r\nDATABASE_URL=old\r\n`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `FOO=1\r\n${ENV_FILE_COMMENT}\r\nDATABASE_URL="postgresql://new"\r\nCLAIM_URL="https://claim"\r\n`
+    );
+  });
+
+  it("uses CRLF when appending to a CRLF file without the keys", () => {
+    fs.writeFileSync(envFilePath, `FOO=1\r\nBAR=2`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `FOO=1\r\nBAR=2\r\n${ENV_FILE_COMMENT}\r\nDATABASE_URL="postgresql://new"\r\nCLAIM_URL="https://claim"\r\n`
+    );
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the file mode and leaves no temp file when rewriting", () => {
+    fs.writeFileSync(envFilePath, `DATABASE_URL=old\n`);
+    fs.chmodSync(envFilePath, 0o600);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.statSync(envFilePath).mode & 0o777).toBe(0o600);
+    expect(fs.readdirSync(tempDir)).toEqual([".env"]);
+  });
+
+  it("keeps the only create-db comment when it sits above a duplicate", () => {
+    fs.writeFileSync(envFilePath, `DATABASE_URL="a"\n${ENV_FILE_COMMENT}\nDATABASE_URL="b"\n`);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+      `DATABASE_URL="postgresql://new"\n${ENV_FILE_COMMENT}\nCLAIM_URL="https://claim"\n`
+    );
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "writes in place when the directory cannot take a temp file",
+    () => {
+      fs.writeFileSync(envFilePath, `FOO=bar\nDATABASE_URL=old\n`);
+      fs.chmodSync(tempDir, 0o555);
+
+      try {
+        const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+        expect(result).toEqual({ success: true, replaced: ["DATABASE_URL"], kept: [] });
+        expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+          `FOO=bar\n${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\n`
+        );
+        expect(fs.readdirSync(tempDir)).toEqual([".env"]);
+      } finally {
+        fs.chmodSync(tempDir, 0o755);
+      }
+    }
+  );
+
+  it.skipIf(process.platform === "win32")("rewrites the target of a symlinked env file and keeps the link", () => {
+    const target = path.join(tempDir, "real.env");
+    fs.writeFileSync(target, `DATABASE_URL=old\n`);
+    fs.symlinkSync(target, envFilePath);
+
+    writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+    expect(fs.lstatSync(envFilePath).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(target, "utf8")).toContain('DATABASE_URL="postgresql://new"');
   });
 
   it("handles empty existing file", () => {
@@ -292,42 +483,45 @@ describe("createSpinner", () => {
   });
 });
 
-describe("claim message variants (WTP E6)", () => {
-  const variantA: DatabaseResult = { ...sampleResult, projectId: "proj_cmabc123" };
-  const variantB: DatabaseResult = {
-    ...sampleResult,
-    projectId: "proj_cmh0lvb3j00ab2vfz7y6q1k2e",
-  };
+describe.each([
+  "proj_cmabc123",
+  "cmabc123",
+  "test-project-123",
+  "proj_cmh0lvb3j00ab2vfz7y6q1k2e",
+  "cmh0lvb3j00ab2vfz7y6q1k2e",
+  "cmh0lvb3j00ab2vfz7y6q1k2f",
+])("claim message for %s", (projectId) => {
+  const result = { ...sampleResult, projectId };
+  const deletion = formatDeletionDate(result.deletionDate);
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("variant a keeps the claim-first user message", () => {
-    expect(formatUserMessage(variantA).startsWith("Your Prisma Postgres database is ready: free")).toBe(true);
+  it("prints the claim link first in the terminal", () => {
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const messages = vi.spyOn(log, "message");
+    printDatabaseResult(result);
+    expect(messages.mock.calls.slice(-4).map(([line]) => stripVTControlCharacters(line))).toEqual([
+      "  Keep your database for free:",
+      `  ${result.claimUrl}`,
+      `  Database will be deleted on ${deletion} if not claimed.`,
+      "  Deploying or sharing an app with it? Claim it first: an unclaimed database is deleted and the app stops working.",
+    ]);
   });
 
-  it("variant b puts the deletion time before the claim URL and says no card", () => {
-    const message = formatUserMessage(variantB);
-    const deletion = formatDeletionDate(variantB.deletionDate);
-    expect(message.indexOf(deletion)).toBeLessThan(message.indexOf(variantB.claimUrl));
-    expect(message).toContain("no card");
-    expect(message).toContain("before you deploy or share");
+  it("puts the claim link before the deletion date in JSON", () => {
+    expect(formatUserMessage(result)).toBe(
+      `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${deletion}. Claim it before you deploy or share an app that uses it.`
+    );
+    expect(formatJsonResult(result).nextStep.endsWith(result.claimUrl)).toBe(true);
   });
 
-  it("variant b reminder leads with the deletion time and keeps the claim URL", () => {
+  it("prints the claim link first in the reminder", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    printClaimReminder(variantB);
-    const line = String(log.mock.calls[0][0]);
-    expect(line.startsWith("Unclaimed, this database is deleted on")).toBe(true);
-    expect(line).toContain(variantB.claimUrl);
-    expect(line).toContain("no card");
-  });
-
-  it("nextStep still ends with the claim URL in both variants", () => {
-    for (const result of [variantA, variantB]) {
-      const json = formatJsonResult(result);
-      expect(json.nextStep.endsWith(result.claimUrl)).toBe(true);
-    }
+    printClaimReminder(result);
+    expect(log.mock.calls).toEqual([
+      [`Keep your database for free: ${result.claimUrl} (deleted on ${deletion} if not claimed)`],
+    ]);
   });
 });
