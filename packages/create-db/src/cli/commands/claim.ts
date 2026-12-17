@@ -69,7 +69,7 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
 
   if (state === "claimed_or_deleted") {
     console.log(
-      `${projectId} is already claimed or has expired. Sign in on the claim page to find it, or to get a new one.`
+      `${projectId} may already be claimed or expired. Sign in to check.`
     );
   }
   if (opened) {

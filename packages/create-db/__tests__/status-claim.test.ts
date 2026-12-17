@@ -96,12 +96,13 @@ describe("create-db status", () => {
 
     const gone = await runCli(["status", "proj_gone"]);
     expect(gone.exitCode).toBe(0);
-    expect(gone.stdout).toContain("already claimed or has expired");
+    expect(gone.stdout).toContain("may already be claimed or expired");
   });
 
   it.each([
     ["proj_broken", "api_error", true],
     ["proj_busy", "rate_limited", true],
+    ["proj_missing_route", "api_error", false],
     ["proj_old_worker", "api_error", false],
     ["proj_weird", "api_error", false],
   ])(
@@ -112,6 +113,7 @@ describe("create-db status", () => {
       const out = JSON.parse(result.stdout);
       expect(Object.keys(out)).toEqual(expect.arrayContaining(ERROR_KEYS));
       expect(out).toMatchObject({ success: false, error, retryable });
+      expect(out.hint).toEqual(expect.stringMatching(/\S/));
       expect(out).not.toHaveProperty("state");
     }
   );

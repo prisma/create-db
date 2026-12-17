@@ -26,7 +26,7 @@ export type StatusError = {
     | "api_error";
   message: string;
   retryable: boolean;
-  hint?: string;
+  hint: string;
   status?: number;
 };
 
@@ -70,7 +70,9 @@ function apiError(status: number | undefined, message: string): StatusError {
     error: "api_error",
     message,
     retryable,
-    ...(retryable ? { hint: HINTS.api_error_retryable } : {}),
+    hint: retryable
+      ? HINTS.api_error_retryable
+      : "Check the project ID and use the original claim link to sign in.",
     ...(status !== undefined ? { status } : {}),
   };
 }
@@ -102,7 +104,7 @@ export async function lookupProjectStatus(
   try {
     response = await fetchImpl(url, {
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(3_000),
     });
   } catch {
     return {

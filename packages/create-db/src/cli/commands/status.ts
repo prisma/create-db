@@ -80,7 +80,7 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
   }
 
   console.log(
-    `${projectId} is already claimed or has expired. If you claimed it, it is in your Prisma Console: https://console.prisma.io`
+    `${projectId} may already be claimed or expired. If you claimed it, it is in your Prisma Console: https://console.prisma.io`
   );
   console.log("To get a new database, run: npx create-db@latest");
 }
