@@ -492,5 +492,6 @@ describe("sign-in retry", () => {
     expect(events.every((e) => e.properties["sign-in-retry"] === true)).toBe(
       true
     );
+    expect(events[1]!.properties["claim-message-variant"]).toBe("final");
   });
 });

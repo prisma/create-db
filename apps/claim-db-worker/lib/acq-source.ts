@@ -6,10 +6,17 @@
  * events and passes them to sign-in on a claim, where the Console reads the
  * same two parameters (prisma/pdp-control-plane#6206).
  *
+ * A visitor who lands here without those parameters, straight from a search
+ * engine, an AI assistant or another site, gets the source this page's own
+ * referrer host or ad click id names (lib/referrer-source.ts). A parameter
+ * from prisma.io always wins over it.
+ *
  * Only the fixed list below passes, and never `direct` or `unknown`: those
  * mean "no touch", and the Console classifies a missing value itself. Keep
  * the list in step with SOURCE_VALUES in prisma/web packages/ui/src/lib/source.ts.
  */
+import { landingSource } from "./referrer-source";
+
 export const SOURCE_VALUES = [
   "chatgpt",
   "claude",
@@ -50,14 +57,29 @@ export function parseAcqSource(value: unknown): AcqSource | undefined {
 /**
  * Merges the touches on a landing URL into what is stored: the stored first
  * touch wins, the newest last touch wins. A landing with only one of the two
- * params fills the other from it.
+ * params fills the other from it. A landing with neither uses the source its
+ * own referrer or ad click id names, if any.
  */
 export function mergeAcqSource(
   stored: AcqSourceTouches,
-  params: URLSearchParams
+  params: URLSearchParams,
+  referrer?: string | null
 ): AcqSourceTouches {
-  const last = parseAcqSource(params.get(SOURCE_PARAM));
-  const first = parseAcqSource(params.get(FIRST_SOURCE_PARAM)) ?? last;
+  const forwardedLast = parseAcqSource(params.get(SOURCE_PARAM));
+  const forwardedFirst = parseAcqSource(params.get(FIRST_SOURCE_PARAM));
+  const fromCli =
+    params.get("utm_medium")?.trim().toLowerCase() === "cli";
+  // A CLI claim link is a touch of its own: the CLI, not an earlier visit to
+  // this site, brought the visitor. It moves the last touch to dev_tool so an
+  // old stored source is not forwarded on this claim's sign-in.
+  const own =
+    forwardedLast || forwardedFirst
+      ? undefined
+      : fromCli
+        ? "dev_tool"
+        : landingSource(params, referrer);
+  const last = forwardedLast ?? own;
+  const first = forwardedFirst ?? last;
   return {
     first: stored.first ?? first,
     last: last ?? first ?? stored.last,
@@ -79,13 +101,17 @@ function readStored(): AcqSourceTouches {
 }
 
 /**
- * Records the touches on this page's URL, if any, and returns what is known.
+ * Records the touches on this page's URL (or, without them, its referrer),
+ * if any, and returns what is known.
  * Safe to call on every page view.
  */
-export function rememberAcqSource(search: string): AcqSourceTouches {
+export function rememberAcqSource(
+  search: string,
+  referrer?: string | null
+): AcqSourceTouches {
   if (typeof window === "undefined") return {};
   const stored = readStored();
-  const next = mergeAcqSource(stored, new URLSearchParams(search));
+  const next = mergeAcqSource(stored, new URLSearchParams(search), referrer);
   if (next.first !== stored.first || next.last !== stored.last) {
     try {
       window.localStorage.setItem(ACQ_SOURCE_STORAGE_KEY, JSON.stringify(next));
