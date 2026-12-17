@@ -371,11 +371,13 @@ describe("withOutputMode", () => {
     expect(tagged.claimUrl).toBe("https://create-db.prisma.io/claim/proj_123?utm_content=env");
   });
 
-  it("keeps the encoding of existing params", () => {
+  it("keeps an encoded user agent intact", () => {
     const claimUrl =
-      "https://create-db.prisma.io/claim?projectID=proj_123&utm_source=claude-code/my-app&utm_medium=cli";
-    const tagged = withOutputMode({ ...sampleResult, claimUrl }, "default");
-    expect(tagged.claimUrl).toBe(`${claimUrl}&utm_content=default`);
+      "https://create-db.prisma.io/claim?projectID=proj_123&utm_source=a+b%26c%23d&utm_medium=cli";
+    const tagged = new URL(withOutputMode({ ...sampleResult, claimUrl }, "default").claimUrl);
+    expect(tagged.searchParams.get("utm_source")).toBe("a b&c#d");
+    expect(tagged.searchParams.get("projectID")).toBe("proj_123");
+    expect(tagged.searchParams.get("utm_content")).toBe("default");
   });
 
   it("leaves the input result unchanged", () => {

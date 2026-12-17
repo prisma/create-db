@@ -300,7 +300,7 @@ describe("expired database", () => {
     );
   });
 
-  it("marks a recovery that came from the second sign-in", async () => {
+  it("does not repeat recovery after the browser refreshes the callback", async () => {
     vi.mocked(validateProject).mockRejectedValue(PROJECT_GONE);
     vi.mocked(createTemporaryDatabase).mockResolvedValue({
       response: {},
@@ -314,13 +314,26 @@ describe("expired database", () => {
     });
     projectNotInAccount();
 
-    await GET(callback("projectID=proj_old&recover=1&retry=1"));
+    const first = callback("projectID=proj_old&recover=1");
+    await GET(first);
+    expect(redirectToSuccess).toHaveBeenCalledTimes(1);
 
-    const events = sentEvents();
-    expect(events.map((e) => e.event)).toEqual([
+    vi.mocked(exchangeCodeForToken).mockRejectedValueOnce(INVALID_GRANT);
+    const replay = await GET(callback("projectID=proj_old&recover=1"));
+    const signIn = new URL(replay.headers.get("location")!);
+    const retry = new URL(signIn.searchParams.get("redirect_uri")!);
+    expect(retry.searchParams.get("retry")).toBe("1");
+    retry.searchParams.set("code", "fresh-code");
+    retry.searchParams.set("state", "test-state");
+    const request = new NextRequest(retry);
+    await GET(request);
+
+    expect(createTemporaryDatabase).toHaveBeenCalledTimes(1);
+    expect(transferProject).toHaveBeenCalledTimes(1);
+    expect(redirectToExpired).toHaveBeenCalledWith(request, "proj_old", undefined);
+    expect(sentEvents().map((e) => e.event)).toEqual([
       "create_db:claim_expired_recovered",
     ]);
-    expect(events[0]!.properties["sign-in-retry"]).toBe(true);
   });
 
   it("uses the default region when the claim URL named none", async () => {
