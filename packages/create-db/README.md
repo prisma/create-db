@@ -8,7 +8,7 @@ This tool is designed for developers and coding agents who need a Postgres datab
 
 ## Installation and Usage
 
-No installation required. Simply run:
+No installation required (Node.js 20.12 or newer). Simply run:
 
 ```bash
 npx create-db@latest
@@ -21,12 +21,21 @@ npx create-pg@latest
 npx create-postgres@latest
 ```
 
+## Use with coding agents
+
+- Run `npx create-db@latest --json` and read the one JSON object on stdout.
+- Give the user `claimUrl` and `deletionDate`: unclaimed, the database is deleted then (or show `userMessage`, which has both).
+- Create one database per task and reuse it; don't run the command again to retry a later step.
+- `--env .env` writes `CLAIM_URL` and `DATABASE_URL`. If `connectionString` is null, the CLI still writes `CLAIM_URL` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
+- `connectionString` (and `DATABASE_URL`) is a Postgres connection string, `postgresql://…`, for Prisma ORM, `psql` or any Postgres driver: the direct endpoint, or the pooled one if the service returns no direct endpoint.
+
 ## CLI Usage
 
 ### Commands
 
 ```bash
-npx create-db [create]   # Create a new database (default command)
+npx create-db            # Create a new database (default command)
+npx create-db create     # The same, with the command named
 npx create-db regions    # List available regions
 ```
 
@@ -131,7 +140,7 @@ When using `--json` with `create`, the output includes:
 | `nextStep` | What to do right away: show `userMessage` and give the user the claim URL. Ends with the claim URL. |
 | `finalStep` | What to do at the end of the task: show the claim URL again in the final message. Ends with the claim URL. |
 
-Add `--env <path>` to also write `DATABASE_URL` and `CLAIM_URL` to that file. If the file can't be written, the JSON is still printed and the command exits with code 1.
+Add `--env <path>` to also write `DATABASE_URL` and `CLAIM_URL` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and leaves any existing `DATABASE_URL` unchanged. If the file can't be written, the JSON is still printed and the command exits with code 1.
 
 When using `--json` with `regions`, the output is an array of region objects:
 
