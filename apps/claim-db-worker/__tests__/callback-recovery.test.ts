@@ -303,6 +303,15 @@ describe("expired database", () => {
       expect.any(String),
       expect.stringContaining("Status: 500")
     );
+
+    await drainWorkerTasks();
+    const events = sentEvents();
+    expect(events.map((event) => event.event)).toEqual([
+      "create_db:claim_callback_received",
+      "create_db:claim_failed",
+    ]);
+    expect(events[1]!.properties["failure-step"]).toBe("project-check");
+    expect(events[1]!.properties).not.toHaveProperty("already-claimed");
   });
 
   it("shows the error page when the replacement transfer throws", async () => {

@@ -140,7 +140,6 @@ export async function GET(request: NextRequest) {
       // event, without the property, then throws to the error page below,
       // so it never leads to a replacement database.
       let claimed: Awaited<ReturnType<typeof findProjectInAccount>> = null;
-      let lookupError: unknown;
       if (projectGone) {
         try {
           claimed = await findProjectInAccount(
@@ -148,22 +147,15 @@ export async function GET(request: NextRequest) {
             tokenData.access_token
           );
         } catch (lookupFailure) {
-          lookupError = lookupFailure ?? new Error("Project lookup failed");
+          failed("project-check");
+          throw lookupFailure ?? new Error("Project lookup failed");
         }
       }
 
       // A recovery expects the old project to be gone; that is not a new
       // failed claim.
       if (!(projectGone && callback.recover)) {
-        failed(
-          "project-check",
-          projectGone && lookupError === undefined
-            ? claimed !== null
-            : undefined
-        );
-      }
-      if (lookupError !== undefined) {
-        throw lookupError;
+        failed("project-check", projectGone ? claimed !== null : undefined);
       }
 
       if (projectGone) {
