@@ -45,7 +45,7 @@ npx create-db --json
 # Show help
 npx create-db --help
 
-# Append DATABASE_URL and CLAIM_URL to .env (the file is created if it doesn't exist)
+# Write DATABASE_URL and CLAIM_URL to .env (replaces them if the file already has them)
 npx create-db --env .env
 
 # Alternative command shorthand names work the same way

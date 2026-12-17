@@ -1,6 +1,7 @@
 import { intro, outro, cancel, log, spinner as clackSpinner } from "@clack/prompts";
 import { spawnSync } from "child_process";
 import fs from "fs";
+import path from "path";
 import pc from "picocolors";
 import terminalLink from "terminal-link";
 
@@ -220,36 +221,114 @@ export function printSuccess(message: string) {
 export const ENV_FILE_COMMENT =
   "# Prisma Postgres from create-db: free, no account needed. Open CLAIM_URL to keep it for free. Unclaimed, it is deleted. Claim it before you deploy or share an app that uses it.";
 
+type EnvKey = "DATABASE_URL" | "CLAIM_URL";
+
 /**
- * Write database credentials to an env file.
+ * Write database credentials to an env file. The first existing
+ * `DATABASE_URL` and `CLAIM_URL` line gets the new value in place, keeping
+ * any inline comment, and later lines with the same key are dropped, so the
+ * file ends with one of each; a create-db comment directly above a dropped
+ * duplicate goes too. Keys the file lacks are appended. Other lines are left
+ * as is. With no connection string, an existing `DATABASE_URL` is kept.
  * @param envPath - Path to the env file
  * @param connectionString - Database connection string
  * @param claimUrl - URL to claim the database
- * @returns Success or failure with error message
+ * @returns Success with the keys whose existing value was replaced or kept, or failure with error message
  */
 export function writeEnvFile(
   envPath: string,
   connectionString: string | null,
   claimUrl: string
-): { success: true } | { success: false; error: string } {
+): { success: true; replaced: EnvKey[]; kept: EnvKey[] } | { success: false; error: string } {
   try {
-    const lines = [
-      ENV_FILE_COMMENT,
-      `DATABASE_URL="${connectionString ?? ""}"`,
-      `CLAIM_URL="${claimUrl}"`,
-      "",
-    ];
+    const values: Record<EnvKey, string> = {
+      DATABASE_URL: connectionString ?? "",
+      CLAIM_URL: claimUrl,
+    };
+    const keys = Object.keys(values) as EnvKey[];
+    const keyLine = new RegExp(
+      String.raw`^(\s*(?:export\s+)?)(${keys.join("|")})\s*=\s*(?:"(?:[^"\\]|\\.)*"|'[^']*'|\x60[^\x60]*\x60|[^\r]*?)(\s+#[^\r]*)?(\r?)$`
+    );
+    const existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8") : "";
+    const eol = existing.includes("\r\n") ? "\r\n" : "\n";
+    let commentWritten = existing.split(/\r?\n/).includes(ENV_FILE_COMMENT);
+    const seen = new Set<EnvKey>();
+    const replaced: EnvKey[] = [];
+    const kept: EnvKey[] = [];
+    let changed = false;
+    const isComment = (line: string | undefined) => line?.replace(/\r$/, "") === ENV_FILE_COMMENT;
 
-    let prefix = "";
-    if (fs.existsSync(envPath)) {
-      const existing = fs.readFileSync(envPath, "utf8");
-      if (existing.length > 0 && !existing.endsWith("\n")) {
-        prefix = "\n";
+    const lines: string[] = [];
+    for (const line of existing.split("\n")) {
+      const match = keyLine.exec(line);
+      if (!match) {
+        lines.push(line);
+        continue;
       }
+
+      const [, lead, name, inlineComment = "", cr] = match;
+      const key = name as EnvKey;
+      if (seen.has(key)) {
+        changed = true;
+        if (isComment(lines.at(-1)) && lines.slice(0, -1).some(isComment)) {
+          lines.pop();
+        }
+        continue;
+      }
+
+      seen.add(key);
+      if (key === "DATABASE_URL" && connectionString === null) {
+        kept.push(key);
+        lines.push(line);
+        continue;
+      }
+
+      changed = true;
+      replaced.push(key);
+      if (!commentWritten) {
+        commentWritten = true;
+        lines.push(ENV_FILE_COMMENT + cr);
+      }
+      lines.push(`${lead}${key}="${values[key]}"${inlineComment}${cr}`);
     }
 
-    fs.appendFileSync(envPath, prefix + lines.join("\n"), { encoding: "utf8" });
-    return { success: true };
+    const missing = keys.filter((key) => !seen.has(key));
+    const appended =
+      missing.length === 0
+        ? ""
+        : [
+            ...(commentWritten ? [] : [ENV_FILE_COMMENT]),
+            ...missing.map((key) => `${key}="${values[key]}"`),
+          ]
+            .map((line) => line + eol)
+            .join("");
+
+    if (!changed) {
+      const prefix = existing.length > 0 && !existing.endsWith("\n") ? eol : "";
+      fs.appendFileSync(envPath, prefix + appended, { encoding: "utf8" });
+      return { success: true, replaced, kept };
+    }
+
+    let content = lines.join("\n");
+    if (appended && content.length > 0 && !content.endsWith("\n")) {
+      content += eol;
+    }
+    content += appended;
+
+    const target = fs.realpathSync(envPath);
+    const temp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.tmp`);
+    try {
+      fs.writeFileSync(temp, content, { encoding: "utf8" });
+      fs.chmodSync(temp, fs.statSync(target).mode & 0o7777);
+      fs.renameSync(temp, target);
+    } catch {
+      // A rename fails where an in-place write can work: an unwritable
+      // directory, a single-file bind mount, a file held open on Windows.
+      fs.rmSync(temp, { force: true });
+      fs.writeFileSync(target, content, { encoding: "utf8" });
+    }
+
+    return { success: true, replaced, kept };
   } catch (err) {
     return {
       success: false,
