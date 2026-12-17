@@ -3,6 +3,7 @@ import { version } from "../../package.json";
 import type { ApiResponse, CreateDatabaseResult } from "../types.js";
 import { sendAnalytics } from "../utils/analytics.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
+import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
 
 export function getCommandName(): string {
   const executable = process.argv[1] || "create-db";
@@ -52,6 +53,16 @@ export async function createDatabaseCore(
   ttlMs?: number,
   createdEventProperties?: Record<string, unknown>
 ): Promise<CreateDatabaseResult> {
+  // A malformed claim URL must fail before the irreversible create request.
+  if (!isClaimWorkerUrl(claimDbWorkerUrl)) {
+    return {
+      success: false,
+      error: "invalid_claim_url",
+      message:
+        "Set CLAIM_DB_WORKER_URL to an HTTP or HTTPS URL without credentials, a query or a fragment.",
+    };
+  }
+
   const name = new Date().toISOString();
   const runId = cliRunId ?? randomUUID();
 
@@ -185,7 +196,10 @@ export async function createDatabaseCore(
     ?? connection?.endpoints?.pooled?.connectionString
     ?? null;
 
-  const claimUrl = `${claimDbWorkerUrl}/claim?projectID=${projectId}&utm_source=${userAgent || getCommandName()}&utm_medium=cli`;
+  const claimUrl = buildClaimUrl(claimDbWorkerUrl, {
+    projectId,
+    utmSource: userAgent || getCommandName(),
+  });
 
   const ttlMsToUse =
     typeof ttlMs === "number" && Number.isFinite(ttlMs) && ttlMs > 0

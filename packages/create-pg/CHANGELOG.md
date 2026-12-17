@@ -1,5 +1,13 @@
 # create-pg
 
+## 1.5.3
+
+### Patch Changes
+
+- Updated dependencies [a8c08da]
+- Updated dependencies [eb7b845]
+  - create-db@1.5.3
+
 ## 1.5.2
 
 ### Patch Changes

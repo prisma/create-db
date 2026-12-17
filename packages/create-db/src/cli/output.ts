@@ -6,6 +6,7 @@ import pc from "picocolors";
 import terminalLink from "terminal-link";
 
 import type { DatabaseResult } from "../types.js";
+import { setClaimUrlParam } from "../core/claim-url.js";
 
 type OperationResult = { success: true } | { success: false; error: string };
 
@@ -102,8 +103,7 @@ export type OutputMode = "default" | "json" | "env" | "quiet";
 
 /**
  * Tag the claim URL with the output mode, so claim page visits can be
- * attributed to the mode that produced them. The existing query string is
- * left as is rather than re-serialized, so other params keep their encoding.
+ * attributed to the mode that produced them.
  * @param result - The successful database creation result
  * @param mode - The output mode in use
  * @returns The result with a tagged claim URL
@@ -112,10 +112,9 @@ export function withOutputMode(
   result: DatabaseResult,
   mode: OutputMode
 ): DatabaseResult {
-  const separator = result.claimUrl.includes("?") ? "&" : "?";
   return {
     ...result,
-    claimUrl: `${result.claimUrl}${separator}utm_content=${mode}`,
+    claimUrl: setClaimUrlParam(result.claimUrl, "utm_content", mode),
   };
 }
 

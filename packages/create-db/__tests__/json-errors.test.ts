@@ -25,6 +25,7 @@ type CreateMode =
 let createMode: CreateMode = "ok";
 let createResponse: { status: number; body: unknown } | undefined;
 let events: string[] = [];
+let createRequests = 0;
 let server: http.Server;
 let serviceUrl: string;
 let workDir: string;
@@ -49,6 +50,7 @@ beforeAll(async () => {
         return json(200, [{ id: "us-east-1", name: "US East", status: "available" }]);
       }
       if (req.url === "/create") {
+        createRequests++;
         if (createResponse) return json(createResponse.status, createResponse.body);
         switch (createMode) {
           case "rate_limited":
@@ -100,6 +102,7 @@ beforeEach(() => {
   createMode = "ok";
   createResponse = undefined;
   events = [];
+  createRequests = 0;
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-json-errors-"));
 });
 
@@ -107,7 +110,12 @@ afterEach(() => {
   fs.rmSync(workDir, { recursive: true, force: true });
 });
 
-const runCli = (args: string[], workerUrl = serviceUrl, nodeArgs: string[] = []) =>
+const runCli = (
+  args: string[],
+  workerUrl = serviceUrl,
+  nodeArgs: string[] = [],
+  claimWorkerUrl = "https://claim.example.test"
+) =>
   execa("node", [...nodeArgs, CLI_PATH, ...args], {
     cwd: workDir,
     extendEnv: false,
@@ -115,7 +123,7 @@ const runCli = (args: string[], workerUrl = serviceUrl, nodeArgs: string[] = [])
       PATH: process.env.PATH ?? "",
       HOME: workDir,
       CREATE_DB_WORKER_URL: workerUrl,
-      CLAIM_DB_WORKER_URL: "https://claim.example.test",
+      CLAIM_DB_WORKER_URL: claimWorkerUrl,
     },
     reject: false,
     timeout: 15000,
@@ -143,6 +151,26 @@ async function closedPortUrl() {
 }
 
 describe("create --json errors", () => {
+  it("rejects a malformed claim URL before requesting a database", async () => {
+    createMode = "no_connection_string";
+    const result = await runCli(
+      ["--region", "us-east-1", "--json"],
+      serviceUrl,
+      [],
+      "not-a-url"
+    );
+    expect(result.exitCode).toBe(1);
+    const output = JSON.parse(result.stdout);
+    expect(output).toMatchObject({
+      success: false,
+      error: "api_error",
+      retryable: false,
+      hint: expect.stringContaining("CLAIM_DB_WORKER_URL"),
+    });
+    expect(output).not.toHaveProperty("claimUrl");
+    expect(createRequests).toBe(0);
+  });
+
   it("invalid_ttl: --ttl 99h --json", async () => {
     const { output, stderr } = await jsonFailure(["--ttl", "99h", "--json"]);
     expect(output).toMatchObject({ error: "invalid_ttl", retryable: false });
