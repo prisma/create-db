@@ -6,11 +6,15 @@ import { Mascot } from "@/components/brand/Brand";
 import { StatePanel } from "@/components/brand/StatePanel";
 import { ArrowUpRight } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-
+import {
+  type BrowserAnalyticsConfig,
+  CLAIM_SUCCESS_PAGE_VIEWED_EVENT,
+  useClaimPageView,
+} from "@/lib/analytics-browser";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 
-export function SuccessContent({ confirmation }: { confirmation?: string }) {
+export function SuccessContent({ confirmation, analytics }: { confirmation?: string; analytics?: BrowserAnalyticsConfig }) {
   const searchParams = useSearchParams();
   const projectID = searchParams.get("projectID");
   const workspaceId = searchParams.get("workspaceId");
@@ -18,6 +22,8 @@ export function SuccessContent({ confirmation }: { confirmation?: string }) {
   // Set by the callback when the claim replaced an expired database.
   const confirmed = Boolean(confirmation && confirmation === searchParams.toString());
   const recovered = confirmed && searchParams.get("recovered") === "1";
+
+  useClaimPageView(analytics, CLAIM_SUCCESS_PAGE_VIEWED_EVENT, confirmed ? projectID : null);
 
   // Only id-shaped values go into the Console path; anything else gets the
   // Console's start page. The host is fixed.

@@ -31,10 +31,10 @@ This monorepo contains tools and services that enable developers to quickly prov
 
 ```bash
 # Create database with specific region
-npx create-db --region eu-west-1
+npx create-db --region eu-west-3
 
 # List available regions
-npx create-db --list-regions
+npx create-db regions
 
 # Interactive mode
 npx create-db --interactive
@@ -45,7 +45,8 @@ npx create-db --json
 # Show help
 npx create-db --help
 
-# Write DATABASE_URL and CLAIM_URL to .env (replaces them if the file already has them)
+# Write CLAIM_URL and DATABASE_URL to .env. Without a connection string,
+# the CLI still writes CLAIM_URL and keeps any previous DATABASE_URL.
 npx create-db --env .env
 
 # Alternative command shorthand names work the same way
@@ -147,7 +148,7 @@ npx create-db --region us-east-1
 npx create-db --interactive
 
 # Alternative command names
-npx create-pg --region eu-west-1
+npx create-pg --region eu-west-3
 npx create-postgres --interactive
 ```
 
@@ -157,7 +158,7 @@ Visit [create-db.prisma.io/web](https://create-db.prisma.io/web) to create datab
 
 ### Environment Setup
 
-For local development, create a `.env` file in the `create-db/` directory:
+For local development, create a `.env` file in the `packages/create-db/` directory:
 
 ```env
 # Local development
@@ -179,31 +180,26 @@ CLAIM_DB_WORKER_URL="http://127.0.0.1:9999"
 
 ### Installation
 
-````bash
+```bash
 # Clone the repository
 git clone https://github.com/prisma/create-db.git
 cd create-db
 
-# Install dependencies
+# Install dependencies for every package (pnpm workspace)
 pnpm install
-
-# Install dependencies for each package
-cd create-db-worker && pnpm install
-cd ../claim-db-worker && pnpm install
-cd ../create-db && pnpm install
 ```
 
 ### Local Development
 
 #### 1. Configure Environment Variables
 
-**Create DB Worker** (`create-db-worker/.dev.vars`):
+**Create DB Worker** (`apps/create-db-worker/.dev.vars`):
 
 ```env
 INTEGRATION_TOKEN=your_prisma_integration_token
-````
+```
 
-**Claim DB Worker** (`claim-db-worker/.dev.vars`):
+**Claim DB Worker** (`apps/claim-db-worker/.dev.vars`):
 
 ```env
 INTEGRATION_TOKEN=your_prisma_integration_token
@@ -217,33 +213,35 @@ POSTHOG_API_HOST=your_posthog_host
 
 ```bash
 # Start Create DB Worker
-cd create-db-worker
+cd apps/create-db-worker
 npx wrangler dev
 
 # Start Claim DB Worker (in another terminal)
-cd claim-db-worker
+cd apps/claim-db-worker
 npx wrangler dev --port 9999
 ```
 
 #### 3. Test CLI
 
 ```bash
-cd create-db
-npx create-db
-npx create-db --region us-east-1
-npx create-db --interactive
+# From the repository root
+pnpm --filter create-db build
+node packages/create-db/dist/cli.mjs
+node packages/create-db/dist/cli.mjs --region us-east-1
+node packages/create-db/dist/cli.mjs --interactive
 ```
 
 ### Testing
 
 ```bash
-# Test workers
-cd create-db-worker && pnpm test
-cd ../claim-db-worker && pnpm test
+# From the repository root: build, typecheck and test every package
+pnpm build
+pnpm typecheck
+pnpm test
 
-# Test CLI (manual testing)
-cd create-db
-npx create-db --help
+# Test the CLI only
+pnpm --filter create-db test
+node packages/create-db/dist/cli.mjs --help
 ```
 
 ## Architecture
@@ -271,6 +269,7 @@ The system tracks usage via PostHog:
 - Claim attempts and successes
 - Claims of a replacement for an expired database (`create_db:claim_expired_recovered`)
 - Claim page views sent from the browser itself (`create_db:claim_page_viewed_client`), to tell real visits from fetches
+- One event per step of a claim, each with the claim's `project-id` (with its `proj_` prefix), so the steps join into a funnel by project: button clicked (`create_db:claim_button_clicked`, browser), sent to sign-in (`create_db:claim_sign_in_started`), back from sign-in (`create_db:claim_callback_received`), automatic second sign-in (`create_db:claim_sign_in_retried`), outcome (`create_db:claim_successful`, `create_db:claim_already_owned` or `create_db:claim_failed` with `failure-step` and, after a project check, `already-claimed`), success page viewed (`create_db:claim_success_page_viewed`, browser). Group by `project-id`, not by person: browser and server events have different distinct ids
 - Databases created in the web interface (`create_db:web_database_created`, with the project id) and copies of the command on the home page (`create_db:command_copied`). Both carry the browser's anonymous id, as the page view event does, so they can be counted per landing URL
 - Error tracking
 - Usage patterns
@@ -281,7 +280,7 @@ The system tracks usage via PostHog:
 
 ```bash
 # Deploy Create DB Worker
-cd create-db-worker
+cd apps/create-db-worker
 npx wrangler deploy
 
 # Deploy Claim DB Worker
@@ -291,13 +290,14 @@ npx wrangler deploy
 
 ### Publish CLI Packages
 
+The three CLIs share one version and are published by the Release workflow, not by hand:
+
 ```bash
-# Version and publish all packages
-pnpm changeset version
-pnpm changeset publish --filter create-db
-pnpm changeset publish --filter create-pg
-pnpm changeset publish --filter create-postgres
+# In your PR: describe the change for the CHANGELOG
+pnpm changeset
 ```
+
+When the PR is merged, the workflow opens a "chore(release): version packages" PR. Merging that PR publishes `create-db`, `create-pg` and `create-postgres` to npm.
 
 ## Configuration
 
@@ -319,8 +319,8 @@ pnpm changeset publish --filter create-postgres
 
 | Variable               | Purpose                | Location             |
 | ---------------------- | ---------------------- | -------------------- |
-| `CREATE_DB_WORKER_URL` | Create worker endpoint | `create-db/.env`     |
-| `CLAIM_DB_WORKER_URL`  | Claim worker endpoint  | `create-db/.env`     |
+| `CREATE_DB_WORKER_URL` | Create worker endpoint | `packages/create-db/.env` |
+| `CLAIM_DB_WORKER_URL`  | Claim worker endpoint  | `packages/create-db/.env` |
 | `INTEGRATION_TOKEN`    | Prisma API access      | Worker secrets       |
 | `CLIENT_SECRET`        | OAuth secret           | Claim worker secrets |
 | `CLIENT_ID`            | OAuth client ID        | Claim worker secrets |
@@ -399,24 +399,17 @@ OAuth callback handler for Prisma authentication.
 
 ```
 create-db/
-├── create-db/                 # Main CLI package
-│   ├── index.js              # CLI entry point
-│   ├── analytics.js          # Analytics tracking
-│   └── package.json
-├── create-db-worker/         # Database creation worker
-│   ├── src/
-│   │   ├── index.ts         # Main worker logic
-│   │   └── delete-workflow.ts # 72-hour deletion workflow
-│   └── wrangler.jsonc
-├── claim-db-worker/          # Database claiming worker
-│   ├── src/
-│   │   ├── index.ts         # Main worker logic
-│   │   └── templates/       # HTML templates
-│   └── wrangler.jsonc
-├── create-pg/               # CLI alias package
-├── create-postgres/         # CLI alias package
-├── package.json            # Monorepo configuration
-└── pnpm-workspace.yaml     # Workspace definition
+├── apps/
+│   ├── create-db-worker/     # Database creation worker (Cloudflare)
+│   ├── claim-db-worker/      # Claim flow and web interface (Cloudflare)
+│   └── schema-api-routes/
+├── packages/
+│   ├── create-db/            # Main CLI and library (src/, __tests__/)
+│   ├── create-pg/            # CLI alias package
+│   └── create-postgres/      # CLI alias package
+├── .changeset/               # Pending release notes
+├── package.json              # Monorepo configuration
+└── pnpm-workspace.yaml       # Workspace definition
 ```
 
 ## Contributing
@@ -433,7 +426,3 @@ create-db/
 2. **CLI Testing**: Test changes in the `create-db` package
 3. **Versioning**: Use changesets for version management
 4. **Deployment**: Deploy workers and publish packages as needed
-
-```
-
-```
