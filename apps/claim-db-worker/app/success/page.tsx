@@ -1,19 +1,14 @@
-import { connection } from "next/server";
-import { Suspense } from "react";
 import { getEnv } from "@/lib/env";
+import { cookies } from "next/headers";
+import { Suspense } from "react";
 import { SuccessContent } from "./SuccessContent";
 
 export default async function SuccessPage() {
-  // Rendered per request, so the PostHog key and host come from the worker's
-  // runtime settings, the same ones the server-side events use.
-  await connection();
+  const confirmation = (await cookies()).get("claim-result")?.value;
   const env = getEnv();
-
   return (
     <Suspense fallback={<div>Loading...</div>}>
-      <SuccessContent
-        analytics={{ key: env.POSTHOG_API_KEY, host: env.POSTHOG_PROXY_HOST }}
-      />
+      <SuccessContent confirmation={confirmation} analytics={{ key: env.POSTHOG_API_KEY, host: env.POSTHOG_PROXY_HOST }} />
     </Suspense>
   );
 }

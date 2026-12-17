@@ -28,17 +28,34 @@ export function redirectToSuccess(
   request: NextRequest,
   projectID: string,
   workspaceId: string,
-  databaseId: string
+  databaseId: string,
+  options: { recovered?: boolean } = {}
 ): Response {
   const params = new URLSearchParams({
     projectID: projectID,
     workspaceId: workspaceId,
     databaseId: databaseId,
   });
+  // A new database that replaced an expired one: the success page must not
+  // say the app's old connection string still works (DR-10023).
+  if (options.recovered) {
+    params.set("recovered", "1");
+  }
 
   const baseUrl = getBaseUrl(request);
   const successUrl = `${baseUrl}/success?${params.toString()}`;
-  return NextResponse.redirect(successUrl);
+  const response = NextResponse.redirect(successUrl);
+  // Only confirm the callback's own result. A stale or edited URL still
+  // offers Console access. This short-lived UI marker grants no access.
+  response.cookies.set("claim-result", params.toString(), {
+    httpOnly: true,
+    secure: request.nextUrl.protocol === "https:",
+    sameSite: "lax",
+    path: "/success",
+    maxAge: 300,
+  });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
 }
 
 /**

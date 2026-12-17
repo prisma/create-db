@@ -222,7 +222,8 @@ describe("expired database", () => {
       request,
       "new",
       "ws1",
-      "db2"
+      "db2",
+      { recovered: true }
     );
 
     await drainWorkerTasks();
@@ -279,7 +280,9 @@ describe("expired database", () => {
       "create_db:claim_callback_received",
       "create_db:claim_expired_recovered",
     ]);
-    expect(redirectToSuccess).toHaveBeenCalledWith(request, "new", "", "");
+    expect(redirectToSuccess).toHaveBeenCalledWith(request, "new", "", "", {
+      recovered: true,
+    });
     expect(redirectToError).not.toHaveBeenCalled();
   });
 

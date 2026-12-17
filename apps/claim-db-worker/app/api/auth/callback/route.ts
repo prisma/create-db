@@ -328,6 +328,7 @@ async function recoverExpiredDatabase(
     request,
     newProjectID.replace(/^proj_/, ""),
     workspaceId,
-    databaseId
+    databaseId,
+    { recovered: true }
   );
 }

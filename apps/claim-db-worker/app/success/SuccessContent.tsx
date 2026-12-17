@@ -12,22 +12,25 @@ import {
   useClaimPageView,
 } from "@/lib/analytics-browser";
 
-export function SuccessContent({
-  analytics,
-}: {
-  analytics?: BrowserAnalyticsConfig;
-}) {
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
+
+export function SuccessContent({ confirmation, analytics }: { confirmation?: string; analytics?: BrowserAnalyticsConfig }) {
   const searchParams = useSearchParams();
   const projectID = searchParams.get("projectID");
   const workspaceId = searchParams.get("workspaceId");
   const databaseId = searchParams.get("databaseId");
+  // Set by the callback when the claim replaced an expired database.
+  const confirmed = Boolean(confirmation && confirmation === searchParams.toString());
+  const recovered = confirmed && searchParams.get("recovered") === "1";
 
-  useClaimPageView(analytics, CLAIM_SUCCESS_PAGE_VIEWED_EVENT, projectID);
+  useClaimPageView(analytics, CLAIM_SUCCESS_PAGE_VIEWED_EVENT, confirmed ? projectID : null);
 
-  const consoleUrl =
-    workspaceId && projectID && databaseId
-      ? `https://console.prisma.io/${workspaceId}/${projectID}/${databaseId}`
-      : "https://console.prisma.io/";
+  // Only id-shaped values go into the Console path; anything else gets the
+  // Console's start page. The host is fixed.
+  const ids = [workspaceId, projectID, databaseId];
+  const consoleUrl = ids.every((id) => id && ID_PATTERN.test(id))
+    ? `https://console.prisma.io/${ids.join("/")}`
+    : "https://console.prisma.io/";
 
   return (
     <StatePanel>
@@ -35,16 +38,22 @@ export function SuccessContent({
       <PrismaPostgresLogo />
 
       <h1 className="text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06]">
-        Congratulations!
+        {!confirmed
+          ? "Check your database in Console"
+          : recovered
+            ? "Your new database is ready"
+            : "Your database is saved"}
       </h1>
 
-      <p className="mt-6 max-w-2xl text-pretty text-lg text-muted-foreground sm:text-xl">
-        You have successfully claimed your database
-      </p>
+      {recovered && (
+        <p className="mt-6 max-w-2xl text-pretty text-lg text-muted-foreground sm:text-xl">
+          Update your app with the new connection string from Console.
+        </p>
+      )}
 
       <div className="mt-10">
         <PrismButton href={consoleUrl} external size="lg">
-          Go use your database
+          Open in Console
           <ArrowUpRight className="h-5 w-5" aria-hidden />
         </PrismButton>
       </div>
