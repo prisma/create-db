@@ -21,8 +21,8 @@ export function showOutro() {
 }
 
 /** Display a cancellation message. */
-export function showCancelled() {
-  cancel(pc.red("Operation cancelled."));
+export function showCancelled(output: NodeJS.WriteStream = process.stdout) {
+  cancel(pc.red("Operation cancelled."), { output });
 }
 
 /**

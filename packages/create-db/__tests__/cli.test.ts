@@ -99,7 +99,7 @@ describe("CLI error handling", () => {
     const result = await runCli(["--json", "--region", "invalid-region"]);
     expect(result.exitCode).toBe(1);
     const output = JSON.parse(result.stdout);
-    expect(output).toMatchObject({ success: false, error: "invalid_arguments" });
+    expect(output).toMatchObject({ success: false, error: "invalid_region", retryable: false });
     expect(output.message).toContain("invalid-region");
     expect(result.stderr).toContain("invalid-region");
   }, 10000);
@@ -108,7 +108,7 @@ describe("CLI error handling", () => {
     const result = await runCli(["-j", "--ttl", "73h"]);
     expect(result.exitCode).toBe(1);
     const output = JSON.parse(result.stdout);
-    expect(output).toMatchObject({ success: false, error: "invalid_arguments" });
+    expect(output).toMatchObject({ success: false, error: "invalid_ttl", retryable: false });
     expect(output.message).toContain('--ttl value "73h" is invalid');
     expect(output.message).not.toContain("Usage:");
     expect(result.stderr).not.toContain("Usage:");

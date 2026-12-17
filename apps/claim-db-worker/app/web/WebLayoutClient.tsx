@@ -68,7 +68,13 @@ const WebLayoutContent = ({ children }: WebLayoutProps) => {
     router.push(`/web/${tab}`);
   };
 
-  if (!loading && (timeRemaining === 0 || timeRemaining === null)) {
+  // A countdown that hasn't been computed yet (null while the database has an
+  // expiration time) is not expired: treating it as expired showed the
+  // "expired" screen for a moment on every load.
+  const expired =
+    timeRemaining === 0 || (timeRemaining === null && !dbInfo.expirationTime);
+
+  if (!loading && expired) {
     return (
       <div
         className={`mx-auto w-full max-w-[96rem] px-2 py-8 sm:px-[65px] sm:py-12 lg:px-[49px] xl:px-[65px] ${styles.workspace}`}
@@ -304,22 +310,26 @@ const DatabaseStatus = ({
 
 const WebLayout = ({ children }: WebLayoutProps) => {
   return (
-    <DatabaseProvider>
-      <Suspense
-        fallback={
-          <div
-            className={`w-full max-w-[96rem] mx-auto px-2 sm:px-[65px] lg:px-[49px] xl:px-[65px] py-8 sm:py-12 ${styles.workspace}`}
-            style={STUDIO_THEME}
-          >
-            <div className="flex min-h-[calc(100vh-280px)] flex-col rounded-xl border border-(--studio-border) bg-(--studio-canvas) p-1.5 sm:p-2">
-              <LoadingScreen label="Loading..." />
-            </div>
+    // The provider sits inside the boundary so it hydrates together with the
+    // content. Outside it, the provider hydrated first and its effect set
+    // `loading` to false before the content hydrated, so the content's first
+    // client render differed from the server's (a hydration error).
+    <Suspense
+      fallback={
+        <div
+          className={`w-full max-w-[96rem] mx-auto px-2 sm:px-[65px] lg:px-[49px] xl:px-[65px] py-8 sm:py-12 ${styles.workspace}`}
+          style={STUDIO_THEME}
+        >
+          <div className="flex min-h-[calc(100vh-280px)] flex-col rounded-xl border border-(--studio-border) bg-(--studio-canvas) p-1.5 sm:p-2">
+            <LoadingScreen label="Loading..." />
           </div>
-        }
-      >
+        </div>
+      }
+    >
+      <DatabaseProvider>
         <WebLayoutContent>{children}</WebLayoutContent>
-      </Suspense>
-    </DatabaseProvider>
+      </DatabaseProvider>
+    </Suspense>
   );
 };
 

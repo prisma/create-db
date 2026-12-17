@@ -1,4 +1,6 @@
 import dotenv from "dotenv";
+import pc from "picocolors";
+import { CliError, serviceUnreachableError } from "../cli/errors.js";
 import { sendAnalytics, flushAnalytics } from "../utils/analytics.js";
 import { createDatabaseCore } from "./database.js";
 import { checkOnline, getRegions, validateRegion } from "./regions.js";
@@ -32,13 +34,24 @@ export function sendAnalyticsEvent(
 }
 
 /**
- * Check if the create-db worker is online. Exits the process if offline.
+ * Check if the create-db worker is online. When it is not: with `json`, throw
+ * a `service_unreachable` error for the CLI's JSON error output; otherwise
+ * print the error and exit.
  */
-export async function ensureOnline() {
+export async function ensureOnline(options: { json?: boolean } = {}) {
   try {
     await checkOnline(CREATE_DB_WORKER_URL);
   } catch {
     await flushAnalytics();
+    if (options.json) throw serviceUnreachableError();
+    console.error(
+      pc.bold(pc.red("\n✖ Error: Cannot reach Prisma Postgres API server.\n"))
+    );
+    console.error(
+      pc.dim(
+        `Check your internet connection or visit ${pc.green("https://www.prisma-status.com/")}\n`
+      )
+    );
     process.exit(1);
   }
 }
@@ -56,8 +69,17 @@ export function fetchRegions() {
  * @param region - The region ID to validate
  * @throws If the region is invalid
  */
-export function validateRegionId(region: string) {
-  return validateRegion(region, CREATE_DB_WORKER_URL);
+export async function validateRegionId(region: string) {
+  try {
+    return await validateRegion(region, CREATE_DB_WORKER_URL);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Invalid region")) {
+      throw new CliError("invalid_region", error.message, {
+        hint: "Run create-db regions to list available regions, then pass one with --region.",
+      });
+    }
+    throw error;
+  }
 }
 
 /**

@@ -16,6 +16,11 @@ import {
   createDatabase,
 } from "../../core/services.js";
 import {
+  databaseErrorToJson,
+  interactiveNeedsTtyError,
+  noConnectionStringError,
+} from "../errors.js";
+import {
   showIntro,
   showOutro,
   showCancelled,
@@ -81,6 +86,10 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   const ttlMs = input.ttl;
 
   const interactiveMode = input.interactive && !input.quiet;
+  // Reject a piped prompt before geolocation or any service requests.
+  if (input.json && interactiveMode && !process.stdin.isTTY) {
+    throw interactiveNeedsTtyError();
+  }
 
   let userAgent: string | undefined = input.userAgent;
   if (!userAgent) {
@@ -125,10 +134,12 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
   if (input.json || envEnabled || input.quiet) {
     if (interactiveMode) {
-      await ensureOnline();
+      await ensureOnline({ json: input.json });
       const regions = await fetchRegions();
 
+      const promptOutput = input.json ? process.stderr : process.stdout;
       const selectedRegion = await select({
+        output: promptOutput,
         message: "Choose a region:",
         options: regions.map((r) => ({
           value: r.id,
@@ -139,7 +150,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       });
 
       if (isCancel(selectedRegion)) {
-        showCancelled();
+        showCancelled(promptOutput);
         await flushAnalytics();
         process.exit(0);
       }
@@ -159,7 +170,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       );
     }
 
-    await ensureOnline();
+    await ensureOnline({ json: input.json });
     const created = await createDatabase(
       region,
       userAgent,
@@ -172,7 +183,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
     if (input.json) {
       if (!created.success) {
-        printJson(created);
+        printJson(databaseErrorToJson(created));
         return exitWhenFlushed(1);
       }
 
@@ -181,14 +192,24 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         ? writeEnvFile(envPath!, result.connectionString, result.claimUrl)
         : null;
 
-      // Print the JSON even if the env write failed, so the connection
-      // string and claim URL aren't lost.
-      printJson(formatJsonResult(result));
+      // Keep the recovery link even if the service omitted the connection
+      // string or the local file could not be written.
+      if (result.connectionString) {
+        printJson(formatJsonResult(result));
+      } else {
+        printJson({
+          ...noConnectionStringError().toJson(),
+          claimUrl: result.claimUrl,
+          deletionDate: result.deletionDate,
+          projectId: result.projectId,
+        });
+      }
 
       if (writeResult && !writeResult.success) {
         printError(`Failed to write environment variables to ${envPath}: ${writeResult.error}`);
         return exitWhenFlushed(1);
       }
+      if (!result.connectionString) return exitWhenFlushed(1);
       return;
     }
 

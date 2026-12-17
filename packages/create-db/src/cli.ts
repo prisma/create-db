@@ -2,6 +2,11 @@ import fs from "fs";
 import { CliValidationError, type TrpcCliRunParams } from "trpc-cli";
 
 import { createDbCli } from "./index.js";
+import {
+  argumentErrorToJson,
+  toCliJsonError,
+  type CliJsonError,
+} from "./cli/errors.js";
 
 type OptionLike = {
   flags?: string;
@@ -44,19 +49,20 @@ function requestsJson(args: string[]) {
 }
 
 /**
- * Report errors raised outside the command as JSON when --json was asked for:
- * argument errors (an unknown region, a bad --ttl) are raised while parsing,
- * before the command can print its own JSON. The message also goes to stderr;
- * the usage text is left out, since it's for people.
+ * With --json, print every failure as one JSON object on stdout: argument
+ * errors (an unknown flag or region, a bad --ttl), raised while parsing before
+ * the command runs, and errors the command throws (see cli/errors.ts). The
+ * message also goes to stderr; the usage text is left out, since it's for
+ * people.
  */
 function jsonCliErrors(): TrpcCliRunParams {
+  let json: CliJsonError | undefined;
   let message: string | undefined;
-  // Commander's parse errors skip formatError; trpc-cli passes it input
-  // validation failures (CliValidationError) and errors thrown by the command.
-  let error = "invalid_arguments";
   return {
+    // Commander's parse errors skip formatError; trpc-cli passes it input
+    // validation failures (CliValidationError) and errors thrown by the command.
     formatError: (cause) => {
-      if (!(cause instanceof CliValidationError)) error = "unexpected_error";
+      if (!(cause instanceof CliValidationError)) json = toCliJsonError(cause);
       return cause instanceof Error ? cause.message : String(cause);
     },
     logger: {
@@ -71,13 +77,11 @@ function jsonCliErrors(): TrpcCliRunParams {
     },
     process: {
       exit: (code) => {
-        if (code !== 0 && message) {
+        if (code !== 0 && (json || message)) {
+          const output = json ?? argumentErrorToJson(message!);
           // Written synchronously, so the JSON isn't cut off by the exit.
-          fs.writeSync(
-            1,
-            `${JSON.stringify({ success: false, error, message }, null, 2)}\n`
-          );
-          console.error(message);
+          fs.writeSync(1, `${JSON.stringify(output, null, 2)}\n`);
+          console.error(output.hint ? `${output.message}\n${output.hint}` : output.message);
         }
         process.exit(code);
       },
