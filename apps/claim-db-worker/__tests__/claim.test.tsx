@@ -56,10 +56,11 @@ describe("claim page", () => {
   });
 
   describe("rendering", () => {
-    it("renders claim page with projectID", () => {
-      mockSearchParams.set("projectID", "test-project-123");
+    it.each(["test-project-123", "proj_cmh0lvb3j00ab2vfz7y6q1k2e"])("renders the claim page for %s", (id) => {
+      mockSearchParams.set("projectID", id);
       render(<ClaimPage />);
       expect(screen.getByText("Claim your database")).toBeInTheDocument();
+      expect(screen.getByRole("button")).toHaveTextContent(/^Claim database$/);
     });
   });
 

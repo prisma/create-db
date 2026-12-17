@@ -220,12 +220,31 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     if (envEnabled) {
       const writeResult = writeEnvFile(envPath!, result.connectionString, result.claimUrl);
       if (!writeResult.success) {
+        if (input.quiet) {
+          console.log(result.connectionString ?? "");
+          printClaimReminder(result, "stderr");
+        } else {
+          console.log(`Connection string: ${result.connectionString ?? ""}`);
+          printClaimReminder(result);
+        }
         printError(`Failed to write environment variables to ${envPath}: ${writeResult.error}`);
-        process.exit(1);
+        return exitWhenFlushed(1);
       }
 
       if (!input.quiet) {
-        printSuccess(`Wrote DATABASE_URL and CLAIM_URL to ${envPath}`);
+        const written = writeResult.kept.includes("DATABASE_URL")
+          ? "CLAIM_URL"
+          : "DATABASE_URL and CLAIM_URL";
+        const replacedNote =
+          writeResult.replaced.length > 0
+            ? ` (replaced the existing ${writeResult.replaced.join(" and ")})`
+            : "";
+        printSuccess(`Wrote ${written} to ${envPath}${replacedNote}`);
+        if (writeResult.kept.includes("DATABASE_URL")) {
+          printError(
+            `No connection string was returned, so the existing DATABASE_URL in ${envPath} was left unchanged.`
+          );
+        }
         printClaimReminder(result);
       }
     }
