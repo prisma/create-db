@@ -3,7 +3,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { useSearchParams } from "next/navigation";
-import SuccessPage from "../app/success/page";
+import { SuccessContent } from "../app/success/SuccessContent";
 
 vi.mock("next/navigation", () => ({
   useSearchParams: vi.fn(),
@@ -14,40 +14,49 @@ describe("success page", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    for (const key of [...mockSearchParams.keys()]) mockSearchParams.delete(key);
     vi.mocked(useSearchParams).mockReturnValue(
       mockSearchParams as unknown as ReturnType<typeof useSearchParams>
     );
   });
 
   describe("rendering", () => {
+    it("does not confirm a direct visit or a changed recovery flag", () => {
+      mockSearchParams.set("projectID", "proj_a");
+      mockSearchParams.set("recovered", "1");
+      const view = render(<SuccessContent />);
+      expect(screen.getByText("Check your database in Console")).toBeInTheDocument();
+      view.rerender(<SuccessContent confirmation="projectID=proj_a" />);
+      expect(screen.getByText("Check your database in Console")).toBeInTheDocument();
+      expect(screen.queryByText(/connection string/i)).toBeNull();
+    });
+
     it("says the database is saved, and makes no connection-string promise", () => {
       mockSearchParams.set("projectID", "test-project-123");
-      render(<SuccessPage />);
+      render(<SuccessContent confirmation={mockSearchParams.toString()} />);
 
       expect(
         screen.getByRole("heading", { level: 1, name: "Your database is saved" })
       ).toBeInTheDocument();
-      expect(
-        screen.getByText("It's in your Prisma account now and won't be deleted.")
-      ).toBeInTheDocument();
+      expect(screen.queryByText(/won't be deleted/)).toBeNull();
       expect(screen.queryByText(/connection string/i)).toBeNull();
     });
 
     it("after a recovery, says the new database has its own connection string", () => {
       mockSearchParams.set("projectID", "new123");
       mockSearchParams.set("recovered", "1");
-      render(<SuccessPage />);
+      render(<SuccessContent confirmation={mockSearchParams.toString()} />);
 
       expect(
-        screen.getByRole("heading", { level: 1, name: "Your new database is saved" })
+        screen.getByRole("heading", { level: 1, name: "Your new database is ready" })
       ).toBeInTheDocument();
-      expect(screen.getByText(/has its own connection string/)).toBeInTheDocument();
+      expect(screen.getByText("Update your app with the new connection string from Console.")).toBeInTheDocument();
       mockSearchParams.delete("recovered");
     });
 
     it("offers the Console as one optional link, no setup step", () => {
       mockSearchParams.set("projectID", "test-project-123");
-      render(<SuccessPage />);
+      render(<SuccessContent confirmation={mockSearchParams.toString()} />);
 
       expect(screen.getAllByRole("link")).toHaveLength(1);
       expect(screen.queryByText(/create (a|another) (new )?database/i)).toBeNull();
@@ -57,10 +66,10 @@ describe("success page", () => {
       mockSearchParams.set("projectID", "proj123");
       mockSearchParams.set("workspaceId", "ws123");
       mockSearchParams.set("databaseId", "db123");
-      render(<SuccessPage />);
+      render(<SuccessContent confirmation={mockSearchParams.toString()} />);
 
       expect(
-        screen.getByText("Open it in the Console").closest("a")
+        screen.getByText("Open in Console").closest("a")
       ).toHaveAttribute("href", "https://console.prisma.io/ws123/proj123/db123");
       mockSearchParams.delete("workspaceId");
       mockSearchParams.delete("databaseId");
@@ -70,10 +79,10 @@ describe("success page", () => {
       mockSearchParams.set("projectID", "proj123");
       mockSearchParams.set("workspaceId", "//evil.example");
       mockSearchParams.set("databaseId", "db123");
-      render(<SuccessPage />);
+      render(<SuccessContent confirmation={mockSearchParams.toString()} />);
 
       expect(
-        screen.getByText("Open it in the Console").closest("a")
+        screen.getByText("Open in Console").closest("a")
       ).toHaveAttribute("href", "https://console.prisma.io/");
       mockSearchParams.delete("workspaceId");
       mockSearchParams.delete("databaseId");
@@ -81,9 +90,9 @@ describe("success page", () => {
 
     it("renders console link to use database", () => {
       mockSearchParams.set("projectID", "test-project-123");
-      render(<SuccessPage />);
+      render(<SuccessContent confirmation={mockSearchParams.toString()} />);
 
-      const consoleLink = screen.getByText("Open it in the Console");
+      const consoleLink = screen.getByText("Open in Console");
       expect(consoleLink).toBeInTheDocument();
       expect(consoleLink.closest("a")).toHaveAttribute(
         "href",
@@ -94,7 +103,7 @@ describe("success page", () => {
 
     it("displays success visual elements", () => {
       mockSearchParams.set("projectID", "test-project-123");
-      render(<SuccessPage />);
+      render(<SuccessContent confirmation={mockSearchParams.toString()} />);
 
       expect(
         screen.getByAltText("Prismo, the Prisma mascot, smiling")

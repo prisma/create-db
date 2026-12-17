@@ -44,7 +44,18 @@ export function redirectToSuccess(
 
   const baseUrl = getBaseUrl(request);
   const successUrl = `${baseUrl}/success?${params.toString()}`;
-  return NextResponse.redirect(successUrl);
+  const response = NextResponse.redirect(successUrl);
+  // Only confirm the callback's own result. A stale or edited URL still
+  // offers Console access. This short-lived UI marker grants no access.
+  response.cookies.set("claim-result", params.toString(), {
+    httpOnly: true,
+    secure: request.nextUrl.protocol === "https:",
+    sameSite: "lax",
+    path: "/success",
+    maxAge: 300,
+  });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
 }
 
 /**

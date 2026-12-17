@@ -86,7 +86,16 @@ describe("after a claim", () => {
     });
     accountHas({ proj_a: { ws: "ws1", db: "db1" } });
 
-    const url = await landsOn("projectID=proj_a");
+    const response = await GET(callback("projectID=proj_a"));
+    const url = new URL(response.headers.get("location")!);
+    const cookie = response.headers.get("set-cookie")!;
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("Secure");
+    expect(cookie).toContain("Path=/success");
+    expect(cookie).toContain("Max-Age=300");
+    expect(decodeURIComponent(cookie.split(";")[0]!)).toBe(
+      "claim-result=" + url.searchParams.toString()
+    );
 
     expect(url.pathname).toBe("/success");
     expect(Object.fromEntries(url.searchParams)).toEqual({
