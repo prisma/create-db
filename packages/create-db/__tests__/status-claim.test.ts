@@ -46,7 +46,10 @@ beforeAll(async () => {
   cwd = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-status-"));
 });
 
-afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+afterAll(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  fs.rmSync(cwd, { recursive: true, force: true });
+});
 
 beforeEach(() => {
   requests = [];
@@ -63,6 +66,34 @@ const runCli = (args: string[], claimUrl = workerUrl) =>
     reject: false,
     timeout: 20000,
   });
+
+// Hold the first stdout write past the handler's return, like a slow pipe.
+const slowPipe = `data:text/javascript,${encodeURIComponent(`
+  const write = process.stdout.write;
+  process.stdout.write = function (...args) {
+    this.write = write;
+    this.cork();
+    setTimeout(() => this.uncork(), 30);
+    return write.apply(this, args);
+  };
+`)}`;
+
+it.each([
+  ["status", "proj_fresh", "--json", '"state": "unclaimed"'],
+  ["status", "proj_fresh", "", "Claim it for free"],
+  ["status", "proj_gone", "", "npx create-db@latest"],
+  ["claim", "proj_gone", "", "Claim URL:"],
+  ["claim", "proj_broken", "--json", '"claimUrl"'],
+])("flushes piped %s %s %s output before exiting", async (cmd, id, flag, expected) => {
+  const result = await execa("node", [
+    "--import", slowPipe, CLI_PATH, cmd, id, ...(flag ? [flag] : []),
+  ], {
+    cwd,
+    env: { CLAIM_DB_WORKER_URL: workerUrl, CREATE_DB_WORKER_URL: workerUrl },
+  });
+  expect(result.stdout).toContain(expected);
+  if (flag) expect(JSON.parse(result.stdout).success).toBe(true);
+});
 
 const ERROR_KEYS = ["success", "error", "message", "retryable"];
 
@@ -133,6 +164,10 @@ describe("create-db status", () => {
       expect(out).toMatchObject({ success: false, error, retryable });
       expect(out.hint).toEqual(expect.stringMatching(/\S/));
       expect(out).not.toHaveProperty("state");
+      if (["proj_missing_route", "proj_old_worker", "proj_weird"].includes(id)) {
+        expect(out.hint).toMatch(/service|version/i);
+        expect(out.hint).not.toMatch(/project id/i);
+      }
     }
   );
 
@@ -208,7 +243,9 @@ describe("create-db claim", () => {
     const result = await runCli(["claim", "proj_broken", "--json"]);
     expect(result.exitCode).toBe(0);
     const out = JSON.parse(result.stdout);
+    expect(out.success).toBe(true);
     expect(out.claimUrl).toContain("projectID=proj_broken");
+    expect(out).not.toHaveProperty("error");
     expect(out).not.toHaveProperty("state");
   });
 
@@ -228,6 +265,34 @@ describe("create-db claim", () => {
 });
 
 describe("lookupProjectStatus and projectClaimUrl", () => {
+  it.each(["TimeoutError", "AbortError", "TypeError"])(
+    "treats a %s while reading the 200 body as a retryable transport failure",
+    async (name) => {
+      const body = new ReadableStream({
+        pull(controller) {
+          controller.error(Object.assign(new Error("interrupted"), { name }));
+        },
+      });
+      const result = await lookupProjectStatus(workerUrl, "proj_a", async () => new Response(body));
+      expect(result).toMatchObject({
+        success: false,
+        error: "service_unreachable",
+        retryable: true,
+      });
+    }
+  );
+
+  it("keeps a complete malformed response distinct from a transport failure", async () => {
+    const result = await lookupProjectStatus(workerUrl, "proj_a", async () => new Response("not JSON"));
+    expect(result).toMatchObject({
+      success: false,
+      error: "api_error",
+      status: 200,
+      retryable: false,
+      hint: expect.stringMatching(/service|version/i),
+    });
+  });
+
   it("never throws on a network error", async () => {
     const failing = (async () => {
       throw new Error("offline");

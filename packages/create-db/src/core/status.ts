@@ -33,8 +33,8 @@ export function projectClaimUrl(claimWorkerUrl: string, projectId: string): stri
   return buildClaimUrl(claimWorkerUrl, { projectId, utmSource: getCommandName() });
 }
 
-function apiError(status: number | undefined, message: string): StatusError {
-  const retryable = status === undefined || status >= 500;
+function apiError(status: number, message: string): StatusError {
+  const retryable = status >= 500;
   return {
     success: false,
     error: "api_error",
@@ -42,8 +42,8 @@ function apiError(status: number | undefined, message: string): StatusError {
     retryable,
     hint: retryable
       ? HINTS.api_error_retryable
-      : "Check the project ID and use the original claim link to sign in.",
-    ...(status !== undefined ? { status } : {}),
+      : "Check that the claim service supports this version of create-db. You can still sign in with the original claim link.",
+    status,
   };
 }
 
@@ -81,11 +81,20 @@ export async function lookupProjectStatus(
   url.searchParams.set("projectID", projectId);
 
   let response: Response;
+  let body: { state?: unknown } | undefined;
   try {
     response = await fetchImpl(url, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(3_000),
     });
+    if (response.status === 200) {
+      // A body read can time out after the headers arrive. Only a complete
+      // but malformed response belongs on the unknown-state path below.
+      body = await response.json().catch((error: unknown) => {
+        if (error instanceof SyntaxError) return undefined;
+        throw error;
+      });
+    }
   } catch {
     return {
       success: false,
@@ -107,13 +116,7 @@ export async function lookupProjectStatus(
     };
   }
 
-  const body = (await response.json().catch(() => undefined)) as
-    | { state?: unknown }
-    | undefined;
-  if (
-    response.status === 200 &&
-    (body?.state === "unclaimed" || body?.state === "claimed_or_deleted")
-  ) {
+  if (body?.state === "unclaimed" || body?.state === "claimed_or_deleted") {
     return { success: true, status: { projectId, state: body.state } };
   }
 

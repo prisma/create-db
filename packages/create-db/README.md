@@ -351,7 +351,11 @@ npx create-db claim proj_abc123 --open    # open it in your browser
 | `claim`, any state | 0 |
 | either, invalid project ID or misconfigured `CLAIM_DB_WORKER_URL` | 1, no request made |
 
-With `--json`, a lookup failure prints one object with `success: false`, `error`, `message`, `retryable`, and `hint`. The error code is one of `invalid_project_id`, `rate_limited`, `service_unreachable`, `api_error`.
+With `--json`, both commands report an invalid project ID or claim service URL with `success: false`, `error`, `message`, `retryable`, and `hint`.
+
+If the status lookup fails, `status --json` exits with code 1 and uses the same error format. The lookup error is `rate_limited`, `service_unreachable`, or `api_error`.
+
+In that case, `claim --json` still exits with code 0 and returns `success: true`, `projectId`, and `claimUrl` without `state`. Success means the CLI generated a link. You still need to open it and sign in to claim the database.
 
 ## Next Steps
 

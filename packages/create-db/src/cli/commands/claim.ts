@@ -86,4 +86,5 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
     printSuccess("Opened the claim page in your browser.");
   }
   console.log(`Claim URL: ${claimUrl}`);
+  return exitWhenFlushed(0);
 }

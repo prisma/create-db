@@ -57,17 +57,14 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
 
   if (input.json) {
     printJson({ success: true, projectId, state, ...(claimUrl ? { claimUrl } : {}) });
-    return;
-  }
-
-  if (state === "unclaimed") {
+  } else if (state === "unclaimed") {
     printSuccess(`${projectId} is unclaimed.`);
     console.log(`Claim it for free, no card: ${claimUrl}`);
-    return;
+  } else {
+    console.log(
+      `${projectId} may already be claimed or expired. If you claimed it, it is in your Prisma Console: https://console.prisma.io`
+    );
+    console.log("To get a new database, run: npx create-db@latest");
   }
-
-  console.log(
-    `${projectId} may already be claimed or expired. If you claimed it, it is in your Prisma Console: https://console.prisma.io`
-  );
-  console.log("To get a new database, run: npx create-db@latest");
+  return exitWhenFlushed(0);
 }
