@@ -39,6 +39,41 @@ function saveDatabaseCookie(expirationTime: number) {
   document.cookie = `temp_db_info=${encodeURIComponent(JSON.stringify(dbInfo))};path=/`;
 }
 
+function observeExpiredScreen(container: HTMLElement) {
+  const hasExpiredText = (node: Node) => node.textContent?.includes(EXPIRED_TEXT) ?? false;
+  let showedExpired = hasExpiredText(container);
+  const inspect = (records: MutationRecord[]) => {
+    // A render can replace the expired screen before the observer runs.
+    showedExpired ||= hasExpiredText(container) || records.some((record) =>
+      record.oldValue?.includes(EXPIRED_TEXT) ||
+      Array.from(record.addedNodes).some(hasExpiredText) ||
+      Array.from(record.removedNodes).some(hasExpiredText)
+    );
+  };
+  const observer = new MutationObserver(inspect);
+  observer.observe(container, { childList: true, subtree: true, characterDataOldValue: true });
+
+  return () => {
+    inspect(observer.takeRecords());
+    observer.disconnect();
+    return showedExpired;
+  };
+}
+
+it.each([
+  [EXPIRED_TEXT, true],
+  ["workspace content", false],
+] as const)("detects a synchronously replaced subtree containing %s", async (text, expected) => {
+  const container = document.createElement("div");
+  const stopObserving = observeExpiredScreen(container);
+  const screen = document.createElement("p");
+  screen.textContent = text;
+  container.appendChild(screen);
+  container.replaceChildren("workspace content");
+  await Promise.resolve();
+  expect(stopObserving()).toBe(expected);
+});
+
 /**
  * Renders the layout on the "server" (no cookie access), then hydrates it in
  * the DOM with a saved database, as a returning visitor's full page load does.
@@ -51,11 +86,7 @@ async function hydrateReturningVisit() {
   container.innerHTML = html;
   document.body.appendChild(container);
 
-  let showedExpired = false;
-  const observer = new MutationObserver(() => {
-    if (container.textContent?.includes(EXPIRED_TEXT)) showedExpired = true;
-  });
-  observer.observe(container, { childList: true, subtree: true, characterData: true });
+  const stopObserving = observeExpiredScreen(container);
 
   const errors: unknown[] = [];
   await act(async () => {
@@ -63,9 +94,7 @@ async function hydrateReturningVisit() {
       onRecoverableError: (error) => errors.push(error),
     });
   });
-  observer.disconnect();
-
-  return { container, errors, showedExpired };
+  return { container, errors, showedExpired: stopObserving() };
 }
 
 describe("web workspace hydration", () => {
