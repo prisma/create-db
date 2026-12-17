@@ -1,5 +1,16 @@
 # create-postgres
 
+## 1.7.0
+
+### Minor Changes
+
+- 8a119d9: Add `create-db status <projectId>` and `create-db claim <projectId>`. `status` says whether a database is unclaimed, or already claimed or expired, with `--json` for agents. `claim` prints the claim URL, or opens it with `--open`, with the state when it can be read.
+
+### Patch Changes
+
+- Updated dependencies [8a119d9]
+  - create-db@1.7.0
+
 ## 1.6.0
 
 ### Minor Changes
