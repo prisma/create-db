@@ -15,7 +15,6 @@ import {
 } from "@/lib/claimed-project";
 import { createTemporaryDatabase } from "@/lib/create-database";
 import { sendAnalyticsEvent } from "@/lib/analytics";
-import { claimMessageVariant } from "@/lib/claim-variant";
 import {
   redirectToError,
   redirectToExpired,
@@ -153,10 +152,8 @@ export async function GET(request: NextRequest) {
           );
         }
 
-        // A recovery runs only on the first callback. On the automatic second
-        // sign-in the first one may already have made the replacement (a
-        // refreshed callback reuses its code), so the person gets the expired
-        // page and its one-click offer again instead of a second database.
+        // A refreshed callback reuses its code. Its automatic sign-in retry
+        // must not create another replacement without an explicit click.
         if (callback.recover && !callback.retry) {
           return await recoverExpiredDatabase(
             request,
@@ -198,7 +195,7 @@ export async function GET(request: NextRequest) {
           "project-id": projectID,
           "workspace-id": workspaceId,
           "database-id": databaseId,
-          "claim-message-variant": claimMessageVariant(projectID),
+          "claim-message-variant": "final",
           ...retryProperties,
         },
         request
