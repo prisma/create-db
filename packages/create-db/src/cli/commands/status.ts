@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { getClaimWorkerUrl } from "../../core/services.js";
 import {
-  buildClaimUrl,
+  projectClaimUrl,
   lookupProjectStatus,
   type StatusError,
 } from "../../core/status.js";
@@ -47,7 +47,7 @@ export async function failLookup(
   if (json) {
     printJson(error);
   }
-  printError(error.hint ? `${error.message}\n${error.hint}` : error.message);
+  printError(`${error.message}\n${error.hint}`);
   return exitWhenFlushed(1);
 }
 
@@ -66,7 +66,7 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
 
   const { state } = lookup.status;
   const claimUrl =
-    state === "unclaimed" ? buildClaimUrl(claimWorkerUrl, projectId) : undefined;
+    state === "unclaimed" ? projectClaimUrl(claimWorkerUrl, projectId) : undefined;
 
   if (input.json) {
     printJson({ success: true, projectId, state, ...(claimUrl ? { claimUrl } : {}) });

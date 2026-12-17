@@ -6,7 +6,7 @@ import type { AddressInfo } from "net";
 import path from "path";
 import fs from "fs";
 import os from "os";
-import { buildClaimUrl, lookupProjectStatus } from "../src/core/status.js";
+import { projectClaimUrl, lookupProjectStatus } from "../src/core/status.js";
 
 // `create-db status` and `create-db claim` (DR-9408), run as the built CLI
 // against a local stand-in for the claim worker's GET /api/status. No test
@@ -52,12 +52,12 @@ beforeEach(() => {
   requests = [];
 });
 
-const runCli = (args: string[]) =>
+const runCli = (args: string[], claimUrl = workerUrl) =>
   execa("node", [CLI_PATH, ...args], {
     cwd,
     env: {
       ...process.env,
-      CLAIM_DB_WORKER_URL: workerUrl,
+      CLAIM_DB_WORKER_URL: claimUrl,
       CREATE_DB_WORKER_URL: workerUrl,
     },
     reject: false,
@@ -65,6 +65,24 @@ const runCli = (args: string[]) =>
   });
 
 const ERROR_KEYS = ["success", "error", "message", "retryable"];
+
+it.each([
+  ["claim", "localhost"],
+  ["status", "localhost"],
+  ["claim", "?invalid=1"],
+  ["status", "?invalid=1"],
+])("rejects malformed claim configuration for %s (%s)", async (command, value) => {
+  const url = value.startsWith("?") ? workerUrl + value : value;
+  const result = await runCli([command, "proj_fresh", "--json"], url);
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    success: false,
+    error: "api_error",
+    retryable: false,
+    hint: expect.stringContaining("CLAIM_DB_WORKER_URL"),
+  });
+  expect(requests).toEqual([]);
+});
 
 describe("create-db status", () => {
   it("unclaimed: exit 0, the state and the claim URL", async () => {
@@ -209,7 +227,7 @@ describe("create-db claim", () => {
   );
 });
 
-describe("lookupProjectStatus and buildClaimUrl", () => {
+describe("lookupProjectStatus and projectClaimUrl", () => {
   it("never throws on a network error", async () => {
     const failing = (async () => {
       throw new Error("offline");
@@ -220,7 +238,7 @@ describe("lookupProjectStatus and buildClaimUrl", () => {
   });
 
   it("keeps a path prefix on the worker URL, as the create command does", () => {
-    expect(buildClaimUrl("https://example.com/base/", "proj_a")).toBe(
+    expect(projectClaimUrl("https://example.com/base/", "proj_a")).toBe(
       "https://example.com/base/claim?projectID=proj_a&utm_source=create-db&utm_medium=cli"
     );
   });

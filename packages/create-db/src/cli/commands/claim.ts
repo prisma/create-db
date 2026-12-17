@@ -1,7 +1,8 @@
 import { z } from "zod";
 
+import { isClaimWorkerUrl } from "../../core/claim-url.js";
 import { getClaimWorkerUrl } from "../../core/services.js";
-import { buildClaimUrl, lookupProjectStatus } from "../../core/status.js";
+import { projectClaimUrl, lookupProjectStatus } from "../../core/status.js";
 import { openUrlInBrowser, printError, printJson, printSuccess } from "../output.js";
 import { exitWhenFlushed, failLookup } from "./status.js";
 
@@ -31,21 +32,24 @@ export type ClaimFlagsInput = z.infer<typeof ClaimFlags>;
  * database, with its state when the check works. The link is given in every
  * state, as the claim page handles each: for `claimed_or_deleted` it offers
  * sign-in, which opens a database that is the visitor's and offers a new one
- * for a deleted one. Exits 1 only for an id that isn't a project id, which
- * makes no request and opens nothing.
+ * for a deleted one. An invalid id or worker URL exits 1 without
+ * making a request or opening a browser.
  */
 export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   const projectId = input.projectId.trim();
   const claimWorkerUrl = getClaimWorkerUrl();
 
   const lookup = await lookupProjectStatus(claimWorkerUrl, projectId);
-  if (!lookup.success && lookup.error === "invalid_project_id") {
+  if (
+    !lookup.success &&
+    (lookup.error === "invalid_project_id" || !isClaimWorkerUrl(claimWorkerUrl))
+  ) {
     return failLookup(lookup, input.json);
   }
   const state = lookup.success ? lookup.status.state : undefined;
 
   // Only a checked project id reaches the URL and the browser.
-  const claimUrl = buildClaimUrl(claimWorkerUrl, projectId);
+  const claimUrl = projectClaimUrl(claimWorkerUrl, projectId);
 
   let opened = false;
   if (input.open) {

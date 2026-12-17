@@ -310,16 +310,16 @@ npx create-db claim proj_abc123           # print the claim URL
 npx create-db claim proj_abc123 --open    # open it in your browser
 ```
 
-`state` is `unclaimed` or `claimed_or_deleted`. A claimed database and one deleted at the end of its lifetime can't be told apart without signing in, so they share one state. `claim` gives the link in every state: for a claimed or deleted database, the claim page offers sign-in, which opens your database if it's yours and offers a new one if it was deleted.
+`unclaimed` means the database is available to claim. `claimed_or_deleted` means the service could not find it among unclaimed databases. It may already be claimed, expired, or the project ID may be incorrect. Use `claim` to get the link and sign in to check. If the status service is unavailable, `claim` still gives you the link.
 
 | Command | Exit code |
 |---|---|
 | `status`, database `unclaimed` or `claimed_or_deleted` | 0 |
 | `status`, state can't be read (service down, rate limited, unexpected answer) | 1 |
 | `claim`, any state | 0 |
-| either, with something that isn't a project id | 1, no request made |
+| either, invalid project ID or misconfigured `CLAIM_DB_WORKER_URL` | 1, no request made |
 
-With `--json`, a failure prints one object: `{"success": false, "error", "message", "retryable", "hint"}`. `error` is one of `invalid_project_id`, `rate_limited`, `service_unreachable`, `api_error`.
+With `--json`, a lookup failure prints one object with `success: false`, `error`, `message`, `retryable`, and `hint`. The error code is one of `invalid_project_id`, `rate_limited`, `service_unreachable`, `api_error`.
 
 ## Next Steps
 

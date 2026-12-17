@@ -1,3 +1,4 @@
+import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
 import { getCommandName } from "./database.js";
 
 /**
@@ -5,18 +6,13 @@ import { getCommandName } from "./database.js";
  * `GET /api/status` (DR-9408). The worker answers `{ state }` only:
  *
  * - `unclaimed`: still create-db's; it can be claimed.
- * - `claimed_or_deleted`: claimed into a Prisma account, or deleted at the
- *   end of its lifetime. Without signing in the two give the same answer, so
- *   they are one state; the claim page's sign-in tells them apart.
+ * - `claimed_or_deleted`: the project was not found. It may have been
+ *   claimed or deleted, or the ID may be incorrect.
  */
 export type ProjectState = "unclaimed" | "claimed_or_deleted";
 
 export type ProjectStatus = { projectId: string; state: ProjectState };
 
-/**
- * A failed lookup, in the `--json` error shape of DR-9404 (#126):
- * `{ success: false, error, message, retryable, hint? }`.
- */
 export type StatusError = {
   success: false;
   error:
@@ -34,6 +30,8 @@ export type StatusLookup = { success: true; status: ProjectStatus } | StatusErro
 
 // The hints #126 uses for the same errors, so agents see one wording.
 const HINTS = {
+  invalid_claim_url:
+    "Correct CLAIM_DB_WORKER_URL or unset it to use the default claim service.",
   invalid_project_id:
     "Use the projectId that create-db printed, such as proj_abc123.",
   rate_limited: "Wait and retry. Reuse a database you already created if you can.",
@@ -49,18 +47,9 @@ export function isProjectId(value: string): boolean {
   return PROJECT_ID_PATTERN.test(value);
 }
 
-/**
- * The claim page of a database, in the same form as the claim URL `create`
- * prints: `utm_source` is the command name, `utm_medium=cli`, no
- * `utm_content`. Once #123 (DR-9412) merges, this calls its shared
- * `buildClaimUrl` in `core/claim-url.ts` instead.
- */
-export function buildClaimUrl(claimWorkerUrl: string, projectId: string): string {
-  const url = new URL(`${claimWorkerUrl.replace(/\/+$/, "")}/claim`);
-  url.searchParams.set("projectID", projectId);
-  url.searchParams.set("utm_source", getCommandName());
-  url.searchParams.set("utm_medium", "cli");
-  return url.toString();
+/** Use the same command attribution as create, without an output mode. */
+export function projectClaimUrl(claimWorkerUrl: string, projectId: string): string {
+  return buildClaimUrl(claimWorkerUrl, { projectId, utmSource: getCommandName() });
 }
 
 function apiError(status: number | undefined, message: string): StatusError {
@@ -94,6 +83,16 @@ export async function lookupProjectStatus(
       message: `"${projectId}" is not a project id.`,
       retryable: false,
       hint: HINTS.invalid_project_id,
+    };
+  }
+
+  if (!isClaimWorkerUrl(claimWorkerUrl)) {
+    return {
+      success: false,
+      error: "api_error",
+      message: "Invalid claim worker URL.",
+      retryable: false,
+      hint: HINTS.invalid_claim_url,
     };
   }
 
