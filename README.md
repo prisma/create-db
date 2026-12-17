@@ -45,7 +45,8 @@ npx create-db --json
 # Show help
 npx create-db --help
 
-# Write DATABASE_URL and CLAIM_URL to .env (replaces them if the file already has them)
+# Write CLAIM_URL and DATABASE_URL to .env. Without a connection string,
+# the CLI still writes CLAIM_URL and keeps any previous DATABASE_URL.
 npx create-db --env .env
 
 # Alternative command shorthand names work the same way
