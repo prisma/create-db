@@ -455,6 +455,7 @@ describe("sign-in retry", () => {
 
     const events = sentEvents();
     expect(events.map((e) => e.event)).toEqual(["create_db:claim_successful"]);
+    expect(events[0]!.properties["claim-message-variant"]).toBe("final");
     expect(events[0]!.properties["sign-in-retry"]).toBe(true);
   });
 });
