@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+/** True on a dev server without INTEGRATION_TOKEN, where the check can't run. */
+export function shouldSkipDatabaseCheck() {
+  return (
+    process.env.NODE_ENV === "development" && !process.env.INTEGRATION_TOKEN
+  );
+}
+
 export async function middleware(request: NextRequest) {
   if (
     !request.nextUrl.pathname.startsWith("/web") ||
@@ -23,7 +30,15 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  console.log(`Checking database status for project: ${projectId}`);
+  // The check calls the Management API with INTEGRATION_TOKEN. A local dev
+  // server usually has no token, so every check would fail and send each
+  // database to /db-unavailable. Skip it there; production is unchanged.
+  if (shouldSkipDatabaseCheck()) {
+    console.warn(
+      "INTEGRATION_TOKEN is not set: skipping the database check in development"
+    );
+    return NextResponse.next();
+  }
 
   try {
     console.log(`Checking database status for project: ${projectId}`);
