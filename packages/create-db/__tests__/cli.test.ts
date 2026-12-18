@@ -69,6 +69,17 @@ describe("CLI help and version", () => {
     expect(result.all).toContain("--open");
   });
 
+  it.each([["--help"], ["create", "--help"]])(
+    "shows the agent handoff once for %s",
+    async (...args) => {
+      const result = await runCli(args);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("-u, --user-agent");
+      expect(result.stdout.match(/For agents:/g)).toHaveLength(1);
+      expect(result.stdout).toContain("claimUrl and the exact deletionDate");
+    }
+  );
+
   it("displays regions command help", async () => {
     const result = await runCli(["regions", "--help"]);
     expect(result.exitCode).toBe(0);

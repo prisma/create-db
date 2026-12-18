@@ -51,6 +51,7 @@ npx create-db regions    # List available regions
 | `--copy` | `-c` | Copy connection string to clipboard |
 | `--quiet` | `-q` | Output only the connection string (the claim URL goes to stderr) |
 | `--open` | `-o` | Open claim URL in browser |
+| `--user-agent <agent>/<version>` | `-u` | Identify the calling tool. The label appears in the claim URL. Omit secrets and personal data. |
 | `--help` | `-h` | Show help message |
 | `--version` | | Show version |
 
