@@ -1,5 +1,13 @@
 # create-postgres
 
+## 1.7.1
+
+### Patch Changes
+
+- Updated dependencies [6b2f4e0]
+- Updated dependencies [ec75bcf]
+  - create-db@1.7.1
+
 ## 1.7.0
 
 ### Minor Changes
