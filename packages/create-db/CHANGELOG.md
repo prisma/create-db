@@ -1,5 +1,12 @@
 # create-db
 
+## 1.7.1
+
+### Patch Changes
+
+- 6b2f4e0: Show the existing --user-agent option in help and explain how coding agents should share the claim link and exact deletion time.
+- ec75bcf: Ask coding agents to give the user the full claim link and exact UTC deletion time privately and keep database passwords out of chat. The JSON fields for scripts are unchanged.
+
 ## 1.7.0
 
 ### Minor Changes
