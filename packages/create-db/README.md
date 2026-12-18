@@ -39,6 +39,15 @@ npx create-db create     # The same, with the command named
 npx create-db regions    # List available regions
 ```
 
+When you pipe or redirect stdout, run in CI, or use a recognized coding agent,
+the default command prints three plain lines with the connection string, claim
+URL and UTC deletion time. Use `--json` for structured output. Set `NO_COLOR`
+to turn off terminal colors.
+
+`--interactive` needs a terminal for input and for the region picker. The picker
+uses stdout by default and stderr with `--json`. In CI or an agent, use
+`--region <id>` instead. Run `create-db regions` to list the IDs.
+
 ### Options
 
 | Flag | Alias | Description |

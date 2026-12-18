@@ -127,17 +127,23 @@ const runCli = (args: string[], env: Record<string, string> = {}) =>
 const createdEvent = () =>
   analytics.find((event) => event.eventName === "create_db:database_created");
 
+function terminalEnv() {
+  const shim = path.join(workDir, "terminal.cjs");
+  fs.writeFileSync(shim, `
+    process.stdin.isTTY = process.stdout.isTTY = true;
+    process.stdout.getColorDepth = require("node:tty").WriteStream.prototype.getColorDepth;
+  `);
+  return { NODE_OPTIONS: `--require="${shim}"` };
+}
+
 describe("claim link handoff", () => {
   it.each([{ flags: [] }, { flags: ["--env", ".env.local"] }])(
     "returns the claim URL without prompting in a terminal (%j)",
     async ({ flags }) => {
-      const ttyShim = path.join(workDir, "terminal.cjs");
-      fs.writeFileSync(ttyShim, "process.stdin.isTTY = process.stdout.isTTY = true;");
-      const result = await runCli([...flags, "--region", "us-east-1"], {
-        NODE_OPTIONS: `--require="${ttyShim}"`,
-      });
+      const result = await runCli([...flags, "--region", "us-east-1"], terminalEnv());
       expect(result.exitCode).toBe(0);
       const output = result.stdout + result.stderr;
+      if (!flags.length) expect(output).toContain("Database created successfully!");
       expect(output).toContain(`${CLAIM_ORIGIN}/claim?projectID=${PROJECT_ID}`);
       expect(output).not.toContain(PROMPT_TEXT);
     }
@@ -147,16 +153,90 @@ describe("claim link handoff", () => {
     ["no CI", {}],
     ["CI=true", { CI: "true" }],
     ["GITHUB_ACTIONS=true", { GITHUB_ACTIONS: "true" }],
+    ["forced color and links", { FORCE_COLOR: "1", FORCE_HYPERLINK: "1" }],
   ])("default output (%s)", async (_label, env) => {
     const result = await runCli(["--region", "us-east-1"], env);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout + result.stderr).toContain(
-      "Database created successfully!"
-    );
+    expect(result.stdout.split("\n")).toHaveLength(3);
+    expect(result.stdout).toContain(`Connection string: ${CONNECTION_STRING}`);
+    expect(result.stdout).not.toMatch(/[\x1b┌│└◒◐◓◑]/);
+    expect(result.stderr).toBe("");
     expect(result.stdout + result.stderr).toContain(
       `${CLAIM_ORIGIN}/claim?projectID=${PROJECT_ID}`
     );
     expect(result.stdout + result.stderr).not.toContain(PROMPT_TEXT);
+  });
+
+  it.each([
+    "CI",
+    "CLAUDECODE",
+    "CURSOR_AGENT",
+    "CODEX_CI",
+    "CODEX_THREAD_ID",
+    "CODEX_SESSION_ID",
+    "CODEX_SANDBOX",
+    "CODEX_SANDBOX_NETWORK_DISABLED",
+  ])(
+    "uses plain output even with a terminal when %s is set",
+    async (key) => {
+      const result = await runCli(["--region", "us-east-1"], {
+        ...terminalEnv(),
+        [key]: "1",
+      });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.split("\n")).toHaveLength(3);
+      expect(result.stdout).not.toMatch(/[\x1b┌│└]/);
+      expect(result.stdout).toContain("utm_content=default");
+    }
+  );
+
+  it("keeps the terminal layout without colors or hyperlink escapes under NO_COLOR", async () => {
+    const result = await runCli(["--region", "us-east-1"], {
+      ...terminalEnv(),
+      NO_COLOR: "1",
+      FORCE_COLOR: "1",
+      FORCE_HYPERLINK: "1",
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Claim Your Database");
+    expect(result.stdout).not.toContain("\x1b");
+  });
+
+  it.each([["30m", "30 min"], ["1h", "1 h"], ["24h", "24 h"]])(
+    "prints the requested %s lifetime with the UTC deadline",
+    async (ttl, duration) => {
+      const result = await runCli(["--region", "us-east-1", "--ttl", ttl]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain(`Z (in ${duration}) unless claimed`);
+    }
+  );
+
+  it("keeps the claim link when no connection string was returned", async () => {
+    returnConnectionString = false;
+    const result = await runCli(["--region", "us-east-1"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Connection string: unavailable");
+    expect(result.stdout).toContain(`${CLAIM_ORIGIN}/claim?projectID=${PROJECT_ID}`);
+  });
+
+  it.each([
+    { flags: ["-i"], stdin: false },
+    { flags: ["--interactive", "--env", ".env"], stdin: false },
+    { flags: ["create", "-i", "--quiet"], stdin: false },
+    { flags: ["-i"], stdin: true },
+  ])("rejects %j before any request without a terminal", async ({ flags, stdin }) => {
+    const shim = path.join(workDir, "offline.cjs");
+    fs.writeFileSync(shim, `
+      process.stdin.isTTY = ${stdin};
+      global.fetch = () => process.exit(99);
+    `);
+    const result = await runCli(flags, { NODE_OPTIONS: `--require="${shim}"` });
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe(
+      "--interactive needs a terminal. Pass --region <id> instead (see `create-db regions`)"
+    );
+    expect(fs.existsSync(path.join(workDir, ".env"))).toBe(false);
   });
 
   it("--json", async () => {

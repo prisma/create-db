@@ -87,14 +87,29 @@ afterEach(() => {
   fs.rmSync(workDir, { recursive: true, force: true });
 });
 
+// Mock IP geolocation and hold the first stdout write past the handler's
+// return. A premature process.exit() would lose the result on a slow pipe.
+const cliSetup = `data:text/javascript,${encodeURIComponent(`
+  const request = globalThis.fetch;
+  globalThis.fetch = (url, options) => url === "https://ipapi.co/json/"
+    ? Promise.resolve(Response.json({ latitude: 38.9, longitude: -77 }))
+    : request(url, options);
+  const write = process.stdout.write;
+  process.stdout.write = function (...args) {
+    this.write = write;
+    this.cork();
+    setTimeout(() => this.uncork(), 30);
+    return write.apply(this, args);
+  };
+`)}`;
+
 /**
  * Run the CLI with a clean environment: no CI variables unless the test
  * passes them, and the create service pointed at the local stand-in.
  */
 const runCli = (args: string[], env: Record<string, string> = {}) =>
-  execa("node", [CLI_PATH, ...args], {
+  execa("node", ["--import", cliSetup, CLI_PATH, ...args], {
     cwd: workDir,
-    all: true,
     extendEnv: false,
     env: {
       PATH: process.env.PATH ?? "",
@@ -111,8 +126,12 @@ describe("CLI database creation", () => {
   it("creates database with default command", async () => {
     const result = await runCli([]);
     expect(result.exitCode).toBe(0);
-    // clack outputs to stderr, so check all output
-    expect(result.all).toContain("Database created successfully!");
+    expect(result.stderr).toBe("");
+    expect(result.stdout.split("\n")).toEqual([
+      `Connection string: ${CONNECTION_STRING}`,
+      `Claim URL (give this to the user to keep the database): ${CLAIM_ORIGIN}/claim?projectID=${PROJECT_ID}&utm_source=create-db&utm_medium=cli&utm_content=default`,
+      expect.stringMatching(/^Deleted at: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z \(in 72 h\) unless claimed$/),
+    ]);
   });
 
   it("creates database with --json flag", async () => {
@@ -145,8 +164,7 @@ describe("CLI database creation", () => {
   it("lists regions with regions command", async () => {
     const result = await runCli(["regions"]);
     expect(result.exitCode).toBe(0);
-    // clack outputs to stderr
-    expect(result.all).toContain("Available Prisma Postgres regions");
+    expect(result.stdout).toContain("Available Prisma Postgres regions");
   });
 
   it("lists regions as JSON with regions --json", async () => {

@@ -5,6 +5,7 @@ import { randomUUID } from "crypto";
 import type { CreateFlagsInput } from "../flags.js";
 import type { RegionId, DatabaseResult } from "../../types.js";
 import { getCommandName } from "../../core/database.js";
+import { isPlainOutput } from "../../utils/agent-env.js";
 import { readUserEnvFile } from "../../utils/env-utils.js";
 import { detectUserLocation, getRegionClosestToLocation } from "../../utils/geolocation.js";
 import {
@@ -22,11 +23,14 @@ import {
 } from "../errors.js";
 import {
   exitWhenFlushed,
+  flushOutput,
   showIntro,
   showOutro,
   showCancelled,
+  terminalOptions,
   createSpinner,
   printDatabaseResult,
+  printPlainDatabaseResult,
   printJson,
   printError,
   printSuccess,
@@ -38,16 +42,16 @@ import {
   openUrlInBrowser,
 } from "../output.js";
 
-function applyCopyFlag(result: DatabaseResult, quiet: boolean) {
+async function applyCopyFlag(result: DatabaseResult, quiet: boolean) {
   if (!result.connectionString) {
     printError("Connection string is unavailable, cannot copy to clipboard.");
-    process.exit(1);
+    return exitWhenFlushed(1);
   }
 
   const copyResult = copyToClipboard(result.connectionString);
   if (!copyResult.success) {
     printError(`Failed to copy connection string: ${copyResult.error}`);
-    process.exit(1);
+    return exitWhenFlushed(1);
   }
 
   if (!quiet) {
@@ -55,11 +59,11 @@ function applyCopyFlag(result: DatabaseResult, quiet: boolean) {
   }
 }
 
-function applyOpenFlag(result: DatabaseResult, quiet: boolean) {
+async function applyOpenFlag(result: DatabaseResult, quiet: boolean) {
   const openResult = openUrlInBrowser(result.claimUrl);
   if (!openResult.success) {
     printError(`Failed to open claim URL: ${openResult.error}`);
-    process.exit(1);
+    return exitWhenFlushed(1);
   }
 
   if (!quiet) {
@@ -72,10 +76,13 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   const CLI_NAME = getCommandName();
   const ttlMs = input.ttl;
 
-  const interactiveMode = input.interactive && !input.quiet;
-  // Reject a piped prompt before geolocation or any service requests.
-  if (input.json && interactiveMode && !process.stdin.isTTY) {
-    throw interactiveNeedsTtyError();
+  // JSON keeps stdout available for a pipe. Its prompt goes to stderr.
+  const promptOutput = input.json ? process.stderr : process.stdout;
+  if (input.interactive && (!process.stdin.isTTY || isPlainOutput(promptOutput))) {
+    const error = interactiveNeedsTtyError(input.json);
+    if (input.json) throw error;
+    console.error(error.message);
+    return exitWhenFlushed(1);
   }
 
   let userAgent: string | undefined = input.userAgent;
@@ -119,14 +126,14 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   const envEnabled =
     typeof envPath === "string" && envPath.trim().length > 0;
 
-  if (input.json || envEnabled || input.quiet) {
-    if (interactiveMode) {
+  const plain = isPlainOutput();
+  if (input.json || envEnabled || input.quiet || plain) {
+    if (input.interactive && !input.quiet) {
       await ensureOnline({ json: input.json });
       const regions = await fetchRegions();
 
-      const promptOutput = input.json ? process.stderr : process.stdout;
       const selectedRegion = await select({
-        output: promptOutput,
+        ...terminalOptions(promptOutput),
         message: "Choose a region:",
         options: regions.map((r) => ({
           value: r.id,
@@ -197,15 +204,16 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         return exitWhenFlushed(1);
       }
       if (!result.connectionString) return exitWhenFlushed(1);
-      return;
+      return flushOutput();
     }
 
     if (!created.success) {
       printError(created.message);
-      process.exit(1);
+      return exitWhenFlushed(1);
     }
 
-    const result = withOutputMode(created, input.quiet ? "quiet" : "env");
+    const mode = input.quiet ? "quiet" : envEnabled ? "env" : "default";
+    const result = withOutputMode(created, mode);
 
     if (envEnabled) {
       const writeResult = writeEnvFile(envPath!, result.connectionString, result.claimUrl);
@@ -242,17 +250,19 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     if (input.quiet) {
       console.log(result.connectionString ?? "");
       printClaimReminder(result, "stderr");
+    } else if (!envEnabled) {
+      printPlainDatabaseResult(result, ttlMs);
     }
 
     if (input.copy) {
-      applyCopyFlag(result, input.quiet);
+      await applyCopyFlag(result, input.quiet);
     }
 
     if (input.open) {
-      applyOpenFlag(result, input.quiet);
+      await applyOpenFlag(result, input.quiet);
     }
 
-    return;
+    return flushOutput();
   }
 
   await ensureOnline();
@@ -263,6 +273,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     const regions = await fetchRegions();
 
     const selectedRegion = await select({
+      ...terminalOptions(),
       message: "Choose a region:",
       options: regions.map((r) => ({ value: r.id, label: r.name || r.id })),
       initialValue:
@@ -314,11 +325,11 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   printDatabaseResult(result);
 
   if (input.copy) {
-    applyCopyFlag(result, false);
+    await applyCopyFlag(result, false);
   }
 
   if (input.open) {
-    applyOpenFlag(result, false);
+    await applyOpenFlag(result, false);
   }
 
   showOutro();

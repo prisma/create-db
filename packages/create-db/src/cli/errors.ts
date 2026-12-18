@@ -90,10 +90,12 @@ export function serviceUnreachableError(): CliError {
   );
 }
 
-export function interactiveNeedsTtyError(): CliError {
+export function interactiveNeedsTtyError(json = true): CliError {
   return new CliError(
     "interactive_needs_tty",
-    "--interactive needs a terminal to choose a region, and none is attached.",
+    json
+      ? "--interactive needs a terminal to choose a region, and none is attached."
+      : "--interactive needs a terminal. Pass --region <id> instead (see `create-db regions`)",
     { hint: HINTS.interactive_needs_tty }
   );
 }

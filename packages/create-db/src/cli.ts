@@ -2,6 +2,7 @@ import fs from "fs";
 import { CliValidationError, type TrpcCliRunParams } from "trpc-cli";
 
 import { createDbCli } from "./index.js";
+import { isPlainOutput } from "./utils/agent-env.js";
 import {
   argumentErrorToJson,
   toCliJsonError,
@@ -91,7 +92,11 @@ function jsonCliErrors(): TrpcCliRunParams {
 
 // Subcommands take their error output and exit from buildProgram's params,
 // the root command from run's, so both get the same ones.
-const runParams = requestsJson(process.argv.slice(2)) ? jsonCliErrors() : undefined;
+const runParams: TrpcCliRunParams = requestsJson(process.argv.slice(2))
+  ? jsonCliErrors()
+  : {};
+// trpc-cli can prompt for missing arguments when only stdin is a terminal.
+if (isPlainOutput()) runParams.prompts = false;
 const cli = createDbCli();
 const program = cli.buildProgram(runParams) as unknown as CommandLike;
 simplifyHelpFlags(program);
