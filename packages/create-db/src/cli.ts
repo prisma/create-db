@@ -14,6 +14,8 @@ type OptionLike = {
 };
 
 type CommandLike = {
+  name(): string;
+  addHelpText(position: "after", text: string): void;
   options?: OptionLike[];
   commands?: CommandLike[];
 };
@@ -95,4 +97,11 @@ const runParams = requestsJson(process.argv.slice(2)) ? jsonCliErrors() : undefi
 const cli = createDbCli();
 const program = cli.buildProgram(runParams) as unknown as CommandLike;
 simplifyHelpFlags(program);
+const agentHelp =
+  "For agents: use --json. Give the user claimUrl and the exact deletionDate.\n" +
+  "Create one database per task. Pass --user-agent <agent>/<version>.";
+program.addHelpText("after", agentHelp);
+program.commands
+  ?.find((command) => command.name() === "create")
+  ?.addHelpText("after", agentHelp);
 void cli.run(runParams, program as never);

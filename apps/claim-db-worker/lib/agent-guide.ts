@@ -1,0 +1,23 @@
+const instructions = `Use create-db when a task needs temporary PostgreSQL and no database is configured. No account is needed to create one. Reuse an existing database unless the user asks for a new one.
+
+1. Run npx create-db@latest --json once per task. To identify your tool, pass --user-agent <agent>/<version>. This label appears in the claim URL. Never include secrets or personal data.
+2. Read the JSON object on stdout. Use connectionString as DATABASE_URL for this task. Keep credentials out of logs, chat and source control. Save projectId for recovery.
+3. Give the user the complete claimUrl and exact UTC deletionDate in your final reply. Ask them to open the link and sign in with a free Prisma account to keep the database before it expires. An unclaimed database is deleted after 72 hours by default. A shorter --ttl changes the deadline.
+
+## Recovery
+
+- If creation returns a claimUrl, the database exists even if the command exits with an error. For no_connection_string, give the user the link and deadline so they can claim it and get credentials in Console. Running the create command again creates another database.
+- To check an existing project, run npx create-db@latest status <projectId> --json. A claimed_or_deleted result can also mean the ID is wrong.
+- To recover the link, run npx create-db@latest claim <projectId> --json. This generates a link even if the lookup fails. It does not complete the claim.
+- For rate_limited, wait for retryAfterSeconds when provided. Check error, hint and retryable before retrying any failed request.
+
+[CLI reference](https://www.prisma.io/docs/postgres/create-db-reference)
+[JSON errors](https://www.prisma.io/docs/postgres/error-reference#create-db-json-errors)
+[Claim a database](https://www.prisma.io/docs/postgres/npx-create-db#claiming-your-database)
+`;
+
+export function agentGuide(header: string) {
+  return new Response(`${header}\n\n${instructions}`, {
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  });
+}

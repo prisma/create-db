@@ -85,8 +85,8 @@ export const CreateFlags = z.object({
   userAgent: z
     .string()
     .optional()
-    .describe("Custom user agent string (e.g. 'test/test')")
-    .meta({ alias: "u", hidden: true }),
+    .describe("Agent name/version for attribution (visible in the claim URL)")
+    .meta({ alias: "u" }),
 });
 
 /** Inferred type from CreateFlags schema. */
