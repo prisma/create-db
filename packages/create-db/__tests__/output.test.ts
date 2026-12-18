@@ -398,6 +398,29 @@ describe("formatDeletionDate", () => {
 });
 
 describe("formatJsonResult", () => {
+  it("gives agents a private claim reminder without database credentials", () => {
+    const json = formatJsonResult({
+      ...sampleResult,
+      connectionString: "postgresql://user:test-password@host:5432/postgres",
+      deletionDate: "2026-12-18T14:01:17.321Z",
+    });
+    expect(json.connectionString).toContain("test-password");
+    expect(json.userMessage).not.toContain("test-password");
+    expect(json.nextStep).toContain("userMessage word for word");
+    for (const step of [json.nextStep, json.finalStep]) {
+      expect(step).toContain("Do not paste the connection string or password");
+      expect(step).toContain(json.deletionDate);
+      expect(step.endsWith(json.claimUrl)).toBe(true);
+      expect(step).not.toContain("test-password");
+      expect(step).toContain("private");
+    }
+    expect(json.finalStep).toContain("exact UTC deletion time");
+    expect(json.finalStep.split("\n").slice(1)).toEqual([
+      `Claim this database for free with a Prisma account before ${json.deletionDate} or it will be deleted.`,
+      json.claimUrl,
+    ]);
+  });
+
   it("keeps every result field and adds a nextStep with the claim URL and deletion time", () => {
     const json = formatJsonResult(sampleResult);
     expect(json).toMatchObject(sampleResult);
