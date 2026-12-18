@@ -151,7 +151,7 @@ export function formatUserMessage(result: DatabaseResult) {
  * @returns The instruction, ending with the claim URL
  */
 export function formatFinalStep(result: DatabaseResult) {
-  return `When your task is done, show the user this claim URL again in your final message, even if you showed it before. Unclaimed, the database is deleted at ${result.deletionDate}. Claim URL: ${result.claimUrl}`;
+  return `When your task is done, repeat the claim URL and exact UTC deletion time in your private final message. Do not paste the connection string or password into chat. Include both lines exactly.\nClaim this database for free with a Prisma account before ${result.deletionDate} or it will be deleted.\n${result.claimUrl}`;
 }
 
 /**
@@ -168,7 +168,7 @@ export function formatJsonResult(result: DatabaseResult) {
   return {
     ...result,
     userMessage: formatUserMessage(result),
-    nextStep: `Show the user userMessage, word for word, in your reply. The database is deleted at ${result.deletionDate} unless the user claims it, which keeps it for free. If an app you deploy or share uses this database, the user must claim it before then or the app stops working. Give the user this claim URL: ${result.claimUrl}`,
+    nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
     finalStep: formatFinalStep(result),
   };
 }
