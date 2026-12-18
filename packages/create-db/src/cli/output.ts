@@ -1,56 +1,76 @@
 import { intro, outro, cancel, log, spinner as clackSpinner } from "@clack/prompts";
 import { spawnSync } from "child_process";
 import fs from "fs";
+import { Writable } from "node:stream";
 import path from "path";
 import pc from "picocolors";
 import terminalLink from "terminal-link";
 
 import type { DatabaseResult } from "../types.js";
 import { setClaimUrlParam } from "../core/claim-url.js";
+import { isPlainOutput } from "../utils/agent-env.js";
+import { MAX_TTL_MS } from "../utils/ttl.js";
 
 type OperationResult = { success: true } | { success: false; error: string };
 
-/**
- * Exit once stdout and stderr have flushed, so JSON written to a pipe isn't
- * cut off. trpc-cli exits with 0 after the handler returns, so setting
- * `process.exitCode` and returning would lose the failure code.
- */
-export async function exitWhenFlushed(code: number): Promise<never> {
+/** Drain both streams before trpc-cli exits when the command returns. */
+export async function flushOutput(): Promise<void> {
   await Promise.all(
     [process.stdout, process.stderr].map(
       (stream) => new Promise<void>((resolve) => stream.write("", () => resolve()))
     )
   );
+}
+
+/** trpc-cli exits with 0 on return, so failures must exit explicitly. */
+export async function exitWhenFlushed(code: number): Promise<never> {
+  await flushOutput();
   process.exit(code);
+}
+
+/**
+ * Early versions of Node's styleText ignore NO_COLOR and some clack labels
+ * arrive pre-styled. Strip only text styles, preserving picker controls.
+ */
+export function terminalOptions(output: NodeJS.WriteStream = process.stdout) {
+  if (!process.env.NO_COLOR) return { output };
+
+  const unstyled = new Writable({
+    write(chunk, _encoding, done) {
+      output.write(chunk.toString().replace(/\x1b\[[\d;]*m/g, ""));
+      done();
+    },
+  });
+  return { output: Object.assign(unstyled, { columns: output.columns, rows: output.rows }) };
 }
 
 /** Display the CLI intro message. */
 export function showIntro() {
-  intro(pc.bold(pc.cyan("🚀 Creating a Prisma Postgres database")));
+  intro(pc.bold(pc.cyan("🚀 Creating a Prisma Postgres database")), terminalOptions());
 }
 
 /** Display the CLI outro message. */
 export function showOutro() {
-  outro(pc.dim("Done!"));
+  outro(pc.dim("Done!"), terminalOptions());
 }
 
 /** Display a cancellation message. */
 export function showCancelled(output: NodeJS.WriteStream = process.stdout) {
-  cancel(pc.red("Operation cancelled."), { output });
+  cancel(pc.red("Operation cancelled."), terminalOptions(output));
 }
 
 /**
- * Create a spinner for database creation progress. When stdout isn't a
- * terminal (an agent, a pipe, a CI log), print plain step lines instead:
- * clack's spinner animates regardless and fills the output with frames.
+ * Create a spinner for terminal output. Use static steps under NO_COLOR
+ * so the spinner doesn't add cursor escapes to an unstyled result.
  * @returns An object with start, success, and error methods
  */
 export function createSpinner() {
-  if (!process.stdout.isTTY) {
+  if (!process.stdout.isTTY || process.env.NO_COLOR) {
+    const opts = terminalOptions();
     return {
-      start: (region: string) => log.step(`Creating database in ${pc.cyan(region)}...`),
-      success: () => log.success(pc.green("Database created successfully!")),
-      error: (message: string) => log.error(pc.red(`Error: ${message}`)),
+      start: (region: string) => log.step(`Creating database in ${pc.cyan(region)}...`, opts),
+      success: () => log.success(pc.green("Database created successfully!"), opts),
+      error: (message: string) => log.error(pc.red(`Error: ${message}`), opts),
     };
   }
 
@@ -60,6 +80,15 @@ export function createSpinner() {
     success: () => s.stop(pc.green("Database created successfully!")),
     error: (message: string) => s.stop(pc.red(`Error: ${message}`)),
   };
+}
+
+/** Print the same tagged URLs as the terminal, one fact per line. */
+export function printPlainDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
+  const minutes = ttlMs / 60_000;
+  const duration = minutes < 60 ? `${minutes} min` : `${minutes / 60} h`;
+  console.log(`Connection string: ${result.connectionString ?? "unavailable"}`);
+  console.log(`Claim URL (give this to the user to keep the database): ${result.claimUrl}`);
+  console.log(`Deleted at: ${result.deletionDate} (in ${duration}) unless claimed`);
 }
 
 /**
@@ -79,36 +108,39 @@ export function formatDeletionDate(deletionDate: string) {
  * @param result - The successful database creation result
  */
 export function printDatabaseResult(result: DatabaseResult) {
+  const opts = terminalOptions();
   const expiryFormatted = formatDeletionDate(result.deletionDate);
-  const clickableUrl = terminalLink(result.claimUrl, result.claimUrl, {
-    fallback: false,
-  });
+  const clickableUrl = process.env.NO_COLOR
+    ? result.claimUrl
+    : terminalLink(result.claimUrl, result.claimUrl, { fallback: false });
 
-  log.message("");
-  log.info(pc.bold("Database Connection"));
-  log.message("");
+  log.message("", opts);
+  log.info(pc.bold("Database Connection"), opts);
+  log.message("", opts);
 
   if (result.connectionString) {
-    log.message(pc.cyan("  Connection String:"));
-    log.message("  " + pc.yellow(result.connectionString));
-    log.message("");
+    log.message(pc.cyan("  Connection String:"), opts);
+    log.message("  " + pc.yellow(result.connectionString), opts);
+    log.message("", opts);
   } else {
-    log.warning(pc.yellow("  Connection details are not available."));
-    log.message("");
+    log.warning(pc.yellow("  Connection details are not available."), opts);
+    log.message("", opts);
   }
 
-  log.success(pc.bold("Claim Your Database"));
-  log.message(pc.cyan("  Keep your database for free:"));
-  log.message("  " + pc.yellow(clickableUrl));
+  log.success(pc.bold("Claim Your Database"), opts);
+  log.message(pc.cyan("  Keep your database for free:"), opts);
+  log.message("  " + pc.yellow(clickableUrl), opts);
   log.message(
     pc.italic(
       pc.dim(`  Database will be deleted on ${expiryFormatted} if not claimed.`)
-    )
+    ),
+    opts
   );
   log.message(
     pc.italic(
       pc.dim("  Deploying or sharing an app with it? Claim it first: an unclaimed database is deleted and the app stops working.")
-    )
+    ),
+    opts
   );
 }
 
@@ -204,7 +236,7 @@ export function printJson(data: unknown) {
  * @param message - Error message to display
  */
 export function printError(message: string) {
-  console.error(pc.red(message));
+  console.error(isPlainOutput() ? message : pc.red(message));
 }
 
 /**
@@ -212,7 +244,7 @@ export function printError(message: string) {
  * @param message - Success message to display
  */
 export function printSuccess(message: string) {
-  console.log(pc.green(message));
+  console.log(isPlainOutput() ? message : pc.green(message));
 }
 
 /**

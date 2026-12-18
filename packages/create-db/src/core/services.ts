@@ -1,7 +1,9 @@
 import dotenv from "dotenv";
 import pc from "picocolors";
 import { CliError, serviceUnreachableError } from "../cli/errors.js";
+import { exitWhenFlushed } from "../cli/output.js";
 import { sendAnalytics, flushAnalytics } from "../utils/analytics.js";
+import { isPlainOutput } from "../utils/agent-env.js";
 import { createDatabaseCore } from "./database.js";
 import { checkOnline, getRegions, validateRegion } from "./regions.js";
 
@@ -44,6 +46,11 @@ export async function ensureOnline(options: { json?: boolean } = {}) {
   } catch {
     await flushAnalytics();
     if (options.json) throw serviceUnreachableError();
+    if (isPlainOutput()) {
+      const error = serviceUnreachableError();
+      console.error(`${error.message}\n${error.hint}`);
+      return exitWhenFlushed(1);
+    }
     console.error(
       pc.bold(pc.red("\n✖ Error: Cannot reach Prisma Postgres API server.\n"))
     );
@@ -52,7 +59,7 @@ export async function ensureOnline(options: { json?: boolean } = {}) {
         `Check your internet connection or visit ${pc.green("https://www.prisma-status.com/")}\n`
       )
     );
-    process.exit(1);
+    return exitWhenFlushed(1);
   }
 }
 
