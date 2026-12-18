@@ -41,6 +41,8 @@ let serviceUrl: string;
 let analytics: AnalyticsEvent[] = [];
 let workDir: string;
 let returnConnectionString = true;
+let healthStatus = 200;
+let createRequests = 0;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -52,7 +54,7 @@ beforeAll(async () => {
         res.end(JSON.stringify(data));
       };
 
-      if (req.url === "/health") return json(200, { status: "ok" });
+      if (req.url === "/health") return json(healthStatus, {});
       if (req.url === "/regions") {
         return json(200, [
           {
@@ -67,6 +69,7 @@ beforeAll(async () => {
         return json(202, { status: "queued" });
       }
       if (req.url === "/create" && req.method === "POST") {
+        createRequests++;
         return json(201, {
           data: {
             id: PROJECT_ID,
@@ -98,6 +101,8 @@ afterAll(async () => {
 beforeEach(() => {
   analytics = [];
   returnConnectionString = true;
+  healthStatus = 200;
+  createRequests = 0;
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-local-"));
 });
 
@@ -135,6 +140,34 @@ function terminalEnv() {
   `);
   return { NODE_OPTIONS: `--require="${shim}"` };
 }
+
+describe("service errors", () => {
+  it.each([false, true])(
+    "flushes the offline message to a slow stderr pipe (terminal: %s)",
+    async (terminal) => {
+      healthStatus = 503;
+      const shim = path.join(workDir, "slow-stderr.cjs");
+      fs.writeFileSync(shim, `
+        const write = process.stderr.write;
+        process.stderr.write = function (...args) {
+          this.write = write;
+          this.cork();
+          setTimeout(() => this.uncork(), 60);
+          return this.write(...args);
+        };
+      `);
+      const options = terminal ? terminalEnv().NODE_OPTIONS : "";
+      const result = await runCli(["--region", "us-east-1"], {
+        NODE_OPTIONS: `${options} --require="${shim}"`,
+      });
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("Cannot reach");
+      expect(result.stderr).toContain("https://www.prisma-status.com/");
+      expect(createRequests).toBe(0);
+    }
+  );
+});
 
 describe("claim link handoff", () => {
   it.each([{ flags: [] }, { flags: ["--env", ".env.local"] }])(
