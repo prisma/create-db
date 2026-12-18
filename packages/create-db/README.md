@@ -233,10 +233,14 @@ import { create } from "create-db";
 
 const result = await create({ region: "us-east-1" });
 
-if (!result.success) throw new Error(result.error);
+if (!result.success) {
+  throw new Error([result.error, result.message].filter(Boolean).join(": "));
+}
 
 const { connectionString, claimUrl, deletionDate } = result;
 ```
+
+Handle errors privately. Keep raw service responses out of logs.
 
 Give the database owner the `claimUrl` and `deletionDate` privately. Pass `connectionString` to your database client without logging it. If it’s null, the owner can claim the database and get credentials from Prisma Console.
 
@@ -274,7 +278,7 @@ if (isDatabaseSuccess(result)) {
 
 if (isDatabaseError(result)) {
   // result is DatabaseError
-  console.error(result.error);
+  throw new Error([result.error, result.message].filter(Boolean).join(": "));
 }
 ```
 
