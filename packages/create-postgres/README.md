@@ -53,7 +53,19 @@ npx create-postgres regions
 
 ## Use with coding agents
 
-Run `npx create-postgres@latest --json`, give the user `claimUrl` and `deletionDate` from the output, and create one database per task. See [Use with coding agents](https://github.com/prisma/create-db/tree/main/packages/create-db#use-with-coding-agents) in the create-db README.
+If your app needs a new database, paste this into a private chat with your coding agent.
+
+```text
+Run npx create-postgres@latest --json once to create a temporary Postgres database for this app.
+Reuse this database. Running the command again creates a different one.
+Show me the claim URL and exact deletion time it prints.
+Remind me to claim it with a free Prisma account before I share or deploy the app.
+Keep the connection string and raw JSON out of chat and logs.
+```
+
+To keep the database, open the link and claim it with a free Prisma account before the deadline. If you plan to share or deploy the app, claim the database first.
+
+Agents should include the full `claimUrl` and exact UTC `deletionDate` in the private reply and reuse the same database throughout the task. See [Use with coding agents](https://github.com/prisma/create-db/tree/main/packages/create-db#use-with-coding-agents) in the create-db README.
 
 ## Programmatic API
 
@@ -63,16 +75,15 @@ import { create, regions } from "create-postgres";
 // Create a database
 const result = await create({ region: "us-east-1" });
 
-if (result.success) {
-  console.log(`Connection string: ${result.connectionString}`);
-  console.log(`Claim URL: ${result.claimUrl}`);
-} else {
-  console.error(`Error: ${result.message}`);
-}
+if (!result.success) throw new Error(result.error);
+
+const { connectionString, claimUrl, deletionDate } = result;
 
 // List available regions
 const availableRegions = await regions();
 ```
+
+Give the database owner the `claimUrl` and `deletionDate` privately. Pass `connectionString` to your database client without logging it. If it’s null, the owner can claim the database and get credentials from Prisma Console.
 
 ## Aliases
 
