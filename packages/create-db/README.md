@@ -23,8 +23,22 @@ npx create-postgres@latest
 
 ## Use with coding agents
 
+If your app needs a new database, paste this into a private chat with your coding agent.
+
+```text
+Run npx create-db@latest --json once to create a temporary Postgres database for this app.
+Reuse this database. Running the command again creates a different one.
+Show me the claim URL and exact deletion time it prints.
+Remind me to claim it with a free Prisma account before I share or deploy the app.
+Keep the connection string and raw JSON out of chat and logs.
+```
+
+To keep the database, open the link and claim it with a free Prisma account before the deadline. If you plan to share or deploy the app, claim the database first.
+
+### Instructions for agents and scripts
+
 - Run `npx create-db@latest --json` and read the one JSON object on stdout.
-- Give the user `claimUrl` and `deletionDate`: unclaimed, the database is deleted then (or show `userMessage`, which has both).
+- Give the user the full `claimUrl` and exact UTC `deletionDate` in your private final reply. Keep the connection string out of chat and logs.
 - Create one database per task and reuse it; don't run the command again to retry a later step.
 - `--env .env` writes `CLAIM_URL` and `DATABASE_URL`. If `connectionString` is null, the CLI still writes `CLAIM_URL` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
 - `connectionString` (and `DATABASE_URL`) is a Postgres connection string, `postgresql://…`, for Prisma ORM, `psql` or any Postgres driver: the direct endpoint, or the pooled one if the service returns no direct endpoint.
@@ -219,14 +233,16 @@ import { create } from "create-db";
 
 const result = await create({ region: "us-east-1" });
 
-if (result.success) {
-  console.log(`Connection string: ${result.connectionString}`);
-  console.log(`Claim URL: ${result.claimUrl}`);
-  console.log(`Expires: ${result.deletionDate}`);
-} else {
-  console.error(`Error: ${result.message}`);
+if (!result.success) {
+  throw new Error([result.error, result.message].filter(Boolean).join(": "));
 }
+
+const { connectionString, claimUrl, deletionDate } = result;
 ```
+
+Handle errors privately. Keep raw service responses out of logs.
+
+Give the database owner the `claimUrl` and `deletionDate` privately. Pass `connectionString` to your database client without logging it. If it’s null, the owner can claim the database and get credentials from Prisma Console.
 
 #### Options
 
@@ -257,12 +273,12 @@ const result = await create();
 
 if (isDatabaseSuccess(result)) {
   // result is DatabaseResult
-  console.log(result.connectionString);
+  const { connectionString, claimUrl, deletionDate } = result;
 }
 
 if (isDatabaseError(result)) {
   // result is DatabaseError
-  console.error(result.message);
+  throw new Error([result.error, result.message].filter(Boolean).join(": "));
 }
 ```
 

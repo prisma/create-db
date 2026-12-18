@@ -89,7 +89,8 @@ export function createDbCli() {
  * ```typescript
  * const result = await create({ region: "us-east-1" });
  * if (result.success) {
- *   console.log(result.connectionString);
+ *   // Keep the connection private. Share the claim details only with the owner.
+ *   const { connectionString, claimUrl, deletionDate } = result;
  * }
  * ```
  */
