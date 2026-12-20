@@ -224,7 +224,7 @@ describe("create --json errors", () => {
     createMode = "server_error";
     const shim = path.join(workDir, "terminal.cjs");
     fs.writeFileSync(shim, `
-      process.stdin.isTTY = true;
+      process.stdin.isTTY = process.stderr.isTTY = true;
       process.stdin.setRawMode = () => process.stdin;
     `);
     const child = runCli(
