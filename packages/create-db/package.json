@@ -29,7 +29,14 @@
     "postgres",
     "cli",
     "database",
-    "temporary"
+    "temporary",
+    "postgresql",
+    "temporary-database",
+    "ai-agent",
+    "coding-agent",
+    "no-signup",
+    "claimable",
+    "prisma-postgres"
   ],
   "license": "ISC",
   "bin": {
