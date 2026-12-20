@@ -1,5 +1,15 @@
 # create-db
 
+## 1.8.0
+
+### Minor Changes
+
+- 8ce37dc: Show optional Prisma skills and app deployment guidance after the claim reminder and in the new `agentGuidance` field on successful JSON creation.
+
+### Patch Changes
+
+- 0b0bfa9: Print the connection string, claim URL and UTC deletion time as plain text when output is redirected, in CI or under a coding agent. Reject `--interactive` before contacting the service when the region picker can't run. Use `--region <id>` to choose a region without a prompt.
+
 ## 1.7.1
 
 ### Patch Changes
