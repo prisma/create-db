@@ -29,6 +29,8 @@ const PROJECT_ID = "proj_local_test";
 const CONNECTION_STRING =
   "postgresql://user:not-a-real-secret@db.example.test:5432/postgres";
 const CLAIM_ORIGIN = "https://claim.example.test";
+const GUIDANCE =
+  "Optional Prisma skills: npx skills add prisma/skills | After claiming, deploy your app to Prisma Compute: https://www.prisma.io/docs/compute";
 const PROMPT_TEXT = "Open the claim page";
 
 type AnalyticsEvent = {
@@ -179,6 +181,12 @@ describe("claim link handoff", () => {
       if (!flags.length) expect(output).toContain("Database created successfully!");
       expect(output).toContain(`${CLAIM_ORIGIN}/claim?projectID=${PROJECT_ID}`);
       expect(output).not.toContain(PROMPT_TEXT);
+      if (flags.length === 0) {
+        expect(output.split(GUIDANCE)).toHaveLength(2);
+        expect(output.indexOf(GUIDANCE)).toBeGreaterThan(output.indexOf(CLAIM_ORIGIN));
+      } else {
+        expect(output).not.toContain("npx skills");
+      }
     }
   );
 
@@ -279,6 +287,8 @@ describe("claim link handoff", () => {
     expect(result.stdout).not.toContain(PROMPT_TEXT);
     const json = JSON.parse(result.stdout);
     expect(json.success).toBe(true);
+    expect(json.agentGuidance).toBe(GUIDANCE);
+    expect(json.nextStep.endsWith(json.claimUrl)).toBe(true);
     expect(json.finalStep.endsWith(json.claimUrl)).toBe(true);
   });
 
@@ -347,6 +357,7 @@ describe("claim link handoff", () => {
     const result = await runCli(["--quiet", "--region", "us-east-1"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe(CONNECTION_STRING);
+    expect(result.stderr).not.toContain("npx skills");
     expect(result.stderr).not.toContain(PROMPT_TEXT);
   });
 });

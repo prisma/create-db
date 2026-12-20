@@ -150,6 +150,7 @@ When using `--json` with `create`, the output includes:
   "region": "us-east-1",
   "name": "2025-12-12T12:00:00.000Z",
   "projectId": "proj_...",
+  "agentGuidance": "Optional Prisma skills: npx skills add prisma/skills | After claiming, deploy your app to Prisma Compute: https://www.prisma.io/docs/compute",
   "userMessage": "Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): https://create-db.prisma.io/claim?projectID=... . Unclaimed, it is deleted on 12/13/2025, 12:00:00 PM UTC. Claim it before you deploy or share an app that uses it.",
   "nextStep": "Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at 2025-12-13T12:00:00.000Z. Send them the full claim URL https://create-db.prisma.io/claim?projectID=...",
   "finalStep": "When your task is done, repeat the claim URL and exact UTC deletion time in your private final message. Do not paste the connection string or password into chat. Include both lines exactly.\nClaim this database for free with a Prisma account before 2025-12-13T12:00:00.000Z or it will be deleted.\nhttps://create-db.prisma.io/claim?projectID=..."
@@ -160,6 +161,7 @@ When using `--json` with `create`, the output includes:
 
 | Field | When to use it |
 |-------|----------------|
+| `agentGuidance` | Optional Prisma skills and app hosting on Prisma Compute. Claim the database before deploying. |
 | `userMessage` | A sentence to show the user as is, with the claim URL and the deletion time. |
 | `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. |
 | `finalStep` | Include the full claim URL and exact UTC deletion time in the private final reply. |
