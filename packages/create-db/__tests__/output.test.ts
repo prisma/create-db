@@ -527,11 +527,12 @@ describe.each([
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     const messages = vi.spyOn(log, "message");
     printDatabaseResult(result);
-    expect(messages.mock.calls.slice(-4).map(([line]) => stripVTControlCharacters(line))).toEqual([
+    expect(messages.mock.calls.slice(-5).map(([line]) => stripVTControlCharacters(line))).toEqual([
       "  Keep your database for free:",
       `  ${result.claimUrl}`,
       `  Database will be deleted on ${deletion} if not claimed.`,
       "  Deploying or sharing an app with it? Claim it first: an unclaimed database is deleted and the app stops working.",
+      formatJsonResult(result).agentGuidance,
     ]);
   });
 

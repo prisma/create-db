@@ -103,6 +103,9 @@ export function formatDeletionDate(deletionDate: string) {
   });
 }
 
+const agentGuidance =
+  "Optional Prisma skills: npx skills add prisma/skills | After claiming, deploy your app to Prisma Compute: https://www.prisma.io/docs/compute";
+
 /**
  * Print formatted database creation result to the console.
  * @param result - The successful database creation result
@@ -142,6 +145,7 @@ export function printDatabaseResult(result: DatabaseResult) {
     ),
     opts
   );
+  if (result.connectionString) log.info(agentGuidance, opts);
 }
 
 /** How the CLI printed its result; recorded on the claim URL as `utm_content`. */
@@ -190,6 +194,7 @@ export function formatFinalStep(result: DatabaseResult) {
  * Build the JSON printed by `--json`: the result plus instructions for the
  * agent or script that ran the command, since the database is deleted unless
  * someone claims it.
+ * - `agentGuidance`: optional skills and app deployment guidance.
  * - `userMessage`: a sentence to show the user as is.
  * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
  * - `finalStep`: what to do at the end of the task: show the claim URL again.
@@ -199,6 +204,7 @@ export function formatFinalStep(result: DatabaseResult) {
 export function formatJsonResult(result: DatabaseResult) {
   return {
     ...result,
+    agentGuidance,
     userMessage: formatUserMessage(result),
     nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
     finalStep: formatFinalStep(result),
