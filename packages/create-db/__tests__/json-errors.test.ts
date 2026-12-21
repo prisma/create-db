@@ -417,6 +417,7 @@ describe("create --json errors", () => {
         "DATABASE_URL=old",
         "API_KEY=keep",
         `CLAIM_URL="${output.claimUrl}"`,
+        `DATABASE_EXPIRES_AT="${output.deletionDate}"`,
       ]);
     }
   );

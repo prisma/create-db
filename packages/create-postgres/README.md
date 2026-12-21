@@ -43,7 +43,7 @@ npx create-postgres regions
 | `--region <region>` | `-r` | AWS region for the database |
 | `--interactive` | `-i` | Interactive mode to select a region |
 | `--json` | `-j` | Output machine-readable JSON |
-| `--env <path>` | `-e` | Write DATABASE_URL and CLAIM_URL to specified .env file |
+| `--env <path>` | `-e` | Write DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to specified .env file |
 | `--ttl <duration>` | `-t` | Custom database TTL (`30m`, `1h` ... `72h`) |
 | `--copy` | `-c` | Copy connection string to clipboard |
 | `--quiet` | `-q` | Output only the connection string (the claim URL goes to stderr) |

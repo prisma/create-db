@@ -6,7 +6,13 @@ import {
   lookupProjectStatus,
   type StatusError,
 } from "../../core/status.js";
-import { exitWhenFlushed, printError, printJson, printSuccess } from "../output.js";
+import {
+  exitWhenFlushed,
+  formatDeletionLine,
+  printError,
+  printJson,
+  printSuccess,
+} from "../output.js";
 
 export const StatusFlags = z.object({
   projectId: z
@@ -39,9 +45,9 @@ export async function failLookup(
 }
 
 /**
- * `create-db status <projectId>`: whether a database can still be claimed.
- * Exits 0 for both states (`unclaimed`, `claimed_or_deleted`) and 1 when the
- * state can't be read.
+ * `create-db status <projectId>`: whether a database can still be claimed,
+ * and when it is deleted if the claim service knows. Exits 0 for both states
+ * (`unclaimed`, `claimed_or_deleted`) and 1 when the state can't be read.
  */
 export async function handleStatus(input: StatusFlagsInput): Promise<void> {
   const projectId = input.projectId.trim();
@@ -51,15 +57,22 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
     return failLookup(lookup, input.json);
   }
 
-  const { state } = lookup.status;
+  const { state, deletionDate } = lookup.status;
   const claimUrl =
     state === "unclaimed" ? projectClaimUrl(claimWorkerUrl, projectId) : undefined;
 
   if (input.json) {
-    printJson({ success: true, projectId, state, ...(claimUrl ? { claimUrl } : {}) });
+    printJson({
+      success: true,
+      projectId,
+      state,
+      ...(claimUrl ? { claimUrl } : {}),
+      ...(deletionDate ? { deletionDate } : {}),
+    });
   } else if (state === "unclaimed") {
     printSuccess(`${projectId} is unclaimed.`);
     console.log(`Claim it for free, no card: ${claimUrl}`);
+    if (deletionDate) console.log(formatDeletionLine(deletionDate));
   } else {
     console.log(
       `${projectId} may already be claimed or expired. If you claimed it, it is in your Prisma Console: https://console.prisma.io`

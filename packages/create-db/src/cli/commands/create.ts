@@ -44,8 +44,16 @@ import {
   writeEnvFile,
   copyToClipboard,
   openUrlInBrowser,
+  type EnvKey,
   type OutputMode,
 } from "../output.js";
+
+/** "A", "A and B", "A, B and C". */
+function listKeys(keys: EnvKey[]): string {
+  return keys.length < 2
+    ? keys.join("")
+    : `${keys.slice(0, -1).join(", ")} and ${keys.at(-1)}`;
+}
 
 /**
  * Run --copy and --open once the database exists. A helper that fails only
@@ -211,7 +219,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
       const result = withOutputMode(created, "json");
       const writeResult = envEnabled
-        ? writeEnvFile(envPath!, result.connectionString, result.claimUrl)
+        ? writeEnvFile(envPath!, result.connectionString, result.claimUrl, result.deletionDate)
         : null;
 
       // Keep the recovery link even if the service omitted the connection
@@ -249,40 +257,45 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     const result = withOutputMode(created, mode);
 
     if (envEnabled) {
-      const writeResult = writeEnvFile(envPath!, result.connectionString, result.claimUrl);
+      const writeResult = writeEnvFile(
+        envPath!,
+        result.connectionString,
+        result.claimUrl,
+        result.deletionDate
+      );
       if (!writeResult.success) {
         if (input.quiet) {
           console.log(result.connectionString ?? "");
-          printClaimReminder(result, "stderr");
+          printClaimReminder(result, "stderr", ttlMs);
         } else {
           console.log(`Connection string: ${result.connectionString ?? ""}`);
-          printClaimReminder(result);
+          printClaimReminder(result, "stdout", ttlMs);
         }
         printError(`Failed to write environment variables to ${envPath}: ${writeResult.error}`);
         return exitWhenFlushed(1);
       }
 
       if (!input.quiet) {
-        const written = writeResult.kept.includes("DATABASE_URL")
-          ? "CLAIM_URL"
-          : "DATABASE_URL and CLAIM_URL";
+        const written = (["DATABASE_URL", "CLAIM_URL", "DATABASE_EXPIRES_AT"] as const).filter(
+          (key) => !writeResult.kept.includes(key)
+        );
         const replacedNote =
           writeResult.replaced.length > 0
-            ? ` (replaced the existing ${writeResult.replaced.join(" and ")})`
+            ? ` (replaced the existing ${listKeys(writeResult.replaced)})`
             : "";
-        printSuccess(`Wrote ${written} to ${envPath}${replacedNote}`);
+        printSuccess(`Wrote ${listKeys(written)} to ${envPath}${replacedNote}`);
         if (writeResult.kept.includes("DATABASE_URL")) {
           printError(
             `No connection string was returned, so the existing DATABASE_URL in ${envPath} was left unchanged.`
           );
         }
-        printClaimReminder(result);
+        printClaimReminder(result, "stdout", ttlMs);
       }
     }
 
     if (input.quiet) {
       console.log(result.connectionString ?? "");
-      printClaimReminder(result, "stderr");
+      printClaimReminder(result, "stderr", ttlMs);
     } else if (!envEnabled) {
       printPlainDatabaseResult(result, ttlMs);
     }
@@ -349,7 +362,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   const result = withOutputMode(created, "default");
 
   spinner.success();
-  printDatabaseResult(result);
+  printDatabaseResult(result, ttlMs);
 
   await applyCopyAndOpen(input, result, "default");
 

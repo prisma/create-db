@@ -40,6 +40,7 @@ export interface DatabaseResult {
   success: true;
   connectionString: string | null;
   claimUrl: string;
+  /** When the database is deleted unless claimed: ISO 8601 UTC to the second, e.g. `2026-10-30T12:48:58Z`. */
   deletionDate: string;
   region: string;
   name: string;
@@ -125,6 +126,11 @@ export interface ApiResponse {
   data?: ApiResponseData;
   databases?: DatabaseRecord[];
   id?: string;
+  /**
+   * When the service deletes the database unless it is claimed, ISO 8601 UTC
+   * such as `2026-10-30T12:48:58Z`. Absent from older services.
+   */
+  deletionDate?: string;
   error?: ApiErrorInfo;
 }
 

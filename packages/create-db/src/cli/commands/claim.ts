@@ -5,6 +5,7 @@ import { getClaimWorkerUrl } from "../../core/services.js";
 import { projectClaimUrl, lookupProjectStatus } from "../../core/status.js";
 import {
   exitWhenFlushed,
+  formatDeletionLine,
   openUrlInBrowser,
   printError,
   printJson,
@@ -35,7 +36,8 @@ export type ClaimFlagsInput = z.infer<typeof ClaimFlags>;
 
 /**
  * `create-db claim <projectId>`: prints (or opens) the claim URL of a
- * database, with its state when the check works. The link is given in every
+ * database, with its state when the check works and its deletion time when
+ * the claim service knows it. The link is given in every
  * state, as the claim page handles each: for `claimed_or_deleted` it offers
  * sign-in, which opens a database that is the visitor's and offers a new one
  * for a deleted one. An invalid id or worker URL exits 1 without
@@ -53,6 +55,7 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
     return failLookup(lookup, input.json);
   }
   const state = lookup.success ? lookup.status.state : undefined;
+  const deletionDate = lookup.success ? lookup.status.deletionDate : undefined;
 
   // Only a checked project id reaches the URL and the browser.
   const claimUrl = projectClaimUrl(claimWorkerUrl, projectId);
@@ -72,6 +75,7 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
       projectId,
       claimUrl,
       ...(state ? { state } : {}),
+      ...(deletionDate ? { deletionDate } : {}),
       ...(input.open ? { opened } : {}),
     });
     return exitWhenFlushed(0);
@@ -86,5 +90,6 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
     printSuccess("Opened the claim page in your browser.");
   }
   console.log(`Claim URL: ${claimUrl}`);
+  if (deletionDate) console.log(formatDeletionLine(deletionDate));
   return exitWhenFlushed(0);
 }

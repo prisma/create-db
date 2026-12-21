@@ -61,7 +61,7 @@ export const CreateFlags = z.object({
   env: z
     .string()
     .optional()
-    .describe("Write DATABASE_URL and CLAIM_URL to the specified .env file")
+    .describe("Write DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to the specified .env file")
     .meta({ alias: "e" }),
   ttl: TtlFlag,
   copy: z
