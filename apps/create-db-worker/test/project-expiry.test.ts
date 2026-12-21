@@ -36,6 +36,20 @@ describe('withDeletionDate', () => {
 		});
 	});
 
+	it('changes no other byte of the answer', () => {
+		// Serialising it again would round the number and drop the spacing.
+		const text = '{ "data": {"id":"proj_1","size":12345678901234567890, "note":"a } in text"} }\n';
+		expect(withDeletionDate(text, deleteAt)).toBe(
+			'{ "data": {"id":"proj_1","size":12345678901234567890, "note":"a } in text"} ,"deletionDate":"2026-10-30T12:48:58Z"}\n',
+		);
+	});
+
+	it('wins over a deletion time the answer already had', () => {
+		expect(JSON.parse(withDeletionDate('{"id":"proj_1","deletionDate":"1999-01-01T00:00:00Z"}', deleteAt)).deletionDate).toBe(
+			'2026-10-30T12:48:58Z',
+		);
+	});
+
 	it('leaves an answer without a project as it is', () => {
 		for (const text of ['', 'not json', 'null', '[]', '42', '{"error":{"message":"no"}}', '{"data":{"id":""}}', '{"id":7}']) {
 			expect(withDeletionDate(text, deleteAt)).toBe(text);

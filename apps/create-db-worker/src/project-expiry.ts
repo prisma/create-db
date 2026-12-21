@@ -8,7 +8,8 @@ export function toDeletionDate(deleteAt: number): string {
 /**
  * Adds the deletion time to a project creation response, next to what the
  * Management API returned. A body without a project (an error, or not JSON) is
- * returned unchanged.
+ * returned unchanged. The time is put into the text as the last member, so
+ * every byte the Management API sent stays as it was.
  */
 export function withDeletionDate(prismaText: string, deleteAt: number): string {
 	try {
@@ -20,7 +21,10 @@ export function withDeletionDate(prismaText: string, deleteAt: number): string {
 		if (typeof projectID !== 'string' || !projectID) {
 			return prismaText;
 		}
-		return JSON.stringify({ ...body, deletionDate: toDeletionDate(deleteAt) });
+		// The body is an object with a project in it, so its last brace closes
+		// it and a member comes before that brace.
+		const end = prismaText.lastIndexOf('}');
+		return `${prismaText.slice(0, end)},"deletionDate":${JSON.stringify(toDeletionDate(deleteAt))}${prismaText.slice(end)}`;
 	} catch {
 		return prismaText;
 	}
