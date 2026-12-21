@@ -428,6 +428,17 @@ describe("formatJsonResult", () => {
     expect(json.nextStep).toContain(sampleResult.deletionDate);
     expect(json.nextStep.endsWith(sampleResult.claimUrl)).toBe(true);
   });
+
+  it("lists warnings only when there are some, and keeps finalStep last", () => {
+    expect(formatJsonResult(sampleResult)).not.toHaveProperty("warnings");
+    expect(formatJsonResult(sampleResult, [])).not.toHaveProperty("warnings");
+
+    const warnings = [{ code: "browser_open_failed" as const, message: "Could not open." }];
+    const json = formatJsonResult(sampleResult, warnings);
+    expect(json.warnings).toEqual(warnings);
+    expect(json).toMatchObject(sampleResult);
+    expect(Object.keys(json).at(-1)).toBe("finalStep");
+  });
 });
 
 describe("formatFinalStep", () => {

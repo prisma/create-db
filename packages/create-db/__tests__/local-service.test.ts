@@ -11,6 +11,7 @@ import { execa } from "execa";
 import { fileURLToPath } from "url";
 import http from "http";
 import type { AddressInfo } from "net";
+import { stripVTControlCharacters } from "node:util";
 import path from "path";
 import fs from "fs";
 import os from "os";
@@ -44,6 +45,7 @@ let analytics: AnalyticsEvent[] = [];
 let workDir: string;
 let returnConnectionString = true;
 let healthStatus = 200;
+let createFails = false;
 let createRequests = 0;
 
 beforeAll(async () => {
@@ -72,6 +74,7 @@ beforeAll(async () => {
       }
       if (req.url === "/create" && req.method === "POST") {
         createRequests++;
+        if (createFails) return json(500, { error: { message: "Internal error", status: 500 } });
         return json(201, {
           data: {
             id: PROJECT_ID,
@@ -104,6 +107,7 @@ beforeEach(() => {
   analytics = [];
   returnConnectionString = true;
   healthStatus = 200;
+  createFails = false;
   createRequests = 0;
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-local-"));
 });
@@ -141,6 +145,73 @@ function terminalEnv() {
     process.stdout.getColorDepth = require("node:tty").WriteStream.prototype.getColorDepth;
   `);
   return { NODE_OPTIONS: `--require="${shim}"` };
+}
+
+const HELPER_OUTPUT = "raw-helper-output";
+
+type Helper = "copy" | "open";
+type HelperCall = {
+  kind: Helper;
+  args: string[];
+  input?: string;
+  timeout?: number;
+  killSignal?: string;
+  stdio?: string | string[];
+};
+
+/**
+ * Replace the clipboard and browser helpers inside the CLI process, so these
+ * tests behave the same on every OS and never touch the real clipboard or
+ * browser. Every call is recorded; `fail` names the helpers that fail.
+ */
+function helperEnv(fail: Helper[] = [], terminal = false) {
+  const shim = path.join(workDir, "helpers.cjs");
+  fs.writeFileSync(shim, `
+    const fs = require("node:fs");
+    require("node:child_process").spawnSync = (command, args, options = {}) => {
+      const kind = options.input === undefined ? "open" : "copy";
+      fs.appendFileSync(
+        ${JSON.stringify(path.join(workDir, "helpers.log"))},
+        JSON.stringify({
+          kind, args, input: options.input, timeout: options.timeout,
+          killSignal: options.killSignal, stdio: options.stdio,
+        }) + "\\n"
+      );
+      if (!${JSON.stringify(fail)}.includes(kind)) return { status: 0, stderr: "" };
+      return kind === "copy"
+        ? { status: 1, stderr: ${JSON.stringify(HELPER_OUTPUT)} }
+        : { status: null, error: new Error(${JSON.stringify(HELPER_OUTPUT)}) };
+    };
+    require("node:module").syncBuiltinESMExports();
+  `);
+  const options = terminal ? `${terminalEnv().NODE_OPTIONS} ` : "";
+  return { NODE_OPTIONS: `${options}--require="${shim}"` };
+}
+
+function helperCalls(): HelperCall[] {
+  const log = path.join(workDir, "helpers.log");
+  if (!fs.existsSync(log)) return [];
+  return fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+}
+
+/**
+ * Put real helper programs first on PATH, under every name the CLI tries on
+ * Linux and macOS, to test what the CLI does while a helper is still running.
+ * The clipboard helper saves what it was given to `clipboard.txt`.
+ * @param copy - Shell lines the clipboard helper runs after reading its input
+ * @param open - Shell lines the browser helper runs
+ */
+function helperPath({ copy = "", open = "" }) {
+  const bin = path.join(workDir, "bin");
+  fs.mkdirSync(bin);
+  const clipboard = path.join(workDir, "clipboard.txt");
+  const write = (name: string, body: string) =>
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  for (const name of ["wl-copy", "xclip", "xsel", "pbcopy"]) {
+    write(name, `cat > "${clipboard}"\n${copy}`);
+  }
+  for (const name of ["xdg-open", "open"]) write(name, open);
+  return { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` };
 }
 
 describe("service errors", () => {
@@ -436,4 +507,322 @@ describe("the create_db:database_created event", () => {
       expect(body).not.toContain(CLAIM_ORIGIN);
     }
   });
+});
+
+// An agent retries on a non-zero exit, and every retry creates another
+// database. Once the database exists, --copy and --open can only warn.
+describe("--copy and --open after the database is created", () => {
+  const CLAIM_URL = `${CLAIM_ORIGIN}/claim?projectID=${PROJECT_ID}`;
+  const COPY_FAILED =
+    "Could not copy the connection string to the clipboard. The database was created; use";
+  const OPEN_FAILED =
+    "Could not open the claim URL in the browser. The database was created; open";
+  const COPY_WARNING = `Warning: ${COPY_FAILED} the connection string printed above.`;
+  const OPEN_WARNING = `Warning: ${OPEN_FAILED} the claim URL printed above.`;
+
+  it("copies and opens when the helpers work", async () => {
+    const result = await runCli(["--copy", "--open", "--region", "us-east-1"], helperEnv());
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain(`Connection string: ${CONNECTION_STRING}`);
+    expect(result.stdout).toContain("Copied connection string to clipboard");
+    expect(result.stdout).toContain("Opened claim URL in browser");
+    const [copy, open] = helperCalls();
+    expect(copy).toMatchObject({ kind: "copy", input: CONNECTION_STRING });
+    expect(open!.args.at(-1)).toContain(CLAIM_URL);
+    expect(createRequests).toBe(1);
+  });
+
+  it.each([
+    { flag: "--copy", fail: "copy", warning: COPY_WARNING },
+    { flag: "--open", fail: "open", warning: OPEN_WARNING },
+  ] as const)("exits 0 with one warning line when $flag fails", async ({ flag, fail, warning }) => {
+    const result = await runCli([flag, "--region", "us-east-1"], helperEnv([fail]));
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.split("\n")).toHaveLength(3);
+    expect(result.stdout).toContain(`Connection string: ${CONNECTION_STRING}`);
+    expect(result.stdout).toContain(`Claim URL (give this to the user to keep the database): ${CLAIM_URL}`);
+    expect(result.stdout).toContain("Deleted at: ");
+    expect(result.stderr).toBe(warning);
+    expect(helperCalls().length).toBeGreaterThan(0);
+    expect(createRequests).toBe(1);
+  });
+
+  it("still opens the claim URL when the clipboard fails", async () => {
+    const result = await runCli(
+      ["--copy", "--open", "--region", "us-east-1"],
+      helperEnv(["copy"])
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe(COPY_WARNING);
+    expect(result.stdout).toContain("Opened claim URL in browser");
+    expect(result.stdout).not.toContain("Copied connection string");
+    expect(helperCalls().some((call) => call.kind === "open")).toBe(true);
+    expect(createRequests).toBe(1);
+  });
+
+  it.each([{}, { NO_COLOR: "1" }])(
+    "keeps the terminal result and finishes when both fail (%j)",
+    async (env) => {
+      const result = await runCli(
+        ["--copy", "--open", "--region", "us-east-1"],
+        { ...helperEnv(["copy", "open"], true), ...env }
+      );
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("Database created successfully!");
+      expect(result.stdout).toContain(CONNECTION_STRING);
+      expect(result.stdout).toContain(CLAIM_URL);
+      expect(result.stdout).toContain("Database will be deleted on");
+      expect(result.stdout).toContain("Done!");
+      expect(stripVTControlCharacters(result.stderr)).toBe(`${COPY_WARNING}\n${OPEN_WARNING}`);
+      expect(createRequests).toBe(1);
+    }
+  );
+
+  it("--quiet leaves stdout with only the connection string", async () => {
+    const result = await runCli(
+      ["--quiet", "--copy", "--open", "--region", "us-east-1"],
+      helperEnv(["copy", "open"])
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe(CONNECTION_STRING);
+    expect(result.stderr.split("\n")).toHaveLength(3);
+    expect(result.stderr).toContain(`Keep your database for free: ${CLAIM_URL}`);
+    expect(result.stderr).toContain(`${COPY_WARNING}\n${OPEN_WARNING}`);
+    expect(createRequests).toBe(1);
+  });
+
+  it("--env points to the file when the clipboard fails", async () => {
+    const result = await runCli(
+      ["--env", ".env", "--copy", "--open", "--region", "us-east-1"],
+      helperEnv(["copy", "open"])
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("Wrote DATABASE_URL and CLAIM_URL to .env");
+    expect(result.stdout).toContain(`Keep your database for free: ${CLAIM_URL}`);
+    expect(result.stdout).not.toContain(CONNECTION_STRING);
+    expect(result.stderr).toBe(
+      `Warning: ${COPY_FAILED} DATABASE_URL in the env file.\n${OPEN_WARNING}`
+    );
+    expect(fs.readFileSync(path.join(workDir, ".env"), "utf8")).toContain(
+      `DATABASE_URL="${CONNECTION_STRING}"`
+    );
+    expect(createRequests).toBe(1);
+  });
+
+  it("--json copies and opens without a warnings key or extra output", async () => {
+    const result = await runCli(
+      ["--json", "--copy", "--open", "--region", "us-east-1"],
+      helperEnv()
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe("");
+    const json = JSON.parse(result.stdout);
+    expect(json).toMatchObject({ success: true, connectionString: CONNECTION_STRING });
+    expect(json).not.toHaveProperty("warnings");
+    const [copy, open] = helperCalls();
+    expect(copy).toMatchObject({ kind: "copy", input: CONNECTION_STRING });
+    expect(open!.args.at(-1)).toBe(json.claimUrl);
+    expect(createRequests).toBe(1);
+  });
+
+  it("--json reports failures as warnings in the one JSON document", async () => {
+    const result = await runCli(
+      ["--json", "--copy", "--open", "--region", "us-east-1"],
+      helperEnv(["copy", "open"])
+    );
+    expect(result.exitCode).toBe(0);
+    const json = JSON.parse(result.stdout);
+    expect(json).toMatchObject({ success: true, connectionString: CONNECTION_STRING });
+    expect(json.claimUrl).toContain(CLAIM_URL);
+    expect(json.warnings).toEqual([
+      {
+        code: "clipboard_unavailable",
+        message: `${COPY_FAILED} connectionString from the JSON output.`,
+      },
+      {
+        code: "browser_open_failed",
+        message: `${OPEN_FAILED} claimUrl from the JSON output.`,
+      },
+    ]);
+    expect(Object.keys(json).at(-1)).toBe("finalStep");
+    expect(result.stderr).toBe(
+      json.warnings.map((warning: { message: string }) => `Warning: ${warning.message}`).join("\n")
+    );
+    expect(createRequests).toBe(1);
+  });
+
+  it.each([
+    { flags: [], terminal: false },
+    { flags: [], terminal: true },
+    { flags: ["--quiet"], terminal: false },
+    { flags: ["--env", ".env"], terminal: false },
+    { flags: ["--json"], terminal: false },
+  ])("never prints the helper output or secrets in a warning (%j)", async ({ flags, terminal }) => {
+    const result = await runCli(
+      [...flags, "--copy", "--open", "--region", "us-east-1"],
+      { ...helperEnv(["copy", "open"], terminal), NO_COLOR: "1" }
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout + result.stderr).not.toContain(HELPER_OUTPUT);
+    const warnings = result.stderr.split("\n").filter((line) => line.startsWith("Warning: "));
+    expect(warnings).toHaveLength(2);
+    const text = warnings.join("\n") + JSON.stringify(
+      flags.includes("--json") ? JSON.parse(result.stdout).warnings : []
+    );
+    expect(text).not.toContain("not-a-real-secret");
+    expect(text).not.toContain("postgresql://");
+    expect(text).not.toContain(CLAIM_ORIGIN);
+    expect(text).not.toContain(PROJECT_ID);
+    expect(createRequests).toBe(1);
+  });
+
+  it("gives both helpers a time limit and no pipe for their output", async () => {
+    const result = await runCli(["--copy", "--open", "--region", "us-east-1"], helperEnv());
+    expect(result.exitCode).toBe(0);
+    const [copy, open] = helperCalls();
+    expect(copy!.timeout).toBe(5000);
+    expect(open!.timeout).toBe(5000);
+    // SIGTERM can be ignored, and spawnSync would then keep waiting.
+    expect(copy!.killSignal).toBe("SIGKILL");
+    expect(open!.killSignal).toBe("SIGKILL");
+    expect(copy!.stdio).toEqual(["pipe", "ignore", "ignore"]);
+    expect(open!.stdio).toBe("ignore");
+    expect(createRequests).toBe(1);
+  });
+
+  // The helpers below are shell scripts, so these two do not run on Windows.
+  describe.skipIf(process.platform === "win32")("a helper that does not return", () => {
+    it.each([
+      { flags: [] as string[], open: "exec sleep 30" },
+      { flags: ["--json"], open: "exec sleep 30" },
+      // A helper that ignores SIGTERM still has to stop at the time limit.
+      { flags: [] as string[], open: "trap '' TERM\nsleep 30" },
+      { flags: ["--json"], open: "trap '' TERM\nsleep 30" },
+    ])(
+      "stops waiting for the browser helper and warns (%j)",
+      async ({ flags, open }) => {
+        // Longer than the time runCli gives the whole command.
+        const result = await runCli(
+          [...flags, "--open", "--region", "us-east-1"],
+          helperPath({ open })
+        );
+        expect(result.exitCode).toBe(0);
+        if (flags.includes("--json")) {
+          const json = JSON.parse(result.stdout);
+          expect(json).toMatchObject({ success: true, connectionString: CONNECTION_STRING });
+          expect(json.warnings).toEqual([
+            { code: "browser_open_failed", message: `${OPEN_FAILED} claimUrl from the JSON output.` },
+          ]);
+          expect(result.stderr).toBe(`Warning: ${json.warnings[0].message}`);
+        } else {
+          expect(result.stdout).toContain(`Connection string: ${CONNECTION_STRING}`);
+          expect(result.stderr).toBe(OPEN_WARNING);
+        }
+        expect(createRequests).toBe(1);
+      },
+      20000
+    );
+
+    it.each([[[]], [["--json"]]])(
+      "does not wait for a process the clipboard helper leaves behind (%j)",
+      async (flags) => {
+        // xclip and wl-copy stay alive to serve the clipboard. The process
+        // left behind here outlives the time runCli gives the whole command.
+        const result = await runCli(
+          [...flags, "--copy", "--region", "us-east-1"],
+          helperPath({ copy: "sleep 20 &" })
+        );
+        expect(result.exitCode).toBe(0);
+        expect(result.stderr).toBe("");
+        if (flags.includes("--json")) {
+          expect(JSON.parse(result.stdout)).not.toHaveProperty("warnings");
+        } else {
+          expect(result.stdout).toContain("Copied connection string to clipboard");
+        }
+        expect(fs.readFileSync(path.join(workDir, "clipboard.txt"), "utf8")).toBe(
+          CONNECTION_STRING
+        );
+        expect(createRequests).toBe(1);
+      },
+      20000
+    );
+  });
+
+  it.each([{ terminal: false }, { terminal: true }])(
+    "--copy still fails when there is no connection string (%j)",
+    async ({ terminal }) => {
+      returnConnectionString = false;
+      const result = await runCli(
+        ["--copy", "--open", "--region", "us-east-1"],
+        { ...helperEnv([], terminal), NO_COLOR: "1" }
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toContain(CLAIM_URL);
+      expect(result.stderr).toBe("Connection string is unavailable, cannot copy to clipboard.");
+      expect(helperCalls()).toEqual([]);
+      expect(createRequests).toBe(1);
+    }
+  );
+
+  it("--json --copy keeps the no_connection_string error", async () => {
+    returnConnectionString = false;
+    const result = await runCli(
+      ["--json", "--copy", "--open", "--region", "us-east-1"],
+      helperEnv()
+    );
+    expect(result.exitCode).toBe(1);
+    const json = JSON.parse(result.stdout);
+    expect(json).toMatchObject({ success: false, error: "no_connection_string" });
+    expect(json.claimUrl).toContain(CLAIM_URL);
+    expect(json).not.toHaveProperty("warnings");
+    expect(helperCalls()).toEqual([]);
+    expect(createRequests).toBe(1);
+  });
+
+  it.each([[[]], [["--quiet"]], [["--json"]]])(
+    "a failed --env write still exits 1 (%j)",
+    async (flags) => {
+      const result = await runCli(
+        [...flags, "--env", "missing-dir/.env", "--copy", "--open", "--region", "us-east-1"],
+        helperEnv(["copy", "open"])
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toContain(CONNECTION_STRING);
+      expect(result.stderr).toContain(
+        "Failed to write environment variables to missing-dir/.env"
+      );
+      expect(result.stderr).not.toContain("Warning: ");
+      if (flags.includes("--json")) {
+        expect(JSON.parse(result.stdout)).not.toHaveProperty("warnings");
+      }
+      expect(helperCalls()).toEqual([]);
+      expect(createRequests).toBe(1);
+    }
+  );
+
+  it.each([[[]], [["--json"]]])(
+    "a failed create still exits 1 without copying or opening (%j)",
+    async (flags) => {
+      createFails = true;
+      const result = await runCli(
+        [...flags, "--copy", "--open", "--region", "us-east-1"],
+        helperEnv()
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).not.toContain("Warning: ");
+      if (flags.includes("--json")) {
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          success: false,
+          error: "api_error",
+          message: "Internal error",
+        });
+      } else {
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toBe("Internal error");
+      }
+      expect(helperCalls()).toEqual([]);
+      expect(createRequests).toBe(1);
+    }
+  );
 });

@@ -170,6 +170,19 @@ The JSON contains the database password in `connectionString` when a connection 
 
 Add `--env <path>` to also write `DATABASE_URL` and `CLAIM_URL` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and leaves any existing `DATABASE_URL` unchanged. If the file can't be written, the JSON is still printed and the command exits with code 1.
 
+`--copy` and `--open` also work with `--json`. If the clipboard or the browser can't be used, the database still exists, so the command exits with code 0 and the object lists what failed in `warnings`:
+
+```json
+"warnings": [
+  {
+    "code": "clipboard_unavailable",
+    "message": "Could not copy the connection string to the clipboard. The database was created; use connectionString from the JSON output."
+  }
+]
+```
+
+`code` is `clipboard_unavailable` or `browser_open_failed`. There is no `warnings` key when nothing failed. Each warning is also one line on stderr. A clipboard or browser command that has not returned after 5 seconds is stopped and reported the same way. Without `--json`, the same failures print the warning line on stderr and the exit code is also 0.
+
 When using `--json` with `regions`, the output is an array of region objects:
 
 ```json

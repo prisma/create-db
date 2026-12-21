@@ -7,6 +7,7 @@ import pc from "picocolors";
 import terminalLink from "terminal-link";
 
 import type { DatabaseResult } from "../types.js";
+import type { CliWarning } from "./errors.js";
 import { setClaimUrlParam } from "../core/claim-url.js";
 import { isPlainOutput } from "../utils/agent-env.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
@@ -198,12 +199,15 @@ export function formatFinalStep(result: DatabaseResult) {
  * - `userMessage`: a sentence to show the user as is.
  * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
  * - `finalStep`: what to do at the end of the task: show the claim URL again.
+ * - `warnings`: only when `--copy` or `--open` failed; the database exists.
  * @param result - The successful database creation result
+ * @param warnings - What failed after the database was created
  * @returns The JSON payload
  */
-export function formatJsonResult(result: DatabaseResult) {
+export function formatJsonResult(result: DatabaseResult, warnings: CliWarning[] = []) {
   return {
     ...result,
+    ...(warnings.length > 0 ? { warnings } : {}),
     agentGuidance,
     userMessage: formatUserMessage(result),
     nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
@@ -243,6 +247,15 @@ export function printJson(data: unknown) {
  */
 export function printError(message: string) {
   console.error(isPlainOutput() ? message : pc.red(message));
+}
+
+/**
+ * Print a one-line warning in yellow on stderr. The command carries on.
+ * @param message - Warning message to display
+ */
+export function printWarning(message: string) {
+  const line = `Warning: ${message}`;
+  console.error(isPlainOutput() ? line : pc.yellow(line));
 }
 
 /**
@@ -377,6 +390,19 @@ export function writeEnvFile(
 }
 
 /**
+ * How long a clipboard or browser helper may run. Both run after the database
+ * exists, and with `--json` before the result is printed: a helper that never
+ * returns must not hold the result back.
+ */
+const HELPER_TIMEOUT_MS = 5000;
+
+/**
+ * Sent when the time is up. spawnSync keeps waiting after its default SIGTERM
+ * if the helper ignores it; SIGKILL cannot be ignored.
+ */
+const HELPER_KILL_SIGNAL = "SIGKILL";
+
+/**
  * Copy text to the system clipboard.
  * @param text - Text to copy
  */
@@ -395,10 +421,15 @@ export function copyToClipboard(text: string): OperationResult {
   const errors: string[] = [];
 
   for (const { command, args } of commands) {
+    // No pipe for the helper's output: a clipboard helper can leave a process
+    // behind to serve the clipboard, and spawnSync would wait for as long as
+    // that process keeps the pipe open.
     const result = spawnSync(command, args, {
       input: text,
       encoding: "utf8",
-      stdio: ["pipe", "ignore", "pipe"],
+      stdio: ["pipe", "ignore", "ignore"],
+      timeout: HELPER_TIMEOUT_MS,
+      killSignal: HELPER_KILL_SIGNAL,
     });
 
     if (result.status === 0) {
@@ -407,8 +438,6 @@ export function copyToClipboard(text: string): OperationResult {
 
     if (result.error) {
       errors.push(`${command}: ${result.error.message}`);
-    } else if (result.stderr?.trim()) {
-      errors.push(`${command}: ${result.stderr.trim()}`);
     }
   }
 
@@ -430,7 +459,11 @@ export function openUrlInBrowser(url: string): OperationResult {
         ? { command: "cmd", args: ["/c", "start", "", url] }
         : { command: "xdg-open", args: [url] };
 
-  const result = spawnSync(command.command, command.args, { stdio: "ignore" });
+  const result = spawnSync(command.command, command.args, {
+    stdio: "ignore",
+    timeout: HELPER_TIMEOUT_MS,
+    killSignal: HELPER_KILL_SIGNAL,
+  });
 
   if (result.status === 0) {
     return { success: true };

@@ -29,6 +29,18 @@ export interface CliJsonError {
   rateLimitInfo?: DatabaseError["rateLimitInfo"];
 }
 
+/** The `code` values in the `warnings` of a successful `create --json`. */
+export type CliWarningCode = "clipboard_unavailable" | "browser_open_failed";
+
+/**
+ * A step that failed after the database was created. The command still exits
+ * with 0: a retry would create another database.
+ */
+export interface CliWarning {
+  code: CliWarningCode;
+  message: string;
+}
+
 const REGION_IDS = RegionSchema.options;
 
 export const HINTS = {
@@ -106,6 +118,30 @@ export function noConnectionStringError(): CliError {
     "The database was created but the service returned no connection string.",
     { retryable: true, hint: HINTS.no_connection_string }
   );
+}
+
+/**
+ * `--copy` failed. The text is fixed: a clipboard helper's own output is
+ * never shown, and neither is the connection string.
+ * @param source - Where the connection string can still be read
+ */
+export function clipboardWarning(source: string): CliWarning {
+  return {
+    code: "clipboard_unavailable",
+    message: `Could not copy the connection string to the clipboard. The database was created; use ${source}.`,
+  };
+}
+
+/**
+ * `--open` failed. The text is fixed: the browser helper's own output is
+ * never shown, and neither is the claim URL.
+ * @param source - Where the claim URL can still be read
+ */
+export function browserWarning(source: string): CliWarning {
+  return {
+    code: "browser_open_failed",
+    message: `Could not open the claim URL in the browser. The database was created; open ${source}.`,
+  };
 }
 
 /**
