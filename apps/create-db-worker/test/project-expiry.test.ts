@@ -1,0 +1,132 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { env, createExecutionContext, waitOnExecutionContext, runInDurableObject, runDurableObjectAlarm } from 'cloudflare:test';
+import CreateDbWorker, { handler as worker } from '../src/index';
+import { ProjectExpiry, toDeletionDate, withDeletionDate } from '../src/project-expiry';
+
+const HOUR_MS = 60 * 60 * 1000;
+const namespace = (env as unknown as { PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry> }).PROJECT_EXPIRY;
+
+const createDbWorker = () => new CreateDbWorker(createExecutionContext(), env as any);
+const newProject = () => `proj_${crypto.randomUUID()}`;
+const stored = (projectID: string) =>
+	runInDurableObject(namespace.get(namespace.idFromName(projectID)), async (_, state) => Object.fromEntries(await state.storage.list()));
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe('toDeletionDate', () => {
+	it('is ISO 8601 UTC to the second', () => {
+		expect(toDeletionDate(Date.UTC(2026, 9, 30, 12, 48, 58))).toBe('2026-10-30T12:48:58Z');
+		expect(toDeletionDate(Date.UTC(2027, 0, 1, 0, 0, 0))).toBe('2027-01-01T00:00:00Z');
+	});
+});
+
+describe('withDeletionDate', () => {
+	const deleteAt = Date.UTC(2026, 9, 30, 12, 48, 58);
+
+	it('adds the time next to the project, for both shapes of the answer', () => {
+		expect(JSON.parse(withDeletionDate('{"data":{"id":"proj_1","database":{"name":"n"}}}', deleteAt))).toEqual({
+			data: { id: 'proj_1', database: { name: 'n' } },
+			deletionDate: '2026-10-30T12:48:58Z',
+		});
+		expect(JSON.parse(withDeletionDate('{"id":"proj_1"}', deleteAt))).toEqual({
+			id: 'proj_1',
+			deletionDate: '2026-10-30T12:48:58Z',
+		});
+	});
+
+	it('leaves an answer without a project as it is', () => {
+		for (const text of ['', 'not json', 'null', '[]', '42', '{"error":{"message":"no"}}', '{"data":{"id":""}}', '{"id":7}']) {
+			expect(withDeletionDate(text, deleteAt)).toBe(text);
+		}
+	});
+});
+
+describe('getDeletionDate', () => {
+	async function create(projectID: string, body: Record<string, unknown> = {}) {
+		const workflow = { create: vi.fn().mockResolvedValue(undefined) };
+		vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ data: { id: projectID } }), { status: 201 }));
+		const ctx = createExecutionContext();
+		const response = await worker.fetch(
+			new Request('https://worker.example.com/create', {
+				method: 'POST',
+				body: JSON.stringify({ region: 'us-east-1', name: 'my-db', ...body }),
+				headers: { 'Content-Type': 'application/json' },
+			}),
+			{
+				...env,
+				INTEGRATION_TOKEN: 'test-token',
+				CREATE_DB_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+				PROGRAMMATIC_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+				CREATE_DB_DATASET: { writeDataPoint: vi.fn().mockResolvedValue(undefined) },
+				DELETE_DB_WORKFLOW: workflow,
+				DELETE_STALE_WORKFLOW: { create: vi.fn().mockResolvedValue(undefined) },
+			} as any,
+			ctx,
+		);
+		await waitOnExecutionContext(ctx);
+		return {
+			deletionDate: (await response.json<{ deletionDate: string }>()).deletionDate,
+			deleteAt: workflow.create.mock.calls[0][0].params.deleteAt as number,
+		};
+	}
+
+	it('returns the time POST /create answered and scheduled, and keeps nothing else', async () => {
+		const projectID = newProject();
+		const before = Date.now();
+		const { deletionDate, deleteAt } = await create(projectID, { ttlMs: 2 * HOUR_MS });
+
+		expect(await createDbWorker().getDeletionDate(projectID)).toBe(deletionDate);
+		expect(Date.parse(deletionDate)).toBe(deleteAt);
+		expect(deleteAt).toBeGreaterThanOrEqual(before + 2 * HOUR_MS);
+		expect(deleteAt).toBeLessThan(Date.now() + 2 * HOUR_MS + 1000);
+		expect(await stored(projectID)).toEqual({ deleteAt });
+	});
+
+	it('is null for a project without a record', async () => {
+		expect(await createDbWorker().getDeletionDate(newProject())).toBeNull();
+		expect(await createDbWorker().getDeletionDate('')).toBeNull();
+	});
+
+	it('keeps no record of a creation that failed', async () => {
+		const projectID = newProject();
+		vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ data: { id: projectID } }), { status: 500 }));
+		const ctx = createExecutionContext();
+		await worker.fetch(
+			new Request('https://worker.example.com/create', {
+				method: 'POST',
+				body: JSON.stringify({ region: 'us-east-1', name: 'my-db' }),
+			}),
+			{
+				...env,
+				CREATE_DB_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: true }) },
+				CREATE_DB_DATASET: { writeDataPoint: vi.fn().mockResolvedValue(undefined) },
+				DELETE_DB_WORKFLOW: { create: vi.fn().mockResolvedValue(undefined) },
+			} as any,
+			ctx,
+		);
+		await waitOnExecutionContext(ctx);
+
+		expect(await createDbWorker().getDeletionDate(projectID)).toBeNull();
+	});
+
+	it('forgets the time once it has come', async () => {
+		const projectID = newProject();
+		const stub = namespace.get(namespace.idFromName(projectID));
+		const deleteAt = Math.ceil(Date.now() / 1000) * 1000 + HOUR_MS;
+		await stub.store(deleteAt);
+
+		expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).toBe(deleteAt);
+		expect(await createDbWorker().getDeletionDate(projectID)).toBe(toDeletionDate(deleteAt));
+
+		// At the deletion time itself, before the alarm has run.
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(deleteAt);
+		expect(await createDbWorker().getDeletionDate(projectID)).toBeNull();
+		clock.mockRestore();
+
+		expect(await runDurableObjectAlarm(stub)).toBe(true);
+		expect(await stored(projectID)).toEqual({});
+		expect(await createDbWorker().getDeletionDate(projectID)).toBeNull();
+	});
+});

@@ -4,6 +4,7 @@ import DeleteStaleProjectsWorkflow from './delete-stale-workflow';
 import { PosthogEventCapture } from './analytics';
 import { parseTtlMsInput, isTtlMsInRange, clampTtlMs } from './ttl';
 import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
+import { ProjectExpiry, toDeletionDate, withDeletionDate } from './project-expiry';
 
 /** A workspace id without its `wksp_` prefix. */
 const WORKSPACE_PATH_PATTERN = /^\/freebuff\/workspaces\/([a-z0-9]{1,64})$/;
@@ -16,12 +17,28 @@ interface Env {
 	PROGRAMMATIC_RATE_LIMITER: RateLimit;
 	CREATE_DB_DATASET: AnalyticsEngineDataset;
 	FREEBUFF_CLICK: DurableObjectNamespace<FreebuffClick>;
+	PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry>;
 	FREEBUFF_CONVERSION_API_KEY?: string;
 	POSTHOG_API_KEY?: string;
 	POSTHOG_API_HOST?: string;
 }
 
-export { DeleteDbWorkflow, DeleteStaleProjectsWorkflow, FreebuffClick };
+export { DeleteDbWorkflow, DeleteStaleProjectsWorkflow, FreebuffClick, ProjectExpiry };
+
+/**
+ * Keeps a project's deletion time for the claim page. Never throws: a failure
+ * costs that page the exact time and nothing else.
+ */
+async function storeDeletionTime(env: Env, projectID: unknown, deleteAt: number): Promise<void> {
+	if (typeof projectID !== 'string' || !projectID) {
+		return;
+	}
+	try {
+		await env.PROJECT_EXPIRY.get(env.PROJECT_EXPIRY.idFromName(projectID)).store(deleteAt);
+	} catch {
+		console.error('Error storing the deletion time');
+	}
+}
 
 export const handler = {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -239,14 +256,22 @@ export const handler = {
 
 			const prismaText = await prismaResponse.text();
 
+			// The one deletion time of this database, on this worker's clock: the
+			// delete workflow sleeps until it, the response returns it and the claim
+			// page reads it. Rounded up to a whole second, so never before the
+			// lifetime that was asked for is over.
+			const deleteAt = Math.ceil((Date.now() + clampTtlMs(parsedTtlMs)) / 1000) * 1000;
+
 			const backgroundTasks = async () => {
 				try {
 					const response = JSON.parse(prismaText);
 					const projectID = response.data ? response.data.id : response.id;
 
 					const workflowPromise = env.DELETE_DB_WORKFLOW.create({
-						params: { projectID, ttlMs: parsedTtlMs },
+						params: { projectID, ttlMs: parsedTtlMs, deleteAt },
 					});
+
+					const expiryPromise = prismaResponse.ok ? storeDeletionTime(env, projectID, deleteAt) : Promise.resolve();
 
 					const analyticsPromise = env.CREATE_DB_DATASET.writeDataPoint({
 						blobs: ['database_created'],
@@ -259,7 +284,7 @@ export const handler = {
 								.catch((e) => console.error('Error sending PostHog analytics:', e))
 						: Promise.resolve();
 
-					await Promise.all([workflowPromise, analyticsPromise, posthogPromise]);
+					await Promise.all([workflowPromise, expiryPromise, analyticsPromise, posthogPromise]);
 				} catch (e) {
 					console.error('Error in background tasks:', e);
 				}
@@ -277,10 +302,9 @@ export const handler = {
 					const projectID = created.data ? created.data.id : created.id;
 					if (projectID) {
 						const clicks = env.FREEBUFF_CLICK;
-						const expiresAt = Date.now() + clampTtlMs(parsedTtlMs);
 						await Promise.all([
-							clicks.get(clicks.idFromName(projectID)).store(freebuffClickId, expiresAt),
-							clicks.get(clicks.idFromName(clickObjectName(freebuffClickId))).linkProject(projectID, expiresAt),
+							clicks.get(clicks.idFromName(projectID)).store(freebuffClickId, deleteAt),
+							clicks.get(clicks.idFromName(clickObjectName(freebuffClickId))).linkProject(projectID, deleteAt),
 						]);
 					}
 				} catch {
@@ -288,7 +312,9 @@ export const handler = {
 				}
 			}
 
-			return new Response(prismaText, {
+			// Clients that do not know `deletionDate` ignore it; nothing else in the
+			// Management API's answer changes.
+			return new Response(prismaResponse.ok ? withDeletionDate(prismaText, deleteAt) : prismaText, {
 				status: prismaResponse.status,
 				headers: { 'Content-Type': 'application/json' },
 			});
@@ -360,5 +386,21 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 			return null;
 		}
 		return this.env.FREEBUFF_CLICK.get(this.env.FREEBUFF_CLICK.idFromName(clickObjectName(parsed))).findProject();
+	}
+
+	/**
+	 * When an unclaimed project is deleted, as ISO 8601 UTC: the time its delete
+	 * workflow sleeps until. Null when there is no record: the project was
+	 * created before records were kept, or the time has passed. It does not say
+	 * whether the project was claimed since. The claim worker calls this through
+	 * its service binding.
+	 */
+	async getDeletionDate(projectID: string): Promise<string | null> {
+		if (typeof projectID !== 'string' || !projectID) {
+			return null;
+		}
+		const expiry = this.env.PROJECT_EXPIRY;
+		const deleteAt = await expiry.get(expiry.idFromName(projectID)).read();
+		return deleteAt === null || deleteAt <= Date.now() ? null : toDeletionDate(deleteAt);
 	}
 }
