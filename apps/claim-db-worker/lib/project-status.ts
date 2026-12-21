@@ -29,8 +29,8 @@ export type ProjectStatus = {
 // The status API can wait longer than the sign-in page.
 const LOOKUP_TIMEOUT_MS = 1500;
 
-// The deletion time is an extra. It gets less time than the claim page gives
-// the whole lookup, so a slow answer cannot cost the page its state.
+// The deletion time is an extra: the longest an unclaimed state waits for it.
+// A caller with a deadline of its own passes the time it has left instead.
 const DELETION_DATE_TIMEOUT_MS = 250;
 
 // Prisma project ids, such as `proj_...` or a bare cuid.
@@ -44,18 +44,22 @@ export function isProjectId(value: unknown): value is string {
  * Looks the project up with create-db's own token. Never throws, never
  * returns the API's response text and defaults to a 1.5 s timeout (`unknown`).
  * An unclaimed database also gets its deletion time, when the create-db
- * worker has it.
+ * worker has it within `deletionDateTimeoutMs` of this call (250 ms at most).
  */
 export async function readProjectStatus(
   projectID: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  deletionDateTimeoutMs: number = DELETION_DATE_TIMEOUT_MS
 ): Promise<ProjectStatus> {
   if (!isProjectId(projectID)) {
     return { state: "unknown" };
   }
 
   // Asked at the same time as the state, so it adds no wait of its own.
-  const deletionDateLookup = readDeletionDate(projectID);
+  const deletionDateLookup = readDeletionDate(
+    projectID,
+    Math.max(0, Math.min(deletionDateTimeoutMs, DELETION_DATE_TIMEOUT_MS))
+  );
   const state = await readProjectState(projectID, signal);
   if (state !== "unclaimed") {
     return { state };
@@ -105,7 +109,8 @@ type DeletionDateSource = {
  * undefined.
  */
 async function readDeletionDate(
-  projectID: string
+  projectID: string,
+  timeoutMs: number
 ): Promise<string | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -116,7 +121,7 @@ async function readDeletionDate(
       return undefined;
     }
     const timeout = new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), DELETION_DATE_TIMEOUT_MS);
+      timer = setTimeout(() => resolve(undefined), timeoutMs);
     });
     const deletionDate = await Promise.race([
       createDbWorker.getDeletionDate(projectID),

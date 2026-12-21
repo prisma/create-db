@@ -126,6 +126,26 @@ describe("claim page deletion time", () => {
     }
   });
 
+  it("gives the deletion time lookup the time left before the deadline, less a margin", async () => {
+    vi.useFakeTimers();
+    try {
+      await renderedProps({ projectID: "proj_a" });
+      expect(readProjectStatus.mock.calls[0][2]).toBe(300);
+
+      // A limiter that took 120 ms of the page's 350 ms.
+      readProjectStatus.mockClear();
+      limit.mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve({ success: true }), 120))
+      );
+      const props = renderedProps({ projectID: "proj_a" });
+      await vi.advanceTimersByTimeAsync(120);
+      await props;
+      expect(readProjectStatus.mock.calls[0][2]).toBe(180);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("hands over no time when the worker has none for the database", async () => {
     readProjectStatus.mockResolvedValue({ state: "unclaimed" });
     const props = await renderedProps({ projectID: "proj_a" });

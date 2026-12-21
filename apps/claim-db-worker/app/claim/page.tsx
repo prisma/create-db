@@ -45,7 +45,12 @@ export default async function ClaimPage({
 // one shared deadline so a slow dependency cannot hold up sign-in.
 const PAGE_STATUS_TIMEOUT_MS = 350;
 
+// The deletion time is an extra. Its lookup has to give up this long before
+// the deadline, so that a slow answer cannot cost the page its state.
+const DELETION_DATE_MARGIN_MS = 50;
+
 async function claimPageStatus(projectID: string) {
+  const startedAt = Date.now();
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<undefined>((resolve) => {
@@ -57,7 +62,13 @@ async function claimPageStatus(projectID: string) {
   try {
     const lookup = mayLookUp().then((allowed) =>
       allowed && !controller.signal.aborted
-        ? readProjectStatus(projectID, controller.signal)
+        ? readProjectStatus(
+            projectID,
+            controller.signal,
+            PAGE_STATUS_TIMEOUT_MS -
+              DELETION_DATE_MARGIN_MS -
+              (Date.now() - startedAt)
+          )
         : undefined
     );
     const status = await Promise.race([lookup, deadline]);
