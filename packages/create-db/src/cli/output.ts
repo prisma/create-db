@@ -397,6 +397,12 @@ export function writeEnvFile(
 const HELPER_TIMEOUT_MS = 5000;
 
 /**
+ * Sent when the time is up. spawnSync keeps waiting after its default SIGTERM
+ * if the helper ignores it; SIGKILL cannot be ignored.
+ */
+const HELPER_KILL_SIGNAL = "SIGKILL";
+
+/**
  * Copy text to the system clipboard.
  * @param text - Text to copy
  */
@@ -423,6 +429,7 @@ export function copyToClipboard(text: string): OperationResult {
       encoding: "utf8",
       stdio: ["pipe", "ignore", "ignore"],
       timeout: HELPER_TIMEOUT_MS,
+      killSignal: HELPER_KILL_SIGNAL,
     });
 
     if (result.status === 0) {
@@ -455,6 +462,7 @@ export function openUrlInBrowser(url: string): OperationResult {
   const result = spawnSync(command.command, command.args, {
     stdio: "ignore",
     timeout: HELPER_TIMEOUT_MS,
+    killSignal: HELPER_KILL_SIGNAL,
   });
 
   if (result.status === 0) {

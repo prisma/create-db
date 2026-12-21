@@ -155,6 +155,7 @@ type HelperCall = {
   args: string[];
   input?: string;
   timeout?: number;
+  killSignal?: string;
   stdio?: string | string[];
 };
 
@@ -172,7 +173,8 @@ function helperEnv(fail: Helper[] = [], terminal = false) {
       fs.appendFileSync(
         ${JSON.stringify(path.join(workDir, "helpers.log"))},
         JSON.stringify({
-          kind, args, input: options.input, timeout: options.timeout, stdio: options.stdio,
+          kind, args, input: options.input, timeout: options.timeout,
+          killSignal: options.killSignal, stdio: options.stdio,
         }) + "\\n"
       );
       if (!${JSON.stringify(fail)}.includes(kind)) return { status: 0, stderr: "" };
@@ -681,6 +683,9 @@ describe("--copy and --open after the database is created", () => {
     const [copy, open] = helperCalls();
     expect(copy!.timeout).toBe(5000);
     expect(open!.timeout).toBe(5000);
+    // SIGTERM can be ignored, and spawnSync would then keep waiting.
+    expect(copy!.killSignal).toBe("SIGKILL");
+    expect(open!.killSignal).toBe("SIGKILL");
     expect(copy!.stdio).toEqual(["pipe", "ignore", "ignore"]);
     expect(open!.stdio).toBe("ignore");
     expect(createRequests).toBe(1);
@@ -688,13 +693,19 @@ describe("--copy and --open after the database is created", () => {
 
   // The helpers below are shell scripts, so these two do not run on Windows.
   describe.skipIf(process.platform === "win32")("a helper that does not return", () => {
-    it.each([[[]], [["--json"]]])(
+    it.each([
+      { flags: [] as string[], open: "exec sleep 30" },
+      { flags: ["--json"], open: "exec sleep 30" },
+      // A helper that ignores SIGTERM still has to stop at the time limit.
+      { flags: [] as string[], open: "trap '' TERM\nsleep 30" },
+      { flags: ["--json"], open: "trap '' TERM\nsleep 30" },
+    ])(
       "stops waiting for the browser helper and warns (%j)",
-      async (flags) => {
+      async ({ flags, open }) => {
         // Longer than the time runCli gives the whole command.
         const result = await runCli(
           [...flags, "--open", "--region", "us-east-1"],
-          helperPath({ open: "exec sleep 30" })
+          helperPath({ open })
         );
         expect(result.exitCode).toBe(0);
         if (flags.includes("--json")) {
