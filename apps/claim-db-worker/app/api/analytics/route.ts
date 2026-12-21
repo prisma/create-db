@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getEnv } from "@/lib/env";
 import { sendAnalyticsEvent } from "@/lib/analytics";
+import { AGENT_GUIDE_FETCHED_EVENT } from "@/lib/agent-guide-fetch";
 import { buildRateLimitKey } from "@/lib/server/ratelimit";
 
 export async function POST(request: NextRequest) {
@@ -38,6 +39,14 @@ export async function POST(request: NextRequest) {
     if (!event.startsWith("create_db:")) {
       return NextResponse.json(
         { error: "Event must start with create_db:" },
+        { status: 400 }
+      );
+    }
+
+    // Counted by the middleware from real requests. A browser can't add one.
+    if (event === AGENT_GUIDE_FETCHED_EVENT) {
+      return NextResponse.json(
+        { error: "Event is recorded by the server only" },
         { status: 400 }
       );
     }

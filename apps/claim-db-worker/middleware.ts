@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import type { NextRequest } from "next/server";
+import type { NextFetchEvent, NextRequest } from "next/server";
+import { recordAgentGuideFetch } from "@/lib/agent-guide-fetch";
 
 /** True on a dev server without INTEGRATION_TOKEN, where the check can't run. */
 export function shouldSkipDatabaseCheck() {
@@ -8,7 +9,11 @@ export function shouldSkipDatabaseCheck() {
   );
 }
 
-export async function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest, event?: NextFetchEvent) {
+  // /llms.txt and /SKILL.md are static routes, so only the middleware sees
+  // who asks for them. It counts the fetch and passes the request on untouched.
+  recordAgentGuideFetch(request, event);
+
   if (
     !request.nextUrl.pathname.startsWith("/web") ||
     request.nextUrl.pathname.startsWith("/web/create-new")
@@ -89,5 +94,7 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/web/:path*", "/web"],
+  // Literals: Next reads this at build time. Keep the last two in step with
+  // AGENT_GUIDE_PATHS (a test compares them).
+  matcher: ["/web/:path*", "/web", "/llms.txt", "/SKILL.md"],
 };
