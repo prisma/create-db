@@ -390,6 +390,13 @@ export function writeEnvFile(
 }
 
 /**
+ * How long a clipboard or browser helper may run. Both run after the database
+ * exists, and with `--json` before the result is printed: a helper that never
+ * returns must not hold the result back.
+ */
+const HELPER_TIMEOUT_MS = 5000;
+
+/**
  * Copy text to the system clipboard.
  * @param text - Text to copy
  */
@@ -408,10 +415,14 @@ export function copyToClipboard(text: string): OperationResult {
   const errors: string[] = [];
 
   for (const { command, args } of commands) {
+    // No pipe for the helper's output: a clipboard helper can leave a process
+    // behind to serve the clipboard, and spawnSync would wait for as long as
+    // that process keeps the pipe open.
     const result = spawnSync(command, args, {
       input: text,
       encoding: "utf8",
-      stdio: ["pipe", "ignore", "pipe"],
+      stdio: ["pipe", "ignore", "ignore"],
+      timeout: HELPER_TIMEOUT_MS,
     });
 
     if (result.status === 0) {
@@ -420,8 +431,6 @@ export function copyToClipboard(text: string): OperationResult {
 
     if (result.error) {
       errors.push(`${command}: ${result.error.message}`);
-    } else if (result.stderr?.trim()) {
-      errors.push(`${command}: ${result.stderr.trim()}`);
     }
   }
 
@@ -443,7 +452,10 @@ export function openUrlInBrowser(url: string): OperationResult {
         ? { command: "cmd", args: ["/c", "start", "", url] }
         : { command: "xdg-open", args: [url] };
 
-  const result = spawnSync(command.command, command.args, { stdio: "ignore" });
+  const result = spawnSync(command.command, command.args, {
+    stdio: "ignore",
+    timeout: HELPER_TIMEOUT_MS,
+  });
 
   if (result.status === 0) {
     return { success: true };

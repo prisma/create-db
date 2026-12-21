@@ -150,7 +150,13 @@ function terminalEnv() {
 const HELPER_OUTPUT = "raw-helper-output";
 
 type Helper = "copy" | "open";
-type HelperCall = { kind: Helper; args: string[]; input?: string };
+type HelperCall = {
+  kind: Helper;
+  args: string[];
+  input?: string;
+  timeout?: number;
+  stdio?: string | string[];
+};
 
 /**
  * Replace the clipboard and browser helpers inside the CLI process, so these
@@ -165,7 +171,9 @@ function helperEnv(fail: Helper[] = [], terminal = false) {
       const kind = options.input === undefined ? "open" : "copy";
       fs.appendFileSync(
         ${JSON.stringify(path.join(workDir, "helpers.log"))},
-        JSON.stringify({ kind, args, input: options.input }) + "\\n"
+        JSON.stringify({
+          kind, args, input: options.input, timeout: options.timeout, stdio: options.stdio,
+        }) + "\\n"
       );
       if (!${JSON.stringify(fail)}.includes(kind)) return { status: 0, stderr: "" };
       return kind === "copy"
@@ -182,6 +190,26 @@ function helperCalls(): HelperCall[] {
   const log = path.join(workDir, "helpers.log");
   if (!fs.existsSync(log)) return [];
   return fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+}
+
+/**
+ * Put real helper programs first on PATH, under every name the CLI tries on
+ * Linux and macOS, to test what the CLI does while a helper is still running.
+ * The clipboard helper saves what it was given to `clipboard.txt`.
+ * @param copy - Shell lines the clipboard helper runs after reading its input
+ * @param open - Shell lines the browser helper runs
+ */
+function helperPath({ copy = "", open = "" }) {
+  const bin = path.join(workDir, "bin");
+  fs.mkdirSync(bin);
+  const clipboard = path.join(workDir, "clipboard.txt");
+  const write = (name: string, body: string) =>
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  for (const name of ["wl-copy", "xclip", "xsel", "pbcopy"]) {
+    write(name, `cat > "${clipboard}"\n${copy}`);
+  }
+  for (const name of ["xdg-open", "open"]) write(name, open);
+  return { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` };
 }
 
 describe("service errors", () => {
@@ -645,6 +673,69 @@ describe("--copy and --open after the database is created", () => {
     expect(text).not.toContain(CLAIM_ORIGIN);
     expect(text).not.toContain(PROJECT_ID);
     expect(createRequests).toBe(1);
+  });
+
+  it("gives both helpers a time limit and no pipe for their output", async () => {
+    const result = await runCli(["--copy", "--open", "--region", "us-east-1"], helperEnv());
+    expect(result.exitCode).toBe(0);
+    const [copy, open] = helperCalls();
+    expect(copy!.timeout).toBe(5000);
+    expect(open!.timeout).toBe(5000);
+    expect(copy!.stdio).toEqual(["pipe", "ignore", "ignore"]);
+    expect(open!.stdio).toBe("ignore");
+    expect(createRequests).toBe(1);
+  });
+
+  // The helpers below are shell scripts, so these two do not run on Windows.
+  describe.skipIf(process.platform === "win32")("a helper that does not return", () => {
+    it.each([[[]], [["--json"]]])(
+      "stops waiting for the browser helper and warns (%j)",
+      async (flags) => {
+        // Longer than the time runCli gives the whole command.
+        const result = await runCli(
+          [...flags, "--open", "--region", "us-east-1"],
+          helperPath({ open: "exec sleep 30" })
+        );
+        expect(result.exitCode).toBe(0);
+        if (flags.includes("--json")) {
+          const json = JSON.parse(result.stdout);
+          expect(json).toMatchObject({ success: true, connectionString: CONNECTION_STRING });
+          expect(json.warnings).toEqual([
+            { code: "browser_open_failed", message: `${OPEN_FAILED} claimUrl from the JSON output.` },
+          ]);
+          expect(result.stderr).toBe(`Warning: ${json.warnings[0].message}`);
+        } else {
+          expect(result.stdout).toContain(`Connection string: ${CONNECTION_STRING}`);
+          expect(result.stderr).toBe(OPEN_WARNING);
+        }
+        expect(createRequests).toBe(1);
+      },
+      20000
+    );
+
+    it.each([[[]], [["--json"]]])(
+      "does not wait for a process the clipboard helper leaves behind (%j)",
+      async (flags) => {
+        // xclip and wl-copy stay alive to serve the clipboard. The process
+        // left behind here outlives the time runCli gives the whole command.
+        const result = await runCli(
+          [...flags, "--copy", "--region", "us-east-1"],
+          helperPath({ copy: "sleep 20 &" })
+        );
+        expect(result.exitCode).toBe(0);
+        expect(result.stderr).toBe("");
+        if (flags.includes("--json")) {
+          expect(JSON.parse(result.stdout)).not.toHaveProperty("warnings");
+        } else {
+          expect(result.stdout).toContain("Copied connection string to clipboard");
+        }
+        expect(fs.readFileSync(path.join(workDir, "clipboard.txt"), "utf8")).toBe(
+          CONNECTION_STRING
+        );
+        expect(createRequests).toBe(1);
+      },
+      20000
+    );
   });
 
   it.each([{ terminal: false }, { terminal: true }])(
