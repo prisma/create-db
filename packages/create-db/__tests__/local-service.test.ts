@@ -579,6 +579,35 @@ describe("deletion time", () => {
       expect(readEnv()).toContain(`DATABASE_EXPIRES_AT="${SERVICE_TIME}"`);
     });
 
+    it.each([
+      { flags: ["--quiet"], stdout: "", exitCode: 0 },
+      { flags: ["--json"], stdout: undefined, exitCode: 1 },
+    ])(
+      "$flags --env also says on stderr that the kept DATABASE_URL is not the new database's",
+      async ({ flags, stdout, exitCode }) => {
+        returnConnectionString = false;
+        fs.writeFileSync(path.join(workDir, ".env"), 'DATABASE_URL="postgresql://good"\n');
+
+        const result = await runCli([...flags, "--env", ".env", "--region", "us-east-1"]);
+
+        expect(result.exitCode).toBe(exitCode);
+        expect(result.stderr.split("\n")).toContain(
+          "No connection string was returned, so the existing DATABASE_URL in .env was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL."
+        );
+        // stdout is unchanged: empty under --quiet, the one JSON object under --json.
+        if (stdout === undefined) {
+          expect(JSON.parse(result.stdout)).toMatchObject({
+            success: false,
+            error: "no_connection_string",
+          });
+        } else {
+          expect(result.stdout).toBe(stdout);
+        }
+        expect(readEnv()).toContain('DATABASE_URL="postgresql://good"');
+        expect(readEnv()).toContain(`DATABASE_EXPIRES_AT="${SERVICE_TIME}"`);
+      }
+    );
+
     it("--quiet --env keeps stdout to the connection string and writes the file", async () => {
       const result = await runCli(
         ["--quiet", "--env", ".env", "--region", "us-east-1", "--ttl", "2h"],

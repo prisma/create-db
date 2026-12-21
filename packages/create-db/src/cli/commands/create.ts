@@ -56,6 +56,15 @@ function listKeys(keys: EnvKey[]): string {
 }
 
 /**
+ * Said on stderr in every mode when --env kept an existing DATABASE_URL: the
+ * file then holds the old URL next to the new database's CLAIM_URL and
+ * DATABASE_EXPIRES_AT.
+ */
+function keptDatabaseUrlNote(envPath: string): string {
+  return `No connection string was returned, so the existing DATABASE_URL in ${envPath} was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL.`;
+}
+
+/**
  * Run --copy and --open once the database exists. A helper that fails only
  * warns on stderr and the command still exits with 0: an agent retries on a
  * non-zero exit, and every retry creates another database.
@@ -244,6 +253,9 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         printError(`Failed to write environment variables to ${envPath}: ${writeResult.error}`);
         return exitWhenFlushed(1);
       }
+      if (writeResult?.kept.includes("DATABASE_URL")) {
+        printError(keptDatabaseUrlNote(envPath!));
+      }
       if (!result.connectionString) return exitWhenFlushed(1);
       return flushOutput();
     }
@@ -285,11 +297,13 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
             : "";
         printSuccess(`Wrote ${listKeys(written)} to ${envPath}${replacedNote}`);
         if (writeResult.kept.includes("DATABASE_URL")) {
-          printError(
-            `No connection string was returned, so the existing DATABASE_URL in ${envPath} was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL.`
-          );
+          printError(keptDatabaseUrlNote(envPath!));
         }
         printClaimReminder(result, "stdout", ttlMs);
+      } else if (writeResult.kept.includes("DATABASE_URL")) {
+        // --quiet keeps stdout for the connection string; the note still has
+        // to be said, as the file now mixes two databases.
+        printError(keptDatabaseUrlNote(envPath!));
       }
     }
 
