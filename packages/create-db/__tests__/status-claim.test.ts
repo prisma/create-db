@@ -17,8 +17,23 @@ const CLI_PATH = path.resolve(__dirname, "../dist/cli.mjs");
 
 // More than 72 hours away, whenever the tests run: printed without a hint.
 const FAR_TIME = "2099-01-02T03:04:05Z";
+// A claim service whose clock is years from this machine's. By its clock,
+// the `Date` header of its answer, the database has two hours left.
+const SERVICE_CLOCK = "Wed, 02 Jan 2030 01:04:00 GMT";
+const SERVICE_CLOCK_TIME = "2030-01-02T03:04:05Z";
 
-const ANSWERS: Record<string, { status: number; body: string }> = {
+const ANSWERS: Record<string, { status: number; body: string; date?: string | null }> = {
+  proj_service_clock: {
+    status: 200,
+    body: JSON.stringify({ state: "unclaimed", deletionDate: SERVICE_CLOCK_TIME }),
+    date: SERVICE_CLOCK,
+  },
+  // The service's clock is past the time it reports.
+  proj_overdue: {
+    status: 200,
+    body: JSON.stringify({ state: "unclaimed", deletionDate: "2030-01-02T01:00:00Z" }),
+    date: SERVICE_CLOCK,
+  },
   proj_fresh: { status: 200, body: JSON.stringify({ state: "unclaimed" }) },
   proj_far: { status: 200, body: JSON.stringify({ state: "unclaimed", deletionDate: FAR_TIME }) },
   proj_bad_time: { status: 200, body: JSON.stringify({ state: "unclaimed", deletionDate: "soon" }) },
@@ -54,9 +69,13 @@ beforeAll(async () => {
       ANSWERS.proj_dated = {
         status: 200,
         body: JSON.stringify({ state: "unclaimed", deletionDate: datedTime }),
+        // No Date header: the CLI has only this machine's clock to count from.
+        date: null,
       };
     }
     const answer = url.pathname === "/api/status" ? ANSWERS[projectID] : undefined;
+    if (answer?.date === null) res.sendDate = false;
+    else if (answer?.date) res.setHeader("Date", answer.date);
     res.writeHead(answer?.status ?? 404, { "Content-Type": "application/json" });
     res.end(answer?.body ?? JSON.stringify({ error: "not_found" }));
   });
@@ -182,6 +201,34 @@ describe("create-db status", () => {
       ]);
     }
   );
+
+  it.each([{}, { TZ: "Asia/Tokyo", LC_ALL: "de_DE.UTF-8" }])(
+    "counts how long is left on the claim service's clock, not this machine's (%j)",
+    async (env) => {
+      const result = await runCli(["status", "proj_service_clock"], workerUrl, env);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.split("\n").at(-1)).toBe(
+        `Deleted at: ${SERVICE_CLOCK_TIME} (in 2 h) unless claimed`
+      );
+
+      const json = await runCli(["status", "proj_service_clock", "--json"], workerUrl, env);
+      expect(JSON.parse(json.stdout)).toEqual({
+        success: true,
+        projectId: "proj_service_clock",
+        state: "unclaimed",
+        claimUrl: `${workerUrl}/claim?projectID=proj_service_clock&utm_source=create-db&utm_medium=cli`,
+        deletionDate: SERVICE_CLOCK_TIME,
+      });
+    }
+  );
+
+  it("leaves the hint out when the claim service's clock has passed the time", async () => {
+    const result = await runCli(["status", "proj_overdue"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.split("\n").at(-1)).toBe(
+      "Deleted at: 2030-01-02T01:00:00Z unless claimed"
+    );
+  });
 
   it("leaves the hint out for a time further away than a database can live", async () => {
     const result = await runCli(["status", "proj_far"]);
@@ -313,6 +360,18 @@ describe("create-db claim", () => {
       `Claim URL: ${workerUrl}/claim?projectID=proj_dated&utm_source=create-db&utm_medium=cli`,
       `Deleted at: ${datedTime} (in 2 h) unless claimed`,
     ]);
+  });
+
+  it("counts how long is left on the claim service's clock, not this machine's", async () => {
+    const text = await runCli(["claim", "proj_service_clock"]);
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout.split("\n")).toEqual([
+      `Claim URL: ${workerUrl}/claim?projectID=proj_service_clock&utm_source=create-db&utm_medium=cli`,
+      `Deleted at: ${SERVICE_CLOCK_TIME} (in 2 h) unless claimed`,
+    ]);
+
+    const json = await runCli(["claim", "proj_service_clock", "--json"]);
+    expect(JSON.parse(json.stdout)).not.toHaveProperty("remainingMs");
   });
 
   it("prints the claim URL alone when the claim service sends no time", async () => {

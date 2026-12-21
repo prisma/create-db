@@ -132,8 +132,9 @@ export function formatDeletionTime(deletionDate: string, remainingMs?: number) {
 /**
  * The deletion line of the plain output, `status` and `claim`.
  * @param deletionDate - ISO deletion date
- * @param remainingMs - Time left: the requested lifetime right after create.
- *   Later it is counted from this machine's clock.
+ * @param remainingMs - Time left: the requested lifetime right after create,
+ *   and later what the claim service's clock says. Without either it is
+ *   counted from this machine's clock.
  */
 export function formatDeletionLine(
   deletionDate: string,
@@ -222,13 +223,15 @@ export function withOutputMode(
 /**
  * A short message for the person, ready to show as is. Agents paraphrase a
  * `nextStep` and often drop the claim URL; a finished sentence survives.
- * The deletion time has no "in 72 h" hint here or in the other `--json`
- * instructions: an agent repeats them later, when the hint would be wrong.
+ * An agent repeats this message later, when "in 72 h" would be wrong, so the
+ * hint here is the lifetime counted from creation, which stays true. The
+ * other `--json` instructions are for the agent and carry the UTC time alone.
  * @param result - The successful database creation result
+ * @param ttlMs - The lifetime that was asked for
  * @returns The message, with the claim URL and UTC deletion time
  */
-export function formatUserMessage(result: DatabaseResult) {
-  return `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)}. Claim it before you deploy or share an app that uses it.`;
+export function formatUserMessage(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
+  return `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)} (${formatDuration(ttlMs)} after creation). Claim it before you deploy or share an app that uses it.`;
 }
 
 /**
@@ -254,14 +257,19 @@ export function formatFinalStep(result: DatabaseResult) {
  * - `warnings`: only when `--copy` or `--open` failed; the database exists.
  * @param result - The successful database creation result
  * @param warnings - What failed after the database was created
+ * @param ttlMs - The lifetime that was asked for
  * @returns The JSON payload
  */
-export function formatJsonResult(result: DatabaseResult, warnings: CliWarning[] = []) {
+export function formatJsonResult(
+  result: DatabaseResult,
+  warnings: CliWarning[] = [],
+  ttlMs = MAX_TTL_MS
+) {
   return {
     ...result,
     ...(warnings.length > 0 ? { warnings } : {}),
     agentGuidance,
-    userMessage: formatUserMessage(result),
+    userMessage: formatUserMessage(result, ttlMs),
     nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
     finalStep: formatFinalStep(result),
   };

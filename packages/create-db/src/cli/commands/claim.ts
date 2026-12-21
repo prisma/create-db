@@ -54,8 +54,9 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   ) {
     return failLookup(lookup, input.json);
   }
-  const state = lookup.success ? lookup.status.state : undefined;
-  const deletionDate = lookup.success ? lookup.status.deletionDate : undefined;
+  const status = lookup.success ? lookup.status : undefined;
+  const state = status?.state;
+  const deletionDate = status?.deletionDate;
 
   // Only a checked project id reaches the URL and the browser.
   const claimUrl = projectClaimUrl(claimWorkerUrl, projectId);
@@ -90,6 +91,6 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
     printSuccess("Opened the claim page in your browser.");
   }
   console.log(`Claim URL: ${claimUrl}`);
-  if (deletionDate) console.log(formatDeletionLine(deletionDate));
+  if (deletionDate) console.log(formatDeletionLine(deletionDate, status?.remainingMs));
   return exitWhenFlushed(0);
 }

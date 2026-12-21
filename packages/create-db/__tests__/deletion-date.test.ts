@@ -22,6 +22,10 @@ const NOT_A_TIME = [
   "2026-10-30 12:48:58Z",
   "2026-13-45T99:99:99Z",
   " 2026-10-30T12:48:58Z",
+  // Dates that do not exist, which the engine would read as the next day.
+  "2026-02-30T00:00:00Z",
+  "2026-10-30T24:00:00Z",
+  "2026-10-30T12:48:60Z",
 ];
 
 describe("parseDeletionDate", () => {
@@ -190,5 +194,67 @@ describe("lookupProjectStatus deletionDate", () => {
       success: true,
       status: { projectId: "proj_1", state: "claimed_or_deleted" },
     });
+  });
+});
+
+describe("lookupProjectStatus remainingMs", () => {
+  const DELETION = "2026-10-30T12:48:58Z";
+  const lookup = (body: unknown, date?: string) =>
+    lookupProjectStatus("https://claim.example.test", "proj_1", async () =>
+      Response.json(body, date === undefined ? {} : { headers: { Date: date } })
+    );
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(["2001-01-01T00:00:00Z", "2026-10-30T11:48:58Z", "2040-01-01T00:00:00Z"])(
+    "counts the time left on the claim service's clock when this machine says %s",
+    async (localNow) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(localNow));
+      const result = await lookup(
+        { state: "unclaimed", deletionDate: DELETION },
+        "Fri, 30 Oct 2026 10:48:58 GMT"
+      );
+      expect(result).toEqual({
+        success: true,
+        status: {
+          projectId: "proj_1",
+          state: "unclaimed",
+          deletionDate: DELETION,
+          remainingMs: 2 * HOUR,
+        },
+      });
+    }
+  );
+
+  it("is not positive once the claim service's clock has passed the time", async () => {
+    const result = await lookup(
+      { state: "unclaimed", deletionDate: DELETION },
+      "Fri, 30 Oct 2026 12:49:00 GMT"
+    );
+    expect(result).toMatchObject({ success: true, status: { remainingMs: -2000 } });
+  });
+
+  it.each([undefined, "", "soon"])(
+    "is absent when the answer's Date header is %j",
+    async (date) => {
+      const result = await lookup({ state: "unclaimed", deletionDate: DELETION }, date);
+      expect(result).toEqual({
+        success: true,
+        status: { projectId: "proj_1", state: "unclaimed", deletionDate: DELETION },
+      });
+    }
+  );
+
+  it.each([
+    { state: "unclaimed" },
+    { state: "unclaimed", deletionDate: "soon" },
+    { state: "claimed_or_deleted", deletionDate: DELETION },
+  ])("is absent without a deletion time (%j)", async (body) => {
+    const result = await lookup(body, "Fri, 30 Oct 2026 10:48:58 GMT");
+    expect(result).toMatchObject({ success: true });
+    if (result.success) expect(result.status).not.toHaveProperty("remainingMs");
   });
 });

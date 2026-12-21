@@ -57,7 +57,7 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
     return failLookup(lookup, input.json);
   }
 
-  const { state, deletionDate } = lookup.status;
+  const { state, deletionDate, remainingMs } = lookup.status;
   const claimUrl =
     state === "unclaimed" ? projectClaimUrl(claimWorkerUrl, projectId) : undefined;
 
@@ -72,7 +72,7 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
   } else if (state === "unclaimed") {
     printSuccess(`${projectId} is unclaimed.`);
     console.log(`Claim it for free, no card: ${claimUrl}`);
-    if (deletionDate) console.log(formatDeletionLine(deletionDate));
+    if (deletionDate) console.log(formatDeletionLine(deletionDate, remainingMs));
   } else {
     console.log(
       `${projectId} may already be claimed or expired. If you claimed it, it is in your Prisma Console: https://console.prisma.io`

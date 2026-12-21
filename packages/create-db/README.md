@@ -163,7 +163,7 @@ When using `--json` with `create`, the output includes:
   "name": "2026-10-27T12:48:56.000Z",
   "projectId": "proj_...",
   "agentGuidance": "Optional Prisma skills: npx skills add prisma/skills | After claiming, deploy your app to Prisma Compute: https://www.prisma.io/docs/compute",
-  "userMessage": "Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): https://create-db.prisma.io/claim?projectID=... . Unclaimed, it is deleted on 2026-10-30T12:48:58Z. Claim it before you deploy or share an app that uses it.",
+  "userMessage": "Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): https://create-db.prisma.io/claim?projectID=... . Unclaimed, it is deleted on 2026-10-30T12:48:58Z (72 h after creation). Claim it before you deploy or share an app that uses it.",
   "nextStep": "Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at 2026-10-30T12:48:58Z. Send them the full claim URL https://create-db.prisma.io/claim?projectID=...",
   "finalStep": "When your task is done, repeat the claim URL and exact UTC deletion time in your private final message. Do not paste the connection string or password into chat. Include both lines exactly.\nClaim this database for free with a Prisma account before 2026-10-30T12:48:58Z or it will be deleted.\nhttps://create-db.prisma.io/claim?projectID=..."
 }
@@ -171,7 +171,7 @@ When using `--json` with `create`, the output includes:
 
 `deletionDate` is ISO 8601 UTC to the second: the time the service has scheduled the deletion for. An older service returns none, and the CLI then counts the lifetime from its own clock.
 
-`userMessage`, `nextStep` and `finalStep` are for agents and scripts that run `create-db` for someone else: the database is deleted at `deletionDate` unless that person opens `claimUrl` and claims it. They give the UTC time without "in 72 h", so they stay true when they are repeated later.
+`userMessage`, `nextStep` and `finalStep` are for agents and scripts that run `create-db` for someone else: the database is deleted at `deletionDate` unless that person opens `claimUrl` and claims it. They are repeated later, when "in 72 h" would no longer be true. So `userMessage` gives the UTC time with the lifetime counted from creation, such as "(72 h after creation)" or "(2 h after creation)" with `--ttl 2h`, and `nextStep` and `finalStep` give the UTC time alone.
 
 | Field | When to use it |
 |-------|----------------|
@@ -219,7 +219,7 @@ CLAIM_URL="https://create-db.prisma.io/claim?projectID=..."
 DATABASE_EXPIRES_AT="2026-10-30T12:48:58Z"
 ```
 
-`DATABASE_EXPIRES_AT` is when the database is deleted unless it is claimed, in ISO 8601 UTC: the same value as `deletionDate` in the JSON output. Claiming the database keeps it, and the line then no longer applies.
+`DATABASE_EXPIRES_AT` is when the database is deleted unless it is claimed, in ISO 8601 UTC: the same value as `deletionDate` in the JSON output. Claiming the database keeps it, and the line then no longer applies. It is the deadline of the database behind `CLAIM_URL`. If the CLI kept an existing `DATABASE_URL` because no connection string was returned, it is not the deadline of that `DATABASE_URL`.
 
 The CLI also prints the claim URL and deletion time, so the person running it can claim the database before it is deleted:
 
@@ -408,7 +408,7 @@ npx create-db claim proj_abc123           # print the claim URL
 npx create-db claim proj_abc123 --open    # open it in your browser
 ```
 
-For an unclaimed database, both commands also give the deletion time when the service knows it: a line such as `Deleted at: 2026-10-30T12:48:58Z (in 1 h 59 min) unless claimed`, and `deletionDate` with `--json`. The hint counts from your machine's clock; the UTC time is the service's. A database created before the service kept this time has no such line and no `deletionDate`.
+For an unclaimed database, both commands also give the deletion time when the service knows it: a line such as `Deleted at: 2026-10-30T12:48:58Z (in 1 h 59 min) unless claimed`, and `deletionDate` with `--json`. The UTC time is the service's, and the hint is counted on the service's clock (the `Date` header of its answer), so a wrong clock on your machine does not change either. The hint is left out when the time has passed. A database created before the service kept this time has no such line and no `deletionDate`.
 
 `unclaimed` means the database is available to claim. `claimed_or_deleted` means the service could not find it among unclaimed databases. It may already be claimed, expired, or the project ID may be incorrect. Use `claim` to get the link and sign in to check. If the status service is unavailable, `claim` still gives you the link.
 

@@ -22,6 +22,13 @@ export type ProjectStatus = {
    * worker, or a database it has no record of.
    */
   deletionDate?: string;
+  /**
+   * Milliseconds from the worker's answer to `deletionDate`, counted on the
+   * worker's clock (the `Date` header of its answer), so a wrong clock on
+   * this machine cannot promise more time than is left. Absent without
+   * `deletionDate` or a readable header.
+   */
+  remainingMs?: number;
 };
 
 export type StatusError = CliJsonError & {
@@ -130,12 +137,16 @@ export async function lookupProjectStatus(
     // Anything that is not a time is left out; the state is still good.
     const deletionTime =
       body.state === "unclaimed" ? parseDeletionDate(body.deletionDate) : undefined;
+    const answeredAt = Date.parse(response.headers.get("date") ?? "");
     return {
       success: true,
       status: {
         projectId,
         state: body.state,
         ...(deletionTime === undefined ? {} : { deletionDate: toDeletionDate(deletionTime) }),
+        ...(deletionTime === undefined || !Number.isFinite(answeredAt)
+          ? {}
+          : { remainingMs: deletionTime - answeredAt }),
       },
     };
   }

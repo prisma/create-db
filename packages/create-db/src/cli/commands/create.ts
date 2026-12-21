@@ -230,7 +230,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
           writeResult && !writeResult.success
             ? []
             : await applyCopyAndOpen(input, result, "json");
-        printJson(formatJsonResult(result, warnings));
+        printJson(formatJsonResult(result, warnings, ttlMs));
       } else {
         printJson({
           ...noConnectionStringError().toJson(),
@@ -286,7 +286,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         printSuccess(`Wrote ${listKeys(written)} to ${envPath}${replacedNote}`);
         if (writeResult.kept.includes("DATABASE_URL")) {
           printError(
-            `No connection string was returned, so the existing DATABASE_URL in ${envPath} was left unchanged.`
+            `No connection string was returned, so the existing DATABASE_URL in ${envPath} was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL.`
           );
         }
         printClaimReminder(result, "stdout", ttlMs);

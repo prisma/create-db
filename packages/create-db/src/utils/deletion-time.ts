@@ -7,7 +7,10 @@ export function parseDeletionDate(value: unknown): number | undefined {
     return undefined;
   }
   const time = Date.parse(value);
-  return Number.isFinite(time) ? time : undefined;
+  if (!Number.isFinite(time)) return undefined;
+  // The engine reads a date that does not exist, such as February 30 or
+  // 24:00:00, as the next day. That is not the time the service wrote.
+  return new Date(time).toISOString().slice(0, 19) === value.slice(0, 19) ? time : undefined;
 }
 
 /**

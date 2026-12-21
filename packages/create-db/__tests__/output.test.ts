@@ -674,14 +674,30 @@ describe("formatUserMessage", () => {
   it("is a ready-to-show message with the claim URL, the deletion time and the deploy warning", () => {
     const message = formatUserMessage(sampleResult);
     expect(message).toContain(sampleResult.claimUrl);
-    expect(message).toContain("Unclaimed, it is deleted on 2026-10-29T12:00:00Z. ");
+    expect(message).toContain(
+      "Unclaimed, it is deleted on 2026-10-29T12:00:00Z (72 h after creation). "
+    );
     expect(message).toContain("before you deploy or share");
   });
 
-  it("has no relative hint, which would be wrong when the message is repeated later", () => {
-    const json = formatJsonResult(sampleResult);
+  it.each([
+    [undefined, "72 h"],
+    [2 * HOUR, "2 h"],
+    [30 * MINUTE, "30 min"],
+  ])("says how long after creation that is (%s)", (ttlMs, lifetime) => {
+    const sentence = `Unclaimed, it is deleted on 2026-10-29T12:00:00Z (${lifetime} after creation). `;
+    expect(formatUserMessage(sampleResult, ttlMs)).toContain(sentence);
+    expect(formatJsonResult(sampleResult, [], ttlMs).userMessage).toContain(sentence);
+  });
+
+  it("has no hint counted from now, which would be wrong when the message is repeated later", () => {
+    const json = formatJsonResult(sampleResult, [], 2 * HOUR);
     for (const text of [json.userMessage, json.nextStep, json.finalStep]) {
       expect(text).not.toMatch(/\(in \d/);
+    }
+    // The instructions for the agent carry the UTC time alone.
+    for (const text of [json.nextStep, json.finalStep]) {
+      expect(text).not.toContain("after creation");
     }
   });
 
@@ -776,7 +792,7 @@ describe.each([
 
   it("puts the claim link before the deletion date in JSON", () => {
     expect(formatUserMessage(result)).toBe(
-      `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${deletion}. Claim it before you deploy or share an app that uses it.`
+      `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${deletion} (72 h after creation). Claim it before you deploy or share an app that uses it.`
     );
     expect(formatJsonResult(result).nextStep.endsWith(result.claimUrl)).toBe(true);
   });
