@@ -12,11 +12,7 @@ function steps() {
 
 // workerd only constructs a WorkflowEntrypoint itself, so run the method on a stand-in `this`
 function runWorkflow(payload: Record<string, unknown>, step = steps()) {
-	return DeleteDbWorkflow.prototype.run.call(
-		{ env: { INTEGRATION_TOKEN: 'test-token' } } as any,
-		{ payload } as any,
-		step as any,
-	);
+	return DeleteDbWorkflow.prototype.run.call({ env: { INTEGRATION_TOKEN: 'test-token' } } as any, { payload } as any, step as any);
 }
 
 describe('DeleteDbWorkflow', () => {
@@ -90,17 +86,13 @@ describe('DeleteDbWorkflow', () => {
 		const step = steps();
 		step.sleepUntil.mockRejectedValue(new Error('engine unavailable'));
 
-		await expect(runWorkflow({ projectID: 'proj_1', deleteAt: Date.now() + HOUR_MS }, step)).rejects.toThrow(
-			'engine unavailable',
-		);
+		await expect(runWorkflow({ projectID: 'proj_1', deleteAt: Date.now() + HOUR_MS }, step)).rejects.toThrow('engine unavailable');
 		expect(deletions()).toEqual([]);
 	});
 
 	it('fails when the project cannot be deleted, or when there is none', async () => {
 		fetchMock.mockImplementation(async () => new Response(null, { status: 500, statusText: 'Server Error' }));
-		await expect(runWorkflow({ projectID: 'proj_1', deleteAt: Date.now() + HOUR_MS })).rejects.toThrow(
-			'Failed to delete project',
-		);
+		await expect(runWorkflow({ projectID: 'proj_1', deleteAt: Date.now() + HOUR_MS })).rejects.toThrow('Failed to delete project');
 
 		await expect(runWorkflow({ deleteAt: Date.now() + HOUR_MS })).rejects.toThrow('No projectID provided.');
 	});

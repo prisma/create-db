@@ -102,7 +102,11 @@ describe("describeDeletion", () => {
     ["the clock reading is not a number", DELETION_DATE, Number.NaN],
     ["the time has come", DELETION_DATE, DELETE_AT],
     ["the time has passed", DELETION_DATE, DELETE_AT + HOUR],
-    ["the time is further away than a database lives", DELETION_DATE, DELETE_AT - 73 * HOUR],
+    [
+      "the time is further away than a database lives",
+      DELETION_DATE,
+      DELETE_AT - 73 * HOUR,
+    ],
   ])("says nothing when %s", (_, deletionDate, now) => {
     expect(describeDeletion(deletionDate, now)).toBeUndefined();
   });
