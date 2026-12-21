@@ -47,6 +47,9 @@ let returnConnectionString = true;
 let healthStatus = 200;
 let createFails = false;
 let createRequests = 0;
+let regionsStatus = 200;
+/** A path the stand-in answers by closing the connection without a response. */
+let droppedPath: "/regions" | "/create" | undefined;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -60,6 +63,8 @@ beforeAll(async () => {
 
       if (req.url === "/health") return json(healthStatus, {});
       if (req.url === "/regions") {
+        if (droppedPath === "/regions") return void req.socket.destroy();
+        if (regionsStatus !== 200) return json(regionsStatus, { error: "unavailable" });
         return json(200, [
           {
             id: "us-east-1",
@@ -74,6 +79,7 @@ beforeAll(async () => {
       }
       if (req.url === "/create" && req.method === "POST") {
         createRequests++;
+        if (droppedPath === "/create") return void req.socket.destroy();
         if (createFails) return json(500, { error: { message: "Internal error", status: 500 } });
         return json(201, {
           data: {
@@ -109,6 +115,8 @@ beforeEach(() => {
   healthStatus = 200;
   createFails = false;
   createRequests = 0;
+  regionsStatus = 200;
+  droppedPath = undefined;
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-local-"));
 });
 
@@ -143,6 +151,31 @@ function terminalEnv() {
   fs.writeFileSync(shim, `
     process.stdin.isTTY = process.stdout.isTTY = true;
     process.stdout.getColorDepth = require("node:tty").WriteStream.prototype.getColorDepth;
+  `);
+  return { NODE_OPTIONS: `--require="${shim}"` };
+}
+
+/** A port nothing listens on. */
+async function closedPortUrl() {
+  const probe = http.createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const port = (probe.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return `http://127.0.0.1:${port}`;
+}
+
+/**
+ * Without --region the CLI first looks up the location on a public service.
+ * Fail that lookup inside the CLI process, so the test stays offline.
+ */
+function noLocationEnv() {
+  const shim = path.join(workDir, "no-location.cjs");
+  fs.writeFileSync(shim, `
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (url, init) =>
+      String(url).startsWith("https://ipapi.co/")
+        ? Promise.reject(new TypeError("fetch failed"))
+        : fetch(url, init);
   `);
   return { NODE_OPTIONS: `--require="${shim}"` };
 }
@@ -215,23 +248,28 @@ function helperPath({ copy = "", open = "" }) {
 }
 
 describe("service errors", () => {
+  /** Hold the first stderr write past the point where the CLI exits. */
+  function slowStderrShim() {
+    const shim = path.join(workDir, "slow-stderr.cjs");
+    fs.writeFileSync(shim, `
+      const write = process.stderr.write;
+      process.stderr.write = function (...args) {
+        this.write = write;
+        this.cork();
+        setTimeout(() => this.uncork(), 60);
+        return this.write(...args);
+      };
+    `);
+    return shim;
+  }
+
   it.each([false, true])(
     "flushes the offline message to a slow stderr pipe (terminal: %s)",
     async (terminal) => {
       healthStatus = 503;
-      const shim = path.join(workDir, "slow-stderr.cjs");
-      fs.writeFileSync(shim, `
-        const write = process.stderr.write;
-        process.stderr.write = function (...args) {
-          this.write = write;
-          this.cork();
-          setTimeout(() => this.uncork(), 60);
-          return this.write(...args);
-        };
-      `);
       const options = terminal ? terminalEnv().NODE_OPTIONS : "";
       const result = await runCli(["--region", "us-east-1"], {
-        NODE_OPTIONS: `${options} --require="${shim}"`,
+        NODE_OPTIONS: `${options} --require="${slowStderrShim()}"`,
       });
       expect(result.exitCode).toBe(1);
       expect(result.stdout).toBe("");
@@ -240,6 +278,91 @@ describe("service errors", () => {
       expect(createRequests).toBe(0);
     }
   );
+
+  const UNREACHABLE =
+    "Cannot reach the Prisma Postgres API server.\n" +
+    "Check the internet connection and https://www.prisma-status.com/, then retry.";
+  const REGIONS_FAILED =
+    "Failed to fetch regions. Status: 503 Service Unavailable\nRetry in a few seconds.";
+  const REGION_NOT_OFFERED =
+    "Invalid region: eu-west-3. Available regions: us-east-1\n" +
+    "Run create-db regions to list available regions, then pass one with --region.";
+  const REGION = ["--region", "us-east-1"];
+
+  type Failure =
+    | "unreachable"
+    | "regions dropped"
+    | "regions 503"
+    | "create dropped"
+    | "region not offered";
+  const failed = (failure: Failure, args: string[], stderr: string, terminal = false) => ({
+    failure,
+    args,
+    stderr,
+    terminal,
+  });
+
+  // Without --json, a failure is its message and hint on stderr and exit code
+  // 1, in every mode: never the error object with its stack trace.
+  it.each([
+    failed("unreachable", [], UNREACHABLE),
+    failed("unreachable", REGION, UNREACHABLE),
+    failed("unreachable", ["--quiet", ...REGION], UNREACHABLE),
+    failed("unreachable", ["--env", ".env", ...REGION], UNREACHABLE),
+    failed("unreachable", ["--ttl", "1h", ...REGION], UNREACHABLE),
+    failed("unreachable", ["--quiet", ...REGION], UNREACHABLE, true),
+    failed("unreachable", ["--env", ".env", ...REGION], UNREACHABLE, true),
+    failed("unreachable", ["regions"], UNREACHABLE),
+    failed("unreachable", ["regions"], UNREACHABLE, true),
+    failed("regions dropped", REGION, UNREACHABLE),
+    failed("regions dropped", REGION, UNREACHABLE, true),
+    failed("regions dropped", ["regions"], UNREACHABLE),
+    failed("regions 503", REGION, REGIONS_FAILED),
+    failed("regions 503", REGION, REGIONS_FAILED, true),
+    failed("regions 503", ["regions"], REGIONS_FAILED),
+    failed("create dropped", [], UNREACHABLE),
+    failed("create dropped", REGION, UNREACHABLE),
+    failed("create dropped", ["--quiet", ...REGION], UNREACHABLE),
+    failed("create dropped", ["--env", ".env", ...REGION], UNREACHABLE),
+    failed("create dropped", ["--ttl", "1h", ...REGION], UNREACHABLE),
+    failed("create dropped", REGION, UNREACHABLE, true),
+    failed("create dropped", ["--quiet", ...REGION], UNREACHABLE, true),
+    failed("region not offered", ["--region", "eu-west-3"], REGION_NOT_OFFERED),
+    failed("region not offered", ["--region", "eu-west-3"], REGION_NOT_OFFERED, true),
+  ])(
+    "prints the message without a stack trace ($failure, $args, terminal: $terminal)",
+    async ({ failure, args, stderr, terminal }) => {
+      if (failure === "regions dropped") droppedPath = "/regions";
+      if (failure === "regions 503") regionsStatus = 503;
+      if (failure === "create dropped") droppedPath = "/create";
+
+      const result = await runCli(args, {
+        ...(terminal ? terminalEnv() : args.includes("--region") ? {} : noLocationEnv()),
+        ...(failure === "unreachable" ? { CREATE_DB_WORKER_URL: await closedPortUrl() } : {}),
+      });
+
+      expect(stripVTControlCharacters(result.stderr)).toBe(stderr);
+      expect(result.stderr).not.toMatch(/^\s+at /m);
+      expect(result.exitCode).toBe(1);
+      // Only create's terminal layout prints before the request: its heading.
+      const heading =
+        terminal && !args.some((arg) => ["regions", "--quiet", "--env"].includes(arg));
+      if (!heading) expect(result.stdout).toBe("");
+      expect(result.stdout).not.toContain(CONNECTION_STRING);
+      expect(createRequests).toBe(failure === "create dropped" ? 1 : 0);
+      expect(fs.existsSync(path.join(workDir, ".env"))).toBe(false);
+    }
+  );
+
+  it("flushes the message of a failed request to a slow stderr pipe", async () => {
+    const result = await runCli(REGION, {
+      CREATE_DB_WORKER_URL: await closedPortUrl(),
+      NODE_OPTIONS: `--require="${slowStderrShim()}"`,
+    });
+    expect(result.stderr).toBe(UNREACHABLE);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+  });
 });
 
 describe("claim link handoff", () => {
