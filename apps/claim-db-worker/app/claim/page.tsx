@@ -34,6 +34,8 @@ export default async function ClaimPage({
       <ClaimContent
         analytics={{ key: env.POSTHOG_API_KEY, host: env.POSTHOG_PROXY_HOST }}
         state={status?.state}
+        deletionDate={status?.deletionDate}
+        renderedAt={status?.readAt}
       />
     </Suspense>
   );
@@ -58,7 +60,10 @@ async function claimPageStatus(projectID: string) {
         ? readProjectStatus(projectID, controller.signal)
         : undefined
     );
-    return await Promise.race([lookup, deadline]);
+    const status = await Promise.race([lookup, deadline]);
+    // This worker's clock, read once per request: the page counts the time
+    // left from it, on the server and in the browser alike.
+    return status && { ...status, readAt: Date.now() };
   } finally {
     clearTimeout(timer);
   }

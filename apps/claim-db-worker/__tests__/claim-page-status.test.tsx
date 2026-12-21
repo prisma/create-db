@@ -22,11 +22,22 @@ vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 
 const { default: ClaimPage } = await import("../app/claim/page");
 
-/** The `state` the page hands to ClaimContent. */
-async function renderedState(query: Record<string, string>) {
+type ContentProps = {
+  state?: string;
+  deletionDate?: string;
+  renderedAt?: number;
+};
+
+/** What the page hands to ClaimContent. */
+async function renderedProps(query: Record<string, string>) {
   const element = await ClaimPage({ searchParams: Promise.resolve(query) });
   // <Suspense><ClaimContent state=… /></Suspense>
-  return (element.props.children as { props: { state?: string } }).props.state;
+  return (element.props.children as { props: ContentProps }).props;
+}
+
+/** The `state` the page hands to ClaimContent. */
+async function renderedState(query: Record<string, string>) {
+  return (await renderedProps(query)).state;
 }
 
 beforeEach(() => {
@@ -93,5 +104,46 @@ describe("claim page state lookup", () => {
     await expect(renderedState({})).resolves.toBeUndefined();
     expect(limit).not.toHaveBeenCalled();
     expect(readProjectStatus).not.toHaveBeenCalled();
+  });
+});
+
+// DR-9407
+describe("claim page deletion time", () => {
+  it("hands over the deletion time with this worker's clock, read once", async () => {
+    readProjectStatus.mockResolvedValue({
+      state: "unclaimed",
+      deletionDate: "2026-10-30T12:48:58Z",
+    });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1793357338000);
+    try {
+      await expect(renderedProps({ projectID: "proj_a" })).resolves.toMatchObject({
+        state: "unclaimed",
+        deletionDate: "2026-10-30T12:48:58Z",
+        renderedAt: 1793357338000,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("hands over no time when the worker has none for the database", async () => {
+    readProjectStatus.mockResolvedValue({ state: "unclaimed" });
+    const props = await renderedProps({ projectID: "proj_a" });
+    expect(props.state).toBe("unclaimed");
+    expect(props.deletionDate).toBeUndefined();
+  });
+
+  it("hands over no time when the lookup is skipped or too slow", async () => {
+    limit.mockResolvedValue({ success: false });
+    await expect(renderedProps({ projectID: "proj_a" })).resolves.toMatchObject({
+      state: undefined,
+      deletionDate: undefined,
+      renderedAt: undefined,
+    });
+
+    await expect(renderedProps({})).resolves.toMatchObject({
+      deletionDate: undefined,
+      renderedAt: undefined,
+    });
   });
 });

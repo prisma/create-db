@@ -16,15 +16,22 @@ import {
 } from "@/lib/analytics-browser";
 import { parseRegion } from "@/lib/claim-callback";
 import { startClaimSignIn } from "@/lib/start-sign-in";
+import { describeDeletion } from "@/lib/deletion-time";
 import type { ProjectState } from "@/lib/project-status";
 
 export function ClaimContent({
   analytics,
   state,
+  deletionDate,
+  renderedAt,
 }: {
   analytics?: BrowserAnalyticsConfig;
   /** The database's state before sign-in; see `readProjectStatus`. */
   state?: ProjectState;
+  /** When the database is deleted unless claimed (ISO 8601 UTC), if known. */
+  deletionDate?: string;
+  /** The server's clock when it rendered the page, in epoch milliseconds. */
+  renderedAt?: number;
 }) {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -92,6 +99,10 @@ export function ClaimContent({
     }
   };
 
+  // Built from the props alone, never from the browser's clock or locale:
+  // the server's HTML and the first render in the browser must be the same.
+  const deletion = describeDeletion(deletionDate, renderedAt);
+
   if (state === "claimed_or_deleted") {
     return (
       <StatePanel>
@@ -135,11 +146,28 @@ export function ClaimContent({
       </div>
 
       <p className="mt-10 max-w-[48ch] text-pretty text-muted-foreground">
-        *Your database will be{" "}
-        <strong className="font-semibold text-foreground">
-          deleted 72 hours after creation
-        </strong>{" "}
-        unless you claim it.
+        {deletion ? (
+          <>
+            *Deleted on{" "}
+            <time
+              dateTime={deletion.dateTime}
+              className="font-semibold text-foreground"
+            >
+              {deletion.utc}
+            </time>{" "}
+            {`(in ${deletion.left}) unless you claim it.`}
+          </>
+        ) : (
+          // No exact time is known. 72 hours is the longest a database lives;
+          // one created with a shorter --ttl is deleted sooner.
+          <>
+            *Deleted{" "}
+            <strong className="font-semibold text-foreground">
+              within 72 hours of creation
+            </strong>{" "}
+            unless you claim it.
+          </>
+        )}
       </p>
     </StatePanel>
   );

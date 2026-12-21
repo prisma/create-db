@@ -5,10 +5,11 @@ import { buildRateLimitKey } from "@/lib/server/ratelimit";
 
 /**
  * `GET /api/status?projectID=<id>`: where a create-db database stands, for
- * `create-db status` and agents. Answers `{ state }` only (see
- * `ProjectState`): 200 for `unclaimed` and `claimed_or_deleted`, 503 for
- * `unknown`. No ids, owner or upstream text. Rate limited like the rest of
- * the claim worker.
+ * `create-db status` and agents. Answers `{ state }` (see `ProjectState`):
+ * 200 for `unclaimed` and `claimed_or_deleted`, 503 for `unknown`. An
+ * unclaimed database also has `deletionDate`, the time it is deleted (ISO
+ * 8601 UTC), when the create-db worker has a record of it. No ids, owner or
+ * upstream text. Rate limited like the rest of the claim worker.
  */
 export async function GET(request: NextRequest) {
   const headers = { "Cache-Control": "no-store" };
@@ -41,7 +42,9 @@ export async function GET(request: NextRequest) {
 
   const status = await readProjectStatus(projectID);
   return NextResponse.json(
-    { state: status.state },
+    status.deletionDate
+      ? { state: status.state, deletionDate: status.deletionDate }
+      : { state: status.state },
     {
       status: status.state === "unknown" ? 503 : 200,
       headers,
