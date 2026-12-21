@@ -178,6 +178,10 @@ describe("toCliJsonError", () => {
         })
       ).message
     ).toBe("502 from https://proxy.example.test/create?to=a@b.test");
+    // A user name can contain "@": everything before the host goes.
+    expect(
+      toCliJsonError(new Error("refused http://name@team:not-a-real-secret@127.0.0.1:8787/a@b")).message
+    ).toBe("refused http://127.0.0.1:8787/a@b");
     // Nothing else is touched: no URL, or a URL without credentials.
     for (const text of ["weird", "mail a@b.test", "see https://example.test/a@b and http://127.0.0.1:1/x"]) {
       expect(toCliJsonError(new Error(text)).message).toBe(text);

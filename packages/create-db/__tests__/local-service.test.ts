@@ -355,11 +355,16 @@ describe("service errors", () => {
   );
 
   // fetch() refuses a URL with credentials and names it in its message.
-  it.each([[["regions"]], [REGION], [["--json", ...REGION]]])(
-    "leaves the credentials of the service URL out of the message (%j)",
-    async (args) => {
+  it.each([
+    { args: ["regions"], user: "name" },
+    { args: REGION, user: "name" },
+    { args: ["--json", ...REGION], user: "name" },
+    { args: ["regions"], user: "name@team" },
+  ])(
+    "leaves the credentials of the service URL out of the message ($args, user $user)",
+    async ({ args, user }) => {
       const result = await runCli(args, {
-        CREATE_DB_WORKER_URL: serviceUrl.replace("//", "//name:not-a-real-secret@"),
+        CREATE_DB_WORKER_URL: serviceUrl.replace("//", `//${user}:not-a-real-secret@`),
       });
       const output = result.stderr + result.stdout;
       expect(output).not.toContain("not-a-real-secret");

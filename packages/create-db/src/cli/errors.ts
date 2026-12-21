@@ -244,10 +244,11 @@ function causeChain(cause: unknown): unknown[] {
 /**
  * Remove `user:password@` from URLs in an error's message. fetch() names the
  * URL when it refuses one with credentials, and the hint asks people to
- * report the message.
+ * report the message. Everything up to the last `@` before the path goes: a
+ * user name can contain `@` itself.
  */
 function withoutUrlCredentials(message: string): string {
-  return message.replace(/(\b[a-z][a-z\d+.-]*:\/\/)[^\s/?#@]*@/gi, "$1");
+  return message.replace(/(\b[a-z][a-z\d+.-]*:\/\/)[^\s/\\?#]*@/gi, "$1");
 }
 
 /** Map anything a command threw to a `--json` error. */
