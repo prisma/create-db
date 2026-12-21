@@ -17,9 +17,12 @@ import {
   createDatabase,
 } from "../../core/services.js";
 import {
+  browserWarning,
+  clipboardWarning,
   databaseErrorToJson,
   interactiveNeedsTtyError,
   noConnectionStringError,
+  type CliWarning,
 } from "../errors.js";
 import {
   exitWhenFlushed,
@@ -34,41 +37,66 @@ import {
   printJson,
   printError,
   printSuccess,
+  printWarning,
   printClaimReminder,
   formatJsonResult,
   withOutputMode,
   writeEnvFile,
   copyToClipboard,
   openUrlInBrowser,
+  type OutputMode,
 } from "../output.js";
 
-async function applyCopyFlag(result: DatabaseResult, quiet: boolean) {
-  if (!result.connectionString) {
-    printError("Connection string is unavailable, cannot copy to clipboard.");
-    return exitWhenFlushed(1);
+/**
+ * Run --copy and --open once the database exists. A helper that fails only
+ * warns on stderr and the command still exits with 0: an agent retries on a
+ * non-zero exit, and every retry creates another database.
+ * @returns The warnings, for the `--json` result
+ */
+async function applyCopyAndOpen(
+  input: CreateFlagsInput,
+  result: DatabaseResult,
+  mode: OutputMode
+): Promise<CliWarning[]> {
+  // --json and --quiet keep stdout for the result alone.
+  const silent = mode === "json" || mode === "quiet";
+  const warnings: CliWarning[] = [];
+
+  if (input.copy) {
+    if (!result.connectionString) {
+      printError("Connection string is unavailable, cannot copy to clipboard.");
+      return exitWhenFlushed(1);
+    }
+
+    if (!copyToClipboard(result.connectionString).success) {
+      warnings.push(
+        clipboardWarning(
+          mode === "json"
+            ? "connectionString from the JSON output"
+            : mode === "env"
+              ? "DATABASE_URL in the env file"
+              : "the connection string printed above"
+        )
+      );
+    } else if (!silent) {
+      printSuccess("Copied connection string to clipboard");
+    }
   }
 
-  const copyResult = copyToClipboard(result.connectionString);
-  if (!copyResult.success) {
-    printError(`Failed to copy connection string: ${copyResult.error}`);
-    return exitWhenFlushed(1);
+  if (input.open) {
+    if (!openUrlInBrowser(result.claimUrl).success) {
+      warnings.push(
+        browserWarning(
+          mode === "json" ? "claimUrl from the JSON output" : "the claim URL printed above"
+        )
+      );
+    } else if (!silent) {
+      printSuccess("Opened claim URL in browser");
+    }
   }
 
-  if (!quiet) {
-    printSuccess("Copied connection string to clipboard");
-  }
-}
-
-async function applyOpenFlag(result: DatabaseResult, quiet: boolean) {
-  const openResult = openUrlInBrowser(result.claimUrl);
-  if (!openResult.success) {
-    printError(`Failed to open claim URL: ${openResult.error}`);
-    return exitWhenFlushed(1);
-  }
-
-  if (!quiet) {
-    printSuccess("Opened claim URL in browser");
-  }
+  for (const warning of warnings) printWarning(warning.message);
+  return warnings;
 }
 
 export async function handleCreate(input: CreateFlagsInput): Promise<void> {
@@ -189,7 +217,12 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       // Keep the recovery link even if the service omitted the connection
       // string or the local file could not be written.
       if (result.connectionString) {
-        printJson(formatJsonResult(result));
+        // A failed --env write exits 1 before --copy and --open in every mode.
+        const warnings =
+          writeResult && !writeResult.success
+            ? []
+            : await applyCopyAndOpen(input, result, "json");
+        printJson(formatJsonResult(result, warnings));
       } else {
         printJson({
           ...noConnectionStringError().toJson(),
@@ -254,13 +287,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       printPlainDatabaseResult(result, ttlMs);
     }
 
-    if (input.copy) {
-      await applyCopyFlag(result, input.quiet);
-    }
-
-    if (input.open) {
-      await applyOpenFlag(result, input.quiet);
-    }
+    await applyCopyAndOpen(input, result, mode);
 
     return flushOutput();
   }
@@ -324,13 +351,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   spinner.success();
   printDatabaseResult(result);
 
-  if (input.copy) {
-    await applyCopyFlag(result, false);
-  }
-
-  if (input.open) {
-    await applyOpenFlag(result, false);
-  }
+  await applyCopyAndOpen(input, result, "default");
 
   showOutro();
   await flushAnalytics();

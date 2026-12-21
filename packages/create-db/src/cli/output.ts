@@ -7,6 +7,7 @@ import pc from "picocolors";
 import terminalLink from "terminal-link";
 
 import type { DatabaseResult } from "../types.js";
+import type { CliWarning } from "./errors.js";
 import { setClaimUrlParam } from "../core/claim-url.js";
 import { isPlainOutput } from "../utils/agent-env.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
@@ -198,12 +199,15 @@ export function formatFinalStep(result: DatabaseResult) {
  * - `userMessage`: a sentence to show the user as is.
  * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
  * - `finalStep`: what to do at the end of the task: show the claim URL again.
+ * - `warnings`: only when `--copy` or `--open` failed; the database exists.
  * @param result - The successful database creation result
+ * @param warnings - What failed after the database was created
  * @returns The JSON payload
  */
-export function formatJsonResult(result: DatabaseResult) {
+export function formatJsonResult(result: DatabaseResult, warnings: CliWarning[] = []) {
   return {
     ...result,
+    ...(warnings.length > 0 ? { warnings } : {}),
     agentGuidance,
     userMessage: formatUserMessage(result),
     nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
@@ -243,6 +247,15 @@ export function printJson(data: unknown) {
  */
 export function printError(message: string) {
   console.error(isPlainOutput() ? message : pc.red(message));
+}
+
+/**
+ * Print a one-line warning in yellow on stderr. The command carries on.
+ * @param message - Warning message to display
+ */
+export function printWarning(message: string) {
+  const line = `Warning: ${message}`;
+  console.error(isPlainOutput() ? line : pc.yellow(line));
 }
 
 /**
