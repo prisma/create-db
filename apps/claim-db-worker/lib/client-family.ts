@@ -39,7 +39,10 @@ export type ClientFamily = (typeof FAMILIES)[number][0] | "none" | "other";
 export function clientFamily(
   userAgent: string | null | undefined
 ): ClientFamily {
-  const value = userAgent?.trim().slice(0, 512);
+  // A header is a string or missing. Anything else is a caller's mistake and
+  // gets the same answer as no header, so this can't throw.
+  if (typeof userAgent !== "string") return "none";
+  const value = userAgent.trim().slice(0, 512);
   if (!value) return "none";
   return FAMILIES.find(([, pattern]) => pattern.test(value))?.[0] ?? "other";
 }

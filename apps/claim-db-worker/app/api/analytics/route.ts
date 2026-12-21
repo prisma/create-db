@@ -43,7 +43,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Counted by the middleware from real requests. A browser can't add one.
+    // Counted by the middleware from real requests, so this route won't relay
+    // one. It can still be sent straight to PostHog with the public key.
     if (event === AGENT_GUIDE_FETCHED_EVENT) {
       return NextResponse.json(
         { error: "Event is recorded by the server only" },

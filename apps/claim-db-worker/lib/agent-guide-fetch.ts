@@ -2,8 +2,10 @@ import type { NextFetchEvent, NextRequest } from "next/server";
 import { sendAnalyticsEvent } from "@/lib/analytics";
 import { clientFamily } from "@/lib/client-family";
 
-/** Sent by the middleware only. /api/analytics refuses this name, so a count
- * of it is a count of requests the Worker received. */
+/** Sent by the middleware only: /api/analytics refuses this name. The PostHog
+ * project key is public (the claim page gives it to the browser), so this does
+ * not stop an event sent straight to PostHog. Read the count as requests the
+ * Worker received only as far as you trust that nobody forged one. */
 export const AGENT_GUIDE_FETCHED_EVENT = "create_db:agent_guide_fetched";
 
 export const AGENT_GUIDE_PATHS = ["/llms.txt", "/SKILL.md"] as const;
