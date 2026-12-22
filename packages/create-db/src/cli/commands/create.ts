@@ -68,10 +68,12 @@ function keptDatabaseUrlNote(envPath: string): string {
 /**
  * Said on stderr in every mode when --env wrote a new DATABASE_URL and left
  * an existing DATABASE_URL_POOLED alone, as no pooled connection string was
- * returned: the two then point at different databases.
+ * returned next to it: the two then point at different databases. "Separate"
+ * because a service with no direct endpoint returns the pooled string as the
+ * connection string, and DATABASE_URL then holds it.
  */
 function keptPooledUrlNote(envPath: string): string {
-  return `No pooled connection string was returned, so the existing DATABASE_URL_POOLED in ${envPath} was left unchanged. It is not for the new database: use DATABASE_URL, or remove DATABASE_URL_POOLED.`;
+  return `No separate pooled connection string was returned, so the existing DATABASE_URL_POOLED in ${envPath} was left unchanged. It is not for the new database: use DATABASE_URL, or remove DATABASE_URL_POOLED.`;
 }
 
 /**

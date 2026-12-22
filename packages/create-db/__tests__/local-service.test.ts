@@ -1284,7 +1284,7 @@ describe("pooled connection string", () => {
   const USE =
     "Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio.";
   const STALE_NOTE =
-    "No pooled connection string was returned, so the existing DATABASE_URL_POOLED in .env was left unchanged. It is not for the new database: use DATABASE_URL, or remove DATABASE_URL_POOLED.";
+    "No separate pooled connection string was returned, so the existing DATABASE_URL_POOLED in .env was left unchanged. It is not for the new database: use DATABASE_URL, or remove DATABASE_URL_POOLED.";
   const readEnv = (name = ".env") => fs.readFileSync(path.join(workDir, name), "utf8");
   const assignments = (name = ".env") =>
     readEnv(name).split("\n").filter((line) => /^\w+=/.test(line));
@@ -1541,6 +1541,22 @@ describe("pooled connection string", () => {
       }
       expect(assignments().slice(0, 2)).toEqual([
         `DATABASE_URL="${CONNECTION_STRING}"`,
+        'DATABASE_URL_POOLED="postgresql://old-pooled"',
+      ]);
+    });
+
+    it("says the same when only a pooled string is returned and DATABASE_URL holds it", async () => {
+      returnConnectionString = false;
+      servicePooledConnectionString = POOLED_CONNECTION_STRING;
+      const result = await runCli(["--env", ".env", "--region", "us-east-1"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe(STALE_NOTE);
+      expect(result.stdout.split("\n")[0]).toBe(
+        "Wrote DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to .env (replaced the existing DATABASE_URL)"
+      );
+      expect(assignments().slice(0, 2)).toEqual([
+        `DATABASE_URL="${POOLED_CONNECTION_STRING}"`,
         'DATABASE_URL_POOLED="postgresql://old-pooled"',
       ]);
     });
