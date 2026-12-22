@@ -161,6 +161,31 @@ describe.each(SOURCES)("createDatabaseCore pooledConnectionString (%s)", (source
   });
 });
 
+describe("createDatabaseCore pooledConnectionString when a pooled-only connection comes first", () => {
+  const pooledFirst = [
+    { endpoints: { pooled: { connectionString: POOLED } } },
+    { endpoints: { direct: { connectionString: DIRECT } } },
+  ];
+
+  it("the CLI takes the direct string from the later connection and returns the pooled one next to it", async () => {
+    mockCreateService(pooledFirst);
+
+    expect(await create("cli")).toMatchObject({
+      connectionString: DIRECT,
+      pooledConnectionString: POOLED,
+    });
+  });
+
+  it("create() keeps its first connection, so connectionString is the pooled string and no pooled field is added", async () => {
+    mockCreateService(pooledFirst);
+
+    const result = await create("programmatic");
+
+    expect(result).toMatchObject({ success: true, connectionString: POOLED });
+    expect(result).not.toHaveProperty("pooledConnectionString");
+  });
+});
+
 describe("createDatabaseCore pooledConnectionString and a direct value that is not a string", () => {
   it("does not fail the library's create", async () => {
     mockCreateService([

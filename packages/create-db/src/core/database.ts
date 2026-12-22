@@ -68,6 +68,9 @@ function selectConnectionString(connections: Connection[], isCli: boolean): stri
  * The pooled endpoint's connection string, returned next to a direct one. It
  * is taken from the response as is and never built from the direct host.
  * Without a direct endpoint, `connectionString` is already the pooled one.
+ * The same holds when `create()` took a pooled string because the service
+ * listed a connection with only a pooled endpoint first: the field is left
+ * out, so it is never set next to a `connectionString` that is itself pooled.
  */
 function selectPooledConnectionString(
   connections: Connection[],
