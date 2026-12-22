@@ -40,8 +40,9 @@ To keep the database, open the link and claim it with a free Prisma account befo
 - Run `npx create-db@latest --json` and read the one JSON object on stdout.
 - Give the user the full `claimUrl` and exact UTC `deletionDate` in your private final reply. Keep the connection string out of chat and logs.
 - Create one database per task and reuse it; don't run the command again to retry a later step.
-- `--env .env` writes `DATABASE_URL`, `CLAIM_URL` and `DATABASE_EXPIRES_AT`, the UTC deletion time. If `connectionString` is null, the CLI still writes `CLAIM_URL` and `DATABASE_EXPIRES_AT` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
+- `--env .env` writes `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT`, the UTC deletion time. If `connectionString` is null, the CLI still writes `CLAIM_URL` and `DATABASE_EXPIRES_AT` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
 - `connectionString` (and `DATABASE_URL`) is a Postgres connection string, `postgresql://…`, for Prisma ORM, `psql` or any Postgres driver: the direct endpoint, or the pooled one if the service returns no direct endpoint.
+- `pooledConnectionString` (and `DATABASE_URL_POOLED`) is the pooled connection string. Use it in the app at runtime, and `connectionString` for migrations and Prisma Studio. See [Pooled and direct connection strings](#pooled-and-direct-connection-strings).
 
 ## CLI Usage
 
@@ -54,13 +55,14 @@ npx create-db regions    # List available regions
 ```
 
 When you pipe or redirect stdout, run in CI, or use a recognized coding agent,
-the default command prints three plain lines with the connection string, claim
-URL and UTC deletion time. Use `--json` for structured output. Set `NO_COLOR`
-to turn off terminal colors.
+the default command prints plain lines with the connection string, the pooled
+connection string, claim URL and UTC deletion time. Use `--json` for structured
+output. Set `NO_COLOR` to turn off terminal colors.
 
 ```text
 $ npx create-db --ttl 2h
 Connection string: postgresql://user:pass@host:5432/postgres?sslmode=require
+Pooled (use in your app): postgresql://user:pass@pooled-host:5432/postgres?sslmode=require
 Claim URL (give this to the user to keep the database): https://create-db.prisma.io/claim?projectID=...
 Deleted at: 2026-10-30T12:48:58Z (in 2 h) unless claimed
 ```
@@ -69,6 +71,19 @@ Every deletion time is printed as ISO 8601 UTC, such as `2026-10-30T12:48:58Z`,
 in every locale and time zone, with a hint of how long that is from now. When
 the service returns the time it has scheduled the deletion for, that is the
 time printed.
+
+### Pooled and direct connection strings
+
+A Prisma Postgres database has two connection strings, and `create-db` returns both:
+
+| | Use it for | Plain output | `--json` and `create()` | `--env` |
+|---|---|---|---|---|
+| Pooled | Your app at runtime: API handlers and serverless functions | `Pooled (use in your app):` | `pooledConnectionString` | `DATABASE_URL_POOLED` |
+| Direct | Migrations (`prisma migrate deploy`, `prisma db push`), Prisma Studio, `pg_dump` | `Connection string:` | `connectionString` | `DATABASE_URL` |
+
+The pooler runs in transaction mode, so work that needs one session, such as migrations or `LISTEN` / `NOTIFY`, goes over the direct connection. See [Connection pooling](https://www.prisma.io/docs/postgres/database/connection-pooling) for the details.
+
+`connectionString` and `DATABASE_URL` are the same as before. The pooled line, `pooledConnectionString` and `DATABASE_URL_POOLED` are there when the service returns a pooled endpoint next to the direct one. Otherwise they are left out, and the database is still created. `--quiet` and `--copy` use the direct connection string only; use `--json` or `--env` to get the pooled one in a script.
 
 `--interactive` needs a terminal for input and for the region picker. The picker
 uses stdout by default and stderr with `--json`. In CI or an agent, use
@@ -81,10 +96,10 @@ uses stdout by default and stderr with `--json`. In CI or an agent, use
 | `--region <region>` | `-r` | AWS region for the database |
 | `--interactive` | `-i` | Interactive mode to select a region |
 | `--json` | `-j` | Output machine-readable JSON |
-| `--env <path>` | `-e` | Write DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to specified .env file |
+| `--env <path>` | `-e` | Write DATABASE_URL, DATABASE_URL_POOLED, CLAIM_URL and DATABASE_EXPIRES_AT to specified .env file |
 | `--ttl <duration>` | `-t` | Custom database TTL (`30m`, `1h` ... `72h`) |
-| `--copy` | `-c` | Copy connection string to clipboard |
-| `--quiet` | `-q` | Output only the connection string (the claim URL goes to stderr) |
+| `--copy` | `-c` | Copy connection string to clipboard (the direct one) |
+| `--quiet` | `-q` | Output only the connection string, the direct one (the claim URL goes to stderr) |
 | `--open` | `-o` | Open claim URL in browser |
 | `--user-agent <agent>/<version>` | `-u` | Identify the calling tool. The label appears in the claim URL. Omit secrets and personal data. |
 | `--help` | `-h` | Show help message |
@@ -157,6 +172,7 @@ When using `--json` with `create`, the output includes:
 {
   "success": true,
   "connectionString": "postgresql://user:pass@host:5432/postgres?sslmode=require",
+  "pooledConnectionString": "postgresql://user:pass@pooled-host:5432/postgres?sslmode=require",
   "claimUrl": "https://create-db.prisma.io/claim?projectID=...",
   "deletionDate": "2026-10-30T12:48:58Z",
   "region": "us-east-1",
@@ -164,10 +180,12 @@ When using `--json` with `create`, the output includes:
   "projectId": "proj_...",
   "agentGuidance": "Optional Prisma skills: npx skills add prisma/skills | After claiming, deploy your app to Prisma Compute: https://www.prisma.io/docs/compute",
   "userMessage": "Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): https://create-db.prisma.io/claim?projectID=... . Unclaimed, it is deleted on 2026-10-30T12:48:58Z (72 h after creation). Claim it before you deploy or share an app that uses it.",
-  "nextStep": "Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at 2026-10-30T12:48:58Z. Send them the full claim URL https://create-db.prisma.io/claim?projectID=...",
+  "nextStep": "Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at 2026-10-30T12:48:58Z. Send them the full claim URL https://create-db.prisma.io/claim?projectID=...",
   "finalStep": "When your task is done, repeat the claim URL and exact UTC deletion time in your private final message. Do not paste the connection string or password into chat. Include both lines exactly.\nClaim this database for free with a Prisma account before 2026-10-30T12:48:58Z or it will be deleted.\nhttps://create-db.prisma.io/claim?projectID=..."
 }
 ```
+
+`pooledConnectionString` is the pooled connection string, for the app at runtime; `connectionString` is then the direct one, for migrations and Prisma Studio. When the service returns no pooled endpoint next to the direct one, the object has no `pooledConnectionString` key and `nextStep` has no sentence about it.
 
 `deletionDate` is ISO 8601 UTC to the second: the time the service has scheduled the deletion for. An older service returns none, and the CLI then counts the lifetime from its own clock.
 
@@ -177,12 +195,12 @@ When using `--json` with `create`, the output includes:
 |-------|----------------|
 | `agentGuidance` | Optional Prisma skills and app hosting on Prisma Compute. Claim the database before deploying. |
 | `userMessage` | A sentence to show the user as is, with the claim URL and the deletion time. |
-| `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. |
+| `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. With a `pooledConnectionString`, which connection string to use for what. |
 | `finalStep` | Include the full claim URL and exact UTC deletion time in the private final reply. |
 
-The JSON contains the database password in `connectionString` when a connection is available. Keep the JSON out of logs and public files. Only share the claim URL with the person who requested the database.
+The JSON contains the database password in `connectionString` and `pooledConnectionString` when a connection is available. Keep the JSON out of logs and public files. Only share the claim URL with the person who requested the database.
 
-Add `--env <path>` to also write `DATABASE_URL`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and leaves any existing `DATABASE_URL` unchanged. If the file can't be written, the JSON is still printed and the command exits with code 1.
+Add `--env <path>` to also write `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and leaves any existing `DATABASE_URL` unchanged. If the file can't be written, the JSON is still printed and the command exits with code 1.
 
 `--copy` and `--open` also work with `--json`. If the clipboard or the browser can't be used, the database still exists, so the command exits with code 0 and the object lists what failed in `warnings`:
 
@@ -211,13 +229,16 @@ When using `--json` with `regions`, the output is an array of region objects:
 
 ### Environment File Output
 
-When using `--env`, the following variables are written to the specified file. If the file already has `DATABASE_URL`, `CLAIM_URL` or `DATABASE_EXPIRES_AT`, that line gets the new value in place, and any later duplicate of the key is removed; keys it lacks are appended. Other lines are left unchanged.
+When using `--env`, the following variables are written to the specified file. If the file already has `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` or `DATABASE_EXPIRES_AT`, that line gets the new value in place, and any later duplicate of the key is removed; keys it lacks are appended. Other lines are left unchanged.
 
 ```env
 DATABASE_URL="postgresql://user:pass@host:5432/postgres?sslmode=require"
+DATABASE_URL_POOLED="postgresql://user:pass@pooled-host:5432/postgres?sslmode=require"
 CLAIM_URL="https://create-db.prisma.io/claim?projectID=..."
 DATABASE_EXPIRES_AT="2026-10-30T12:48:58Z"
 ```
+
+`DATABASE_URL` is the direct connection string, for migrations and Prisma Studio. `DATABASE_URL_POOLED` is the pooled one, for the app at runtime: the same two names the Prisma Postgres integration for Vercel sets. If the service returns no pooled connection string, no `DATABASE_URL_POOLED` is written. A `DATABASE_URL_POOLED` line the file already has is then left unchanged, and the CLI says on stderr that it does not belong to the new `DATABASE_URL`.
 
 `DATABASE_EXPIRES_AT` is when the database is deleted unless it is claimed, in ISO 8601 UTC: the same value as `deletionDate` in the JSON output. Claiming the database keeps it, and the line then no longer applies. It is the deadline of the database behind `CLAIM_URL`. If the CLI kept an existing `DATABASE_URL` because no connection string was returned, it is not the deadline of that `DATABASE_URL`.
 
@@ -225,7 +246,7 @@ The CLI also prints the claim URL and deletion time, so the person running it ca
 
 ```text
 $ npx create-db --env .env --ttl 2h
-Wrote DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to .env
+Wrote DATABASE_URL, DATABASE_URL_POOLED, CLAIM_URL and DATABASE_EXPIRES_AT to .env
 Keep your database for free: https://create-db.prisma.io/claim?projectID=... . Deleted on 2026-10-30T12:48:58Z (in 2 h) if not claimed.
 ```
 
@@ -284,12 +305,12 @@ if (!result.success) {
   throw new Error([result.error, result.message].filter(Boolean).join(": "));
 }
 
-const { connectionString, claimUrl, deletionDate } = result;
+const { connectionString, pooledConnectionString, claimUrl, deletionDate } = result;
 ```
 
 Handle errors privately. Keep raw service responses out of logs.
 
-Give the database owner the `claimUrl` and `deletionDate` privately. Pass `connectionString` to your database client without logging it. If it’s null, the owner can claim the database and get credentials from Prisma Console.
+Give the database owner the `claimUrl` and `deletionDate` privately. Pass `pooledConnectionString` to your app's database client and use `connectionString`, the direct one, for migrations and Prisma Studio, without logging either. `pooledConnectionString` is undefined when the service returns no pooled endpoint; use `connectionString` then. If `connectionString` is null, the owner can claim the database and get credentials from Prisma Console.
 
 #### Options
 
@@ -347,7 +368,8 @@ type RegionId = "ap-southeast-1" | "ap-northeast-1" | "eu-central-1" | "eu-west-
 // DatabaseResult (success)
 interface DatabaseResult {
   success: true;
-  connectionString: string | null;
+  connectionString: string | null; // direct: migrations and Prisma Studio
+  pooledConnectionString?: string; // pooled: the app at runtime
   claimUrl: string;
   deletionDate: string; // ISO 8601 UTC, e.g. "2026-10-30T12:48:58Z"
   region: string;

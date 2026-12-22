@@ -451,6 +451,121 @@ describe("writeEnvFile", () => {
       );
     });
   });
+
+  describe("with a pooled connection string", () => {
+    const EXPIRES_AT = "2026-10-30T12:48:58Z";
+    const write = (connectionString: string | null = "postgresql://new", pooled?: string) =>
+      writeEnvFile(envFilePath, connectionString, "https://claim", EXPIRES_AT, pooled);
+
+    it("writes DATABASE_URL_POOLED after DATABASE_URL in a new file", () => {
+      const result = write("postgresql://new", "postgresql://new-pooled");
+
+      expect(result).toEqual({ success: true, replaced: [], kept: [] });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nDATABASE_URL_POOLED="postgresql://new-pooled"\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\n`
+      );
+    });
+
+    it("appends only DATABASE_URL_POOLED to a file an earlier version wrote", () => {
+      fs.writeFileSync(
+        envFilePath,
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://old"\nCLAIM_URL="https://old-claim"\nDATABASE_EXPIRES_AT="2026-01-01T00:00:00Z"\nFOO=bar\n`
+      );
+
+      const result = write("postgresql://new", "postgresql://new-pooled");
+
+      expect(result).toEqual({
+        success: true,
+        replaced: ["DATABASE_URL", "CLAIM_URL", "DATABASE_EXPIRES_AT"],
+        kept: [],
+      });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\nFOO=bar\nDATABASE_URL_POOLED="postgresql://new-pooled"\n`
+      );
+    });
+
+    it("replaces an existing value in place, keeping export, the inline comment and CRLF", () => {
+      fs.writeFileSync(
+        envFilePath,
+        `export DATABASE_URL_POOLED = postgresql://old-pooled # app\r\nDATABASE_URL=old\r\nFOO=bar\r\n`
+      );
+
+      const result = write("postgresql://new", "postgresql://new-pooled");
+
+      expect(result).toEqual({
+        success: true,
+        replaced: ["DATABASE_URL_POOLED", "DATABASE_URL"],
+        kept: [],
+      });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${ENV_FILE_COMMENT}\r\nexport DATABASE_URL_POOLED="postgresql://new-pooled" # app\r\nDATABASE_URL="postgresql://new"\r\nFOO=bar\r\nCLAIM_URL="https://claim"\r\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\r\n`
+      );
+    });
+
+    it("keeps one DATABASE_URL_POOLED line when the file has duplicates", () => {
+      fs.writeFileSync(
+        envFilePath,
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="a"\nDATABASE_URL_POOLED="b"\nFOO=bar\nDATABASE_URL_POOLED="c"\n`
+      );
+
+      write("postgresql://new", "postgresql://new-pooled");
+
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nDATABASE_URL_POOLED="postgresql://new-pooled"\nFOO=bar\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\n`
+      );
+    });
+
+    it("leaves commented-out and similarly named keys alone", () => {
+      const untouched = `# DATABASE_URL_POOLED="postgresql://commented"\nDATABASE_URL_POOLED_OLD="x"\nDATABASE_URL_UNPOOLED="y"\nMY_DATABASE_URL_POOLED="z"\n`;
+      fs.writeFileSync(envFilePath, untouched);
+
+      const result = write("postgresql://new", "postgresql://new-pooled");
+
+      expect(result).toEqual({ success: true, replaced: [], kept: [] });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${untouched}${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nDATABASE_URL_POOLED="postgresql://new-pooled"\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\n`
+      );
+    });
+
+    it.each([undefined, ""])("writes no DATABASE_URL_POOLED without one (%j)", (pooled) => {
+      const result = write("postgresql://new", pooled);
+
+      expect(result).toEqual({ success: true, replaced: [], kept: [] });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\n`
+      );
+    });
+
+    it("leaves an existing DATABASE_URL_POOLED as it is without one, and reports it as kept", () => {
+      fs.writeFileSync(
+        envFilePath,
+        `DATABASE_URL="postgresql://old"\nexport DATABASE_URL_POOLED = 'postgresql://old-pooled' # app\nDATABASE_URL_POOLED="dup"\n`
+      );
+
+      const result = write("postgresql://new");
+
+      expect(result).toEqual({
+        success: true,
+        replaced: ["DATABASE_URL"],
+        kept: ["DATABASE_URL_POOLED"],
+      });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nexport DATABASE_URL_POOLED = 'postgresql://old-pooled' # app\nDATABASE_URL_POOLED="dup"\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\n`
+      );
+    });
+
+    it("does not report it when the existing DATABASE_URL is kept with it", () => {
+      const existing = `DATABASE_URL="postgresql://good"\nDATABASE_URL_POOLED="postgresql://good-pooled"\n`;
+      fs.writeFileSync(envFilePath, existing);
+
+      const result = write(null);
+
+      expect(result).toEqual({ success: true, replaced: [], kept: ["DATABASE_URL"] });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${existing}${ENV_FILE_COMMENT}\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\n`
+      );
+    });
+  });
 });
 
 const sampleResult: DatabaseResult = {
@@ -463,6 +578,8 @@ const sampleResult: DatabaseResult = {
   name: "2026-10-28T12:00:00.000Z",
   projectId: "proj_123",
 };
+
+const POOLED = "postgresql://user:pass@pooled-host:5432/postgres";
 
 describe("withOutputMode", () => {
   it("appends the output mode to the claim URL as utm_content", () => {
@@ -607,6 +724,56 @@ describe("printPlainDatabaseResult", () => {
       `Deleted at: 2026-10-30T12:48:58Z (in ${duration}) unless claimed`,
     ]);
   });
+
+  it("prints the pooled connection string on its own line, under the direct one", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    printPlainDatabaseResult({
+      ...sampleResult,
+      pooledConnectionString: POOLED,
+      deletionDate: "2026-10-30T12:48:58Z",
+    });
+    expect(log.mock.calls.map(([line]) => line)).toEqual([
+      `Connection string: ${sampleResult.connectionString}`,
+      `Pooled (use in your app): ${POOLED}`,
+      `Claim URL (give this to the user to keep the database): ${sampleResult.claimUrl}`,
+      "Deleted at: 2026-10-30T12:48:58Z (in 72 h) unless claimed",
+    ]);
+  });
+});
+
+describe("printDatabaseResult with a pooled connection string", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const printed = (result: DatabaseResult) => {
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const messages = vi.spyOn(log, "message");
+    messages.mockClear();
+    printDatabaseResult(result);
+    return messages.mock.calls.map(([line]) => stripVTControlCharacters(String(line)));
+  };
+
+  it("prints it under the connection string, in the same form", () => {
+    const lines = printed({ ...sampleResult, pooledConnectionString: POOLED });
+    const at = lines.indexOf("  Connection String:");
+    expect(lines.slice(at, at + 6)).toEqual([
+      "  Connection String:",
+      `  ${sampleResult.connectionString}`,
+      "",
+      "  Pooled (use in your app):",
+      `  ${POOLED}`,
+      "",
+    ]);
+  });
+
+  it("prints the same lines as before without one", () => {
+    const lines = printed(sampleResult);
+    expect(lines.join("\n")).not.toContain("Pooled");
+    const withPooled = printed({ ...sampleResult, pooledConnectionString: POOLED });
+    const at = withPooled.indexOf("  Pooled (use in your app):");
+    expect(lines).toEqual(withPooled.filter((_line, index) => index < at || index > at + 2));
+  });
 });
 
 describe("formatJsonResult", () => {
@@ -639,6 +806,42 @@ describe("formatJsonResult", () => {
     expect(json.nextStep).toContain(sampleResult.claimUrl);
     expect(json.nextStep).toContain(sampleResult.deletionDate);
     expect(json.nextStep.endsWith(sampleResult.claimUrl)).toBe(true);
+  });
+
+  it("says which connection string is for what when a pooled one was returned", () => {
+    const json = formatJsonResult({
+      ...sampleResult,
+      pooledConnectionString: "postgresql://user:test-password@pooled-host:5432/postgres",
+    });
+    expect(json.pooledConnectionString).toContain("pooled-host");
+    expect(json.nextStep).toBe(
+      `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${sampleResult.deletionDate}. Send them the full claim URL ${sampleResult.claimUrl}`
+    );
+    for (const text of [json.userMessage, json.nextStep, json.finalStep, json.agentGuidance]) {
+      expect(text).not.toContain("test-password");
+    }
+    expect(json.userMessage).toBe(formatUserMessage(sampleResult));
+    expect(json.finalStep).toBe(formatFinalStep(sampleResult));
+  });
+
+  it("keeps the same keys and nextStep as before without a pooled connection string", () => {
+    const json = formatJsonResult(sampleResult);
+    expect(Object.keys(json)).toEqual([
+      "success",
+      "connectionString",
+      "claimUrl",
+      "deletionDate",
+      "region",
+      "name",
+      "projectId",
+      "agentGuidance",
+      "userMessage",
+      "nextStep",
+      "finalStep",
+    ]);
+    expect(json.nextStep).toBe(
+      `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${sampleResult.deletionDate}. Send them the full claim URL ${sampleResult.claimUrl}`
+    );
   });
 
   it("lists warnings only when there are some, and keeps finalStep last", () => {

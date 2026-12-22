@@ -40,6 +40,7 @@ import {
   printWarning,
   printClaimReminder,
   formatJsonResult,
+  formatPooledLine,
   withOutputMode,
   writeEnvFile,
   copyToClipboard,
@@ -62,6 +63,15 @@ function listKeys(keys: EnvKey[]): string {
  */
 function keptDatabaseUrlNote(envPath: string): string {
   return `No connection string was returned, so the existing DATABASE_URL in ${envPath} was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL.`;
+}
+
+/**
+ * Said on stderr in every mode when --env wrote a new DATABASE_URL and left
+ * an existing DATABASE_URL_POOLED alone, as no pooled connection string was
+ * returned: the two then point at different databases.
+ */
+function keptPooledUrlNote(envPath: string): string {
+  return `No pooled connection string was returned, so the existing DATABASE_URL_POOLED in ${envPath} was left unchanged. It is not for the new database: use DATABASE_URL, or remove DATABASE_URL_POOLED.`;
 }
 
 /**
@@ -228,7 +238,13 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
       const result = withOutputMode(created, "json");
       const writeResult = envEnabled
-        ? writeEnvFile(envPath!, result.connectionString, result.claimUrl, result.deletionDate)
+        ? writeEnvFile(
+            envPath!,
+            result.connectionString,
+            result.claimUrl,
+            result.deletionDate,
+            result.pooledConnectionString
+          )
         : null;
 
       // Keep the recovery link even if the service omitted the connection
@@ -256,6 +272,9 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       if (writeResult?.kept.includes("DATABASE_URL")) {
         printError(keptDatabaseUrlNote(envPath!));
       }
+      if (writeResult?.kept.includes("DATABASE_URL_POOLED")) {
+        printError(keptPooledUrlNote(envPath!));
+      }
       if (!result.connectionString) return exitWhenFlushed(1);
       return flushOutput();
     }
@@ -273,7 +292,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         envPath!,
         result.connectionString,
         result.claimUrl,
-        result.deletionDate
+        result.deletionDate,
+        result.pooledConnectionString
       );
       if (!writeResult.success) {
         if (input.quiet) {
@@ -281,6 +301,9 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
           printClaimReminder(result, "stderr", ttlMs);
         } else {
           console.log(`Connection string: ${result.connectionString ?? ""}`);
+          if (result.pooledConnectionString) {
+            console.log(formatPooledLine(result.pooledConnectionString));
+          }
           printClaimReminder(result, "stdout", ttlMs);
         }
         printError(`Failed to write environment variables to ${envPath}: ${writeResult.error}`);
@@ -288,9 +311,13 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       }
 
       if (!input.quiet) {
-        const written = (["DATABASE_URL", "CLAIM_URL", "DATABASE_EXPIRES_AT"] as const).filter(
-          (key) => !writeResult.kept.includes(key)
-        );
+        const keys: EnvKey[] = [
+          "DATABASE_URL",
+          ...(result.pooledConnectionString ? (["DATABASE_URL_POOLED"] as const) : []),
+          "CLAIM_URL",
+          "DATABASE_EXPIRES_AT",
+        ];
+        const written = keys.filter((key) => !writeResult.kept.includes(key));
         const replacedNote =
           writeResult.replaced.length > 0
             ? ` (replaced the existing ${listKeys(writeResult.replaced)})`
@@ -299,11 +326,16 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         if (writeResult.kept.includes("DATABASE_URL")) {
           printError(keptDatabaseUrlNote(envPath!));
         }
+        if (writeResult.kept.includes("DATABASE_URL_POOLED")) {
+          printError(keptPooledUrlNote(envPath!));
+        }
         printClaimReminder(result, "stdout", ttlMs);
       } else if (writeResult.kept.includes("DATABASE_URL")) {
         // --quiet keeps stdout for the connection string; the note still has
         // to be said, as the file now mixes two databases.
         printError(keptDatabaseUrlNote(envPath!));
+      } else if (writeResult.kept.includes("DATABASE_URL_POOLED")) {
+        printError(keptPooledUrlNote(envPath!));
       }
     }
 

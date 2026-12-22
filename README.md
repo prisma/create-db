@@ -20,7 +20,7 @@ This monorepo contains tools and services that enable developers to quickly prov
 | `--region`, `-r`      | Specify database region                                      | `--region us-east-1`   |
 | `--interactive`, `-i` | Enable interactive region selection                          | `--interactive`        |
 | `--json`, `-j`        | Output machine-readable JSON                                 | `--json`               |
-| `--env`, `-e`         | Write `DATABASE_URL`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` to the specified file | `--env .env` |
+| `--env`, `-e`         | Write `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` to the specified file | `--env .env` |
 | `--ttl`, `-t`         | Set auto-delete TTL (`30m`, `1h` ... `72h`)                  | `--ttl 5h`             |
 | `--copy`, `-c`        | Copy connection string to clipboard                          | `--copy`               |
 | `--quiet`, `-q`       | Output only the connection string (claim URL on stderr)      | `--quiet`              |
@@ -45,9 +45,10 @@ npx create-db --json
 # Show help
 npx create-db --help
 
-# Write DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT (the UTC deletion
-# time) to .env. Without a connection string, the CLI still writes CLAIM_URL
-# and DATABASE_EXPIRES_AT and keeps any previous DATABASE_URL.
+# Write DATABASE_URL (direct: migrations and Prisma Studio), DATABASE_URL_POOLED
+# (pooled: your app at runtime), CLAIM_URL and DATABASE_EXPIRES_AT (the UTC
+# deletion time) to .env. Without a connection string, the CLI still writes
+# CLAIM_URL and DATABASE_EXPIRES_AT and keeps any previous DATABASE_URL.
 npx create-db --env .env
 
 # Alternative command shorthand names work the same way

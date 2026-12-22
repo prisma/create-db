@@ -64,6 +64,25 @@ function selectConnectionString(connections: Connection[], isCli: boolean): stri
     ?? null;
 }
 
+/**
+ * The pooled endpoint's connection string, returned next to a direct one. It
+ * is taken from the response as is and never built from the direct host.
+ * Without a direct endpoint, `connectionString` is already the pooled one.
+ */
+function selectPooledConnectionString(
+  connections: Connection[],
+  connectionString: string | null
+): string | undefined {
+  if (typeof connectionString !== "string" || !connectionString.trim()) return undefined;
+  for (const connection of connections) {
+    const value = connection?.endpoints?.pooled?.connectionString;
+    if (typeof value === "string" && value.trim()) {
+      return value === connectionString ? undefined : value;
+    }
+  }
+  return undefined;
+}
+
 export async function createDatabaseCore(
   region: string,
   createDbWorkerUrl: string,
@@ -235,6 +254,10 @@ export async function createDatabaseCore(
   const database = result.data?.database ?? result.databases?.[0];
 
   const connectionString = selectConnectionString(database?.connections ?? [], isCli);
+  const pooledConnectionString = selectPooledConnectionString(
+    database?.connections ?? [],
+    connectionString
+  );
 
   const claimUrl = buildClaimUrl(claimDbWorkerUrl, {
     projectId,
@@ -274,6 +297,7 @@ export async function createDatabaseCore(
   return {
     success: true,
     connectionString,
+    ...(pooledConnectionString ? { pooledConnectionString } : {}),
     claimUrl,
     deletionDate,
     region: database?.region?.id || region,
