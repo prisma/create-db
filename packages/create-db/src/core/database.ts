@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { version } from "../../package.json";
 import type { ApiResponse, Connection, CreateDatabaseResult } from "../types.js";
 import { sendAnalytics } from "../utils/analytics.js";
+import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
 
@@ -217,7 +218,12 @@ export async function createDatabaseCore(
     typeof ttlMs === "number" && Number.isFinite(ttlMs) && ttlMs > 0
       ? Math.floor(ttlMs)
       : MAX_TTL_MS;
-  const expiryDate = new Date(Date.now() + ttlMsToUse);
+  // The service schedules the deletion and returns that time: use it as is,
+  // without comparing it to this machine's clock. A service that sends none
+  // (or something that is not a time) leaves this machine's own estimate.
+  const deletionDate = toDeletionDate(
+    parseDeletionDate(result.deletionDate) ?? Date.now() + ttlMsToUse
+  );
 
   // `project-id` matches the claim events (`create_db:claim_viewed`,
   // `create_db:claim_successful`), so a database can be joined to its claim.
@@ -241,7 +247,7 @@ export async function createDatabaseCore(
     success: true,
     connectionString,
     claimUrl,
-    deletionDate: expiryDate.toISOString(),
+    deletionDate,
     region: database?.region?.id || region,
     name: database?.name ?? name,
     projectId,

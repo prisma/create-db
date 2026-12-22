@@ -40,7 +40,7 @@ To keep the database, open the link and claim it with a free Prisma account befo
 - Run `npx create-db@latest --json` and read the one JSON object on stdout.
 - Give the user the full `claimUrl` and exact UTC `deletionDate` in your private final reply. Keep the connection string out of chat and logs.
 - Create one database per task and reuse it; don't run the command again to retry a later step.
-- `--env .env` writes `CLAIM_URL` and `DATABASE_URL`. If `connectionString` is null, the CLI still writes `CLAIM_URL` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
+- `--env .env` writes `DATABASE_URL`, `CLAIM_URL` and `DATABASE_EXPIRES_AT`, the UTC deletion time. If `connectionString` is null, the CLI still writes `CLAIM_URL` and `DATABASE_EXPIRES_AT` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
 - `connectionString` (and `DATABASE_URL`) is a Postgres connection string, `postgresql://…`, for Prisma ORM, `psql` or any Postgres driver: the direct endpoint, or the pooled one if the service returns no direct endpoint.
 
 ## CLI Usage
@@ -58,6 +58,18 @@ the default command prints three plain lines with the connection string, claim
 URL and UTC deletion time. Use `--json` for structured output. Set `NO_COLOR`
 to turn off terminal colors.
 
+```text
+$ npx create-db --ttl 2h
+Connection string: postgresql://user:pass@host:5432/postgres?sslmode=require
+Claim URL (give this to the user to keep the database): https://create-db.prisma.io/claim?projectID=...
+Deleted at: 2026-10-30T12:48:58Z (in 2 h) unless claimed
+```
+
+Every deletion time is printed as ISO 8601 UTC, such as `2026-10-30T12:48:58Z`,
+in every locale and time zone, with a hint of how long that is from now. When
+the service returns the time it has scheduled the deletion for, that is the
+time printed.
+
 `--interactive` needs a terminal for input and for the region picker. The picker
 uses stdout by default and stderr with `--json`. In CI or an agent, use
 `--region <id>` instead. Run `create-db regions` to list the IDs.
@@ -69,7 +81,7 @@ uses stdout by default and stderr with `--json`. In CI or an agent, use
 | `--region <region>` | `-r` | AWS region for the database |
 | `--interactive` | `-i` | Interactive mode to select a region |
 | `--json` | `-j` | Output machine-readable JSON |
-| `--env <path>` | `-e` | Write DATABASE_URL and CLAIM_URL to specified .env file |
+| `--env <path>` | `-e` | Write DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to specified .env file |
 | `--ttl <duration>` | `-t` | Custom database TTL (`30m`, `1h` ... `72h`) |
 | `--copy` | `-c` | Copy connection string to clipboard |
 | `--quiet` | `-q` | Output only the connection string (the claim URL goes to stderr) |
@@ -146,18 +158,20 @@ When using `--json` with `create`, the output includes:
   "success": true,
   "connectionString": "postgresql://user:pass@host:5432/postgres?sslmode=require",
   "claimUrl": "https://create-db.prisma.io/claim?projectID=...",
-  "deletionDate": "2025-12-13T12:00:00.000Z",
+  "deletionDate": "2026-10-30T12:48:58Z",
   "region": "us-east-1",
-  "name": "2025-12-12T12:00:00.000Z",
+  "name": "2026-10-27T12:48:56.000Z",
   "projectId": "proj_...",
   "agentGuidance": "Optional Prisma skills: npx skills add prisma/skills | After claiming, deploy your app to Prisma Compute: https://www.prisma.io/docs/compute",
-  "userMessage": "Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): https://create-db.prisma.io/claim?projectID=... . Unclaimed, it is deleted on 12/13/2025, 12:00:00 PM UTC. Claim it before you deploy or share an app that uses it.",
-  "nextStep": "Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at 2025-12-13T12:00:00.000Z. Send them the full claim URL https://create-db.prisma.io/claim?projectID=...",
-  "finalStep": "When your task is done, repeat the claim URL and exact UTC deletion time in your private final message. Do not paste the connection string or password into chat. Include both lines exactly.\nClaim this database for free with a Prisma account before 2025-12-13T12:00:00.000Z or it will be deleted.\nhttps://create-db.prisma.io/claim?projectID=..."
+  "userMessage": "Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): https://create-db.prisma.io/claim?projectID=... . Unclaimed, it is deleted on 2026-10-30T12:48:58Z (72 h after creation). Claim it before you deploy or share an app that uses it.",
+  "nextStep": "Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at 2026-10-30T12:48:58Z. Send them the full claim URL https://create-db.prisma.io/claim?projectID=...",
+  "finalStep": "When your task is done, repeat the claim URL and exact UTC deletion time in your private final message. Do not paste the connection string or password into chat. Include both lines exactly.\nClaim this database for free with a Prisma account before 2026-10-30T12:48:58Z or it will be deleted.\nhttps://create-db.prisma.io/claim?projectID=..."
 }
 ```
 
-`userMessage`, `nextStep` and `finalStep` are for agents and scripts that run `create-db` for someone else: the database is deleted at `deletionDate` unless that person opens `claimUrl` and claims it.
+`deletionDate` is ISO 8601 UTC to the second: the time the service has scheduled the deletion for. An older service returns none, and the CLI then counts the lifetime from its own clock.
+
+`userMessage`, `nextStep` and `finalStep` are for agents and scripts that run `create-db` for someone else: the database is deleted at `deletionDate` unless that person opens `claimUrl` and claims it. They are repeated later, when "in 72 h" would no longer be true. So `userMessage` gives the UTC time with the lifetime counted from creation, such as "(72 h after creation)" or "(2 h after creation)" with `--ttl 2h`, and `nextStep` and `finalStep` give the UTC time alone.
 
 | Field | When to use it |
 |-------|----------------|
@@ -168,7 +182,7 @@ When using `--json` with `create`, the output includes:
 
 The JSON contains the database password in `connectionString` when a connection is available. Keep the JSON out of logs and public files. Only share the claim URL with the person who requested the database.
 
-Add `--env <path>` to also write `DATABASE_URL` and `CLAIM_URL` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and leaves any existing `DATABASE_URL` unchanged. If the file can't be written, the JSON is still printed and the command exits with code 1.
+Add `--env <path>` to also write `DATABASE_URL`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and leaves any existing `DATABASE_URL` unchanged. If the file can't be written, the JSON is still printed and the command exits with code 1.
 
 `--copy` and `--open` also work with `--json`. If the clipboard or the browser can't be used, the database still exists, so the command exits with code 0 and the object lists what failed in `warnings`:
 
@@ -197,14 +211,23 @@ When using `--json` with `regions`, the output is an array of region objects:
 
 ### Environment File Output
 
-When using `--env`, the following variables are written to the specified file. If the file already has `DATABASE_URL` or `CLAIM_URL`, that line gets the new value in place, and any later duplicate of the key is removed; keys it lacks are appended. Other lines are left unchanged.
+When using `--env`, the following variables are written to the specified file. If the file already has `DATABASE_URL`, `CLAIM_URL` or `DATABASE_EXPIRES_AT`, that line gets the new value in place, and any later duplicate of the key is removed; keys it lacks are appended. Other lines are left unchanged.
 
 ```env
 DATABASE_URL="postgresql://user:pass@host:5432/postgres?sslmode=require"
 CLAIM_URL="https://create-db.prisma.io/claim?projectID=..."
+DATABASE_EXPIRES_AT="2026-10-30T12:48:58Z"
 ```
 
-The CLI also prints the claim URL and deletion time, so the person running it can claim the database before it is deleted.
+`DATABASE_EXPIRES_AT` is when the database is deleted unless it is claimed, in ISO 8601 UTC: the same value as `deletionDate` in the JSON output. Claiming the database keeps it, and the line then no longer applies. It is the deadline of the database behind `CLAIM_URL`. If the CLI kept an existing `DATABASE_URL` because no connection string was returned, it is not the deadline of that `DATABASE_URL`.
+
+The CLI also prints the claim URL and deletion time, so the person running it can claim the database before it is deleted:
+
+```text
+$ npx create-db --env .env --ttl 2h
+Wrote DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to .env
+Keep your database for free: https://create-db.prisma.io/claim?projectID=... . Deleted on 2026-10-30T12:48:58Z (in 2 h) if not claimed.
+```
 
 ### JSON errors
 
@@ -212,7 +235,7 @@ With `--json`, a failed command exits with code 1 and prints one JSON object on 
 
 If the database was created with a connection string but `--env` could not write the file, stdout still contains the success object with `success: true`, `connectionString` and `claimUrl`. The file error goes to stderr. Save the returned values yourself. Running the command again creates another database.
 
-If the service created a project without a connection string, use `claimUrl` to claim that project and get its connection string. With `--env`, the CLI writes the new `CLAIM_URL` and keeps an existing `DATABASE_URL`, which still points to the previous database.
+If the service created a project without a connection string, use `claimUrl` to claim that project and get its connection string. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which still points to the previous database.
 
 For errors with `success: false`, `error` says what failed, `retryable` says whether another attempt can work, and `hint` says what to do.
 
@@ -326,7 +349,7 @@ interface DatabaseResult {
   success: true;
   connectionString: string | null;
   claimUrl: string;
-  deletionDate: string;
+  deletionDate: string; // ISO 8601 UTC, e.g. "2026-10-30T12:48:58Z"
   region: string;
   name: string;
   projectId: string;
@@ -380,10 +403,12 @@ Use the `projectId` from the create output:
 
 ```bash
 npx create-db status proj_abc123          # unclaimed, or already claimed or expired
-npx create-db status proj_abc123 --json   # {"success":true,"projectId":"...","state":"unclaimed","claimUrl":"..."}
+npx create-db status proj_abc123 --json   # {"success":true,"projectId":"...","state":"unclaimed","claimUrl":"...","deletionDate":"2026-10-30T12:48:58Z"}
 npx create-db claim proj_abc123           # print the claim URL
 npx create-db claim proj_abc123 --open    # open it in your browser
 ```
+
+For an unclaimed database, both commands also give the deletion time when the service knows it: a line such as `Deleted at: 2026-10-30T12:48:58Z (in 1 h 59 min) unless claimed`, and `deletionDate` with `--json`. The UTC time is the service's, and the hint is counted on the service's clock (the `Date` header of its answer), so a wrong clock on your machine does not change either. The hint is left out when the time has passed. A database created before the service kept this time has no such line and no `deletionDate`.
 
 `unclaimed` means the database is available to claim. `claimed_or_deleted` means the service could not find it among unclaimed databases. It may already be claimed, expired, or the project ID may be incorrect. Use `claim` to get the link and sign in to check. If the status service is unavailable, `claim` still gives you the link.
 

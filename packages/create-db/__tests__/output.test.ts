@@ -10,13 +10,20 @@ import {
   formatUserMessage,
   withOutputMode,
   formatDeletionDate,
+  formatDeletionLine,
+  formatDeletionTime,
+  formatDuration,
   formatJsonResult,
   formatFinalStep,
   printClaimReminder,
   printDatabaseResult,
+  printPlainDatabaseResult,
   createSpinner,
 } from "../src/cli/output.js";
 import type { DatabaseResult } from "../src/types.js";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 
 describe("writeEnvFile", () => {
   let tempDir: string;
@@ -343,6 +350,107 @@ describe("writeEnvFile", () => {
     const content = fs.readFileSync(envFilePath, "utf8");
     expect(content).toContain(`DATABASE_URL="${connectionString}"`);
   });
+
+  describe("with a deletion time", () => {
+    const EXPIRES_AT = "2026-10-30T12:48:58Z";
+
+    it("writes DATABASE_EXPIRES_AT after DATABASE_URL and CLAIM_URL in a new file", () => {
+      const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim", EXPIRES_AT);
+
+      expect(result).toEqual({ success: true, replaced: [], kept: [] });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\n`
+      );
+    });
+
+    it("appends only DATABASE_EXPIRES_AT to a file an older version wrote", () => {
+      fs.writeFileSync(
+        envFilePath,
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://old"\nCLAIM_URL="https://old-claim"\nFOO=bar\n`
+      );
+
+      const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim", EXPIRES_AT);
+
+      expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"], kept: [] });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\nFOO=bar\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\n`
+      );
+    });
+
+    it("replaces an existing value in place, keeping export, the inline comment and CRLF", () => {
+      fs.writeFileSync(
+        envFilePath,
+        `${ENV_FILE_COMMENT}\r\nDATABASE_URL=old\r\nexport DATABASE_EXPIRES_AT = 2026-01-01T00:00:00Z # deadline\r\nCLAIM_URL=old\r\nFOO=bar\r\n`
+      );
+
+      const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim", EXPIRES_AT);
+
+      expect(result).toEqual({
+        success: true,
+        replaced: ["DATABASE_URL", "DATABASE_EXPIRES_AT", "CLAIM_URL"],
+        kept: [],
+      });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${ENV_FILE_COMMENT}\r\nDATABASE_URL="postgresql://new"\r\nexport DATABASE_EXPIRES_AT="${EXPIRES_AT}" # deadline\r\nCLAIM_URL="https://claim"\r\nFOO=bar\r\n`
+      );
+    });
+
+    it("keeps one DATABASE_EXPIRES_AT line when the file has duplicates", () => {
+      fs.writeFileSync(
+        envFilePath,
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="a"\nCLAIM_URL="b"\nDATABASE_EXPIRES_AT="c"\nFOO=bar\nDATABASE_EXPIRES_AT="d"\n`
+      );
+
+      writeEnvFile(envFilePath, "postgresql://new", "https://claim", EXPIRES_AT);
+
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\nFOO=bar\n`
+      );
+    });
+
+    it("is written with CLAIM_URL when an existing DATABASE_URL is kept", () => {
+      fs.writeFileSync(
+        envFilePath,
+        `DATABASE_URL="postgresql://good"\nCLAIM_URL="https://old-claim"\nDATABASE_EXPIRES_AT="2026-01-01T00:00:00Z"\n`
+      );
+
+      const result = writeEnvFile(envFilePath, null, "https://new-claim", EXPIRES_AT);
+
+      expect(result).toEqual({
+        success: true,
+        replaced: ["CLAIM_URL", "DATABASE_EXPIRES_AT"],
+        kept: ["DATABASE_URL"],
+      });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `DATABASE_URL="postgresql://good"\n${ENV_FILE_COMMENT}\nCLAIM_URL="https://new-claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\n`
+      );
+    });
+
+    it("leaves similarly named keys alone", () => {
+      const untouched = `DATABASE_EXPIRES_AT_OLD="x"\n# DATABASE_EXPIRES_AT="y"\n`;
+      fs.writeFileSync(envFilePath, untouched);
+
+      writeEnvFile(envFilePath, "postgresql://new", "https://claim", EXPIRES_AT);
+
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${untouched}${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\n`
+      );
+    });
+
+    it("does not touch an existing DATABASE_EXPIRES_AT when no time is given", () => {
+      fs.writeFileSync(
+        envFilePath,
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="a"\nCLAIM_URL="b"\nDATABASE_EXPIRES_AT="c"\n`
+      );
+
+      const result = writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+
+      expect(result).toEqual({ success: true, replaced: ["DATABASE_URL", "CLAIM_URL"], kept: [] });
+      expect(fs.readFileSync(envFilePath, "utf8")).toBe(
+        `${ENV_FILE_COMMENT}\nDATABASE_URL="postgresql://new"\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="c"\n`
+      );
+    });
+  });
 });
 
 const sampleResult: DatabaseResult = {
@@ -387,13 +495,117 @@ describe("withOutputMode", () => {
 });
 
 describe("formatDeletionDate", () => {
-  it("includes the time zone", () => {
-    const date = new Date(sampleResult.deletionDate);
-    const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
-      .formatToParts(date)
-      .find((part) => part.type === "timeZoneName")?.value;
-    expect(zone).toBeTruthy();
-    expect(formatDeletionDate(sampleResult.deletionDate)).toContain(zone);
+  const originalTz = process.env.TZ;
+
+  afterEach(() => {
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+    vi.restoreAllMocks();
+  });
+
+  it.each(["UTC", "Asia/Tokyo", "America/Los_Angeles", "Asia/Kolkata"])(
+    "is ISO 8601 UTC to the second in %s",
+    (zone) => {
+      process.env.TZ = zone;
+      expect(formatDeletionDate("2026-10-30T12:48:58Z")).toBe("2026-10-30T12:48:58Z");
+      expect(formatDeletionDate("2026-10-29T12:00:00.000Z")).toBe("2026-10-29T12:00:00Z");
+      // Just after midnight UTC: still the UTC date, in zones on either side.
+      expect(formatDeletionDate("2026-01-01T00:00:05Z")).toBe("2026-01-01T00:00:05Z");
+    }
+  );
+
+  it("never asks the locale", () => {
+    const locale = vi.spyOn(Date.prototype, "toLocaleString");
+    formatDeletionDate(sampleResult.deletionDate);
+    expect(locale).not.toHaveBeenCalled();
+  });
+
+  it("rounds a fraction of a second up, never to an earlier time", () => {
+    expect(formatDeletionDate("2026-12-18T14:01:17.321Z")).toBe("2026-12-18T14:01:18Z");
+  });
+
+  it("returns a value that is not a time unchanged", () => {
+    expect(formatDeletionDate("soon")).toBe("soon");
+  });
+});
+
+describe("formatDuration", () => {
+  it.each([
+    [72 * HOUR, "72 h"],
+    [2 * HOUR, "2 h"],
+    [HOUR, "1 h"],
+    [30 * MINUTE, "30 min"],
+    [24 * HOUR - 1, "23 h 59 min"],
+    [2 * HOUR - 1000, "1 h 59 min"],
+    [HOUR - 1, "59 min"],
+    [MINUTE, "1 min"],
+    [MINUTE - 1, "less than 1 min"],
+  ])("%d ms is %s", (ms, text) => {
+    expect(formatDuration(ms)).toBe(text);
+  });
+});
+
+describe("formatDeletionTime", () => {
+  const DATE = "2026-10-30T12:48:58Z";
+
+  it("adds how long that is from now", () => {
+    expect(formatDeletionTime(DATE, 72 * HOUR)).toBe(`${DATE} (in 72 h)`);
+    expect(formatDeletionTime(DATE, 24 * HOUR - 2000)).toBe(`${DATE} (in 23 h 59 min)`);
+    expect(formatDeletionTime(DATE, 30 * MINUTE)).toBe(`${DATE} (in 30 min)`);
+    expect(formatDeletionTime(DATE, 20_000)).toBe(`${DATE} (in less than 1 min)`);
+  });
+
+  it.each([undefined, 0, -1000, Number.NaN, 72 * HOUR + 2 * MINUTE, Number.POSITIVE_INFINITY])(
+    "is the UTC time alone when the time left is %s",
+    (remainingMs) => {
+      expect(formatDeletionTime(DATE, remainingMs)).toBe(DATE);
+    }
+  );
+});
+
+describe("formatDeletionLine", () => {
+  const DATE = "2026-10-30T12:48:58Z";
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("uses the time left that it is given", () => {
+    expect(formatDeletionLine(DATE, 2 * HOUR)).toBe(`Deleted at: ${DATE} (in 2 h) unless claimed`);
+  });
+
+  it.each([
+    ["2026-10-30T10:48:58Z", "(in 2 h) "],
+    ["2026-10-30T10:49:00Z", "(in 1 h 59 min) "],
+    ["2026-10-27T12:48:58Z", "(in 72 h) "],
+    // Passed, or further away than a database can live: this clock is wrong.
+    ["2026-10-30T12:48:58Z", ""],
+    ["2026-10-30T13:00:00Z", ""],
+    ["2026-10-01T00:00:00Z", ""],
+  ])("counts from the clock when it is %s", (now, hint) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(now));
+    expect(formatDeletionLine(DATE)).toBe(`Deleted at: ${DATE} ${hint}unless claimed`);
+  });
+});
+
+describe("printPlainDatabaseResult", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    [undefined, "72 h"],
+    [2 * HOUR, "2 h"],
+    [30 * MINUTE, "30 min"],
+  ])("prints the UTC deletion time with the requested lifetime (%s)", (ttlMs, duration) => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    printPlainDatabaseResult({ ...sampleResult, deletionDate: "2026-10-30T12:48:58Z" }, ttlMs);
+    expect(log.mock.calls.map(([line]) => line)).toEqual([
+      `Connection string: ${sampleResult.connectionString}`,
+      `Claim URL (give this to the user to keep the database): ${sampleResult.claimUrl}`,
+      `Deleted at: 2026-10-30T12:48:58Z (in ${duration}) unless claimed`,
+    ]);
   });
 });
 
@@ -462,8 +674,31 @@ describe("formatUserMessage", () => {
   it("is a ready-to-show message with the claim URL, the deletion time and the deploy warning", () => {
     const message = formatUserMessage(sampleResult);
     expect(message).toContain(sampleResult.claimUrl);
-    expect(message).toContain(formatDeletionDate(sampleResult.deletionDate));
+    expect(message).toContain(
+      "Unclaimed, it is deleted on 2026-10-29T12:00:00Z (72 h after creation). "
+    );
     expect(message).toContain("before you deploy or share");
+  });
+
+  it.each([
+    [undefined, "72 h"],
+    [2 * HOUR, "2 h"],
+    [30 * MINUTE, "30 min"],
+  ])("says how long after creation that is (%s)", (ttlMs, lifetime) => {
+    const sentence = `Unclaimed, it is deleted on 2026-10-29T12:00:00Z (${lifetime} after creation). `;
+    expect(formatUserMessage(sampleResult, ttlMs)).toContain(sentence);
+    expect(formatJsonResult(sampleResult, [], ttlMs).userMessage).toContain(sentence);
+  });
+
+  it("has no hint counted from now, which would be wrong when the message is repeated later", () => {
+    const json = formatJsonResult(sampleResult, [], 2 * HOUR);
+    for (const text of [json.userMessage, json.nextStep, json.finalStep]) {
+      expect(text).not.toMatch(/\(in \d/);
+    }
+    // The instructions for the agent carry the UTC time alone.
+    for (const text of [json.nextStep, json.finalStep]) {
+      expect(text).not.toContain("after creation");
+    }
   });
 
   it("is included in the --json output, and nextStep tells the agent to show it", () => {
@@ -494,6 +729,14 @@ describe("printClaimReminder", () => {
     expect(error).toHaveBeenCalledTimes(1);
     expect(error.mock.calls[0][0]).toContain(sampleResult.claimUrl);
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it("prints the UTC deletion time with the requested lifetime", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    printClaimReminder(sampleResult, "stderr", 2 * HOUR);
+    expect(error.mock.calls).toEqual([
+      [`Keep your database for free: ${sampleResult.claimUrl} . Deleted on 2026-10-29T12:00:00Z (in 2 h) if not claimed.`],
+    ]);
   });
 });
 
@@ -528,7 +771,7 @@ describe.each([
   "cmh0lvb3j00ab2vfz7y6q1k2f",
 ])("claim message for %s", (projectId) => {
   const result = { ...sampleResult, projectId };
-  const deletion = formatDeletionDate(result.deletionDate);
+  const deletion = "2026-10-29T12:00:00Z";
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -541,7 +784,7 @@ describe.each([
     expect(messages.mock.calls.slice(-5).map(([line]) => stripVTControlCharacters(line))).toEqual([
       "  Keep your database for free:",
       `  ${result.claimUrl}`,
-      `  Database will be deleted on ${deletion} if not claimed.`,
+      `  Database will be deleted on ${deletion} (in 72 h) if not claimed.`,
       "  Deploying or sharing an app with it? Claim it first: an unclaimed database is deleted and the app stops working.",
       formatJsonResult(result).agentGuidance,
     ]);
@@ -549,7 +792,7 @@ describe.each([
 
   it("puts the claim link before the deletion date in JSON", () => {
     expect(formatUserMessage(result)).toBe(
-      `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${deletion}. Claim it before you deploy or share an app that uses it.`
+      `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${deletion} (72 h after creation). Claim it before you deploy or share an app that uses it.`
     );
     expect(formatJsonResult(result).nextStep.endsWith(result.claimUrl)).toBe(true);
   });
@@ -558,7 +801,7 @@ describe.each([
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     printClaimReminder(result);
     expect(log.mock.calls).toEqual([
-      [`Keep your database for free: ${result.claimUrl} (deleted on ${deletion} if not claimed)`],
+      [`Keep your database for free: ${result.claimUrl} . Deleted on ${deletion} (in 72 h) if not claimed.`],
     ]);
   });
 });

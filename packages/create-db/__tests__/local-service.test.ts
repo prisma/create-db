@@ -47,6 +47,9 @@ let returnConnectionString = true;
 let healthStatus = 200;
 let createFails = false;
 let createRequests = 0;
+// What the create service sends as `deletionDate`; undefined is a service
+// from before DR-9407, which sends none.
+let serviceDeletionDate: unknown;
 let regionsStatus = 200;
 /** A path the stand-in answers by closing the connection without a response. */
 let droppedPath: "/regions" | "/create" | undefined;
@@ -96,6 +99,7 @@ beforeAll(async () => {
               ],
             },
           },
+          ...(serviceDeletionDate === undefined ? {} : { deletionDate: serviceDeletionDate }),
         });
       }
       json(404, { error: "not found" });
@@ -115,6 +119,7 @@ beforeEach(() => {
   healthStatus = 200;
   createFails = false;
   createRequests = 0;
+  serviceDeletionDate = undefined;
   regionsStatus = 200;
   droppedPath = undefined;
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-local-"));
@@ -516,7 +521,7 @@ describe("claim link handoff", () => {
     ]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(
-      "Wrote DATABASE_URL and CLAIM_URL to .env.local"
+      "Wrote DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to .env.local"
     );
     expect(result.stdout + result.stderr).not.toContain(PROMPT_TEXT);
   });
@@ -528,7 +533,7 @@ describe("claim link handoff", () => {
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(
-      "Wrote DATABASE_URL and CLAIM_URL to .env (replaced the existing DATABASE_URL)"
+      "Wrote DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to .env (replaced the existing DATABASE_URL)"
     );
     const content = fs.readFileSync(path.join(workDir, ".env"), "utf8");
     expect(content.match(/^DATABASE_URL=/gm)).toHaveLength(1);
@@ -542,7 +547,7 @@ describe("claim link handoff", () => {
     const result = await runCli(["--env", ".env", "--region", "us-east-1"]);
 
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("Wrote CLAIM_URL to .env");
+    expect(result.stdout).toContain("Wrote CLAIM_URL and DATABASE_EXPIRES_AT to .env");
     expect(result.stdout).not.toContain("Wrote DATABASE_URL");
     expect(result.stderr).toContain("the existing DATABASE_URL in .env was left unchanged");
     expect(fs.readFileSync(path.join(workDir, ".env"), "utf8")).toContain(
@@ -574,6 +579,258 @@ describe("claim link handoff", () => {
     expect(result.stdout).toBe(CONNECTION_STRING);
     expect(result.stderr).not.toContain("npx skills");
     expect(result.stderr).not.toContain(PROMPT_TEXT);
+  });
+});
+
+// DR-9407: one clock. Every output carries the create service's own deletion
+// time, as ISO 8601 UTC, whatever the locale and time zone of this machine.
+describe("deletion time", () => {
+  const SERVICE_TIME = "2030-01-02T03:04:05Z";
+  const CLAIM_URL = `${CLAIM_ORIGIN}/claim?projectID=${PROJECT_ID}`;
+  const ISO_SECONDS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+  // A machine far from UTC with a locale that writes dates another way.
+  const ELSEWHERE = { TZ: "Asia/Tokyo", LC_ALL: "de_DE.UTF-8", LANG: "de_DE.UTF-8" };
+  const readEnv = (name = ".env") => fs.readFileSync(path.join(workDir, name), "utf8");
+
+  describe("from a service that returns it", () => {
+    beforeEach(() => {
+      serviceDeletionDate = SERVICE_TIME;
+    });
+
+    it("--json returns the service's time in one JSON document", async () => {
+      const result = await runCli(["--json", "--region", "us-east-1"], ELSEWHERE);
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe("");
+      const json = JSON.parse(result.stdout);
+      expect(json.deletionDate).toBe(SERVICE_TIME);
+      expect(json.userMessage).toContain(
+        `Unclaimed, it is deleted on ${SERVICE_TIME} (72 h after creation). `
+      );
+      expect(json.nextStep).toContain(`deleted at ${SERVICE_TIME}.`);
+      expect(json.finalStep).toContain(`before ${SERVICE_TIME} or it will be deleted.`);
+    });
+
+    it.each([
+      ["2h", "2 h"],
+      ["30m", "30 min"],
+    ])("--json --ttl %s gives the lifetime in userMessage, counted from creation", async (ttl, lifetime) => {
+      const result = await runCli(["--json", "--region", "us-east-1", "--ttl", ttl], ELSEWHERE);
+      expect(result.exitCode).toBe(0);
+      const json = JSON.parse(result.stdout);
+      expect(json.userMessage).toContain(
+        `Unclaimed, it is deleted on ${SERVICE_TIME} (${lifetime} after creation). `
+      );
+      expect(result.stdout).not.toMatch(/\(in \d/);
+    });
+
+    it.each([
+      [[], "72 h"],
+      [["--ttl", "72h"], "72 h"],
+      [["--ttl", "2h"], "2 h"],
+      [["--ttl", "30m"], "30 min"],
+    ])("plain output %j says UTC and (in %s)", async (flags, duration) => {
+      const result = await runCli([...flags, "--region", "us-east-1"], ELSEWHERE);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.split("\n")).toEqual([
+        `Connection string: ${CONNECTION_STRING}`,
+        expect.stringContaining(CLAIM_URL),
+        `Deleted at: ${SERVICE_TIME} (in ${duration}) unless claimed`,
+      ]);
+    });
+
+    it.each([{}, ELSEWHERE])("the terminal output says UTC in any locale and zone (%j)", async (env) => {
+      const result = await runCli(["--region", "us-east-1", "--ttl", "2h"], {
+        ...terminalEnv(),
+        ...env,
+        NO_COLOR: "1",
+      });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.replace(/\s+/g, " ")).toContain(
+        `Database will be deleted on ${SERVICE_TIME} (in 2 h) if not claimed.`
+      );
+      // No local rendering of the same instant, such as 2.1.2030 or 12:04:05.
+      expect(result.stdout).not.toMatch(/2\.1\.2030|1\/2\/2030|12:04:05|GMT|JST/);
+    });
+
+    it("--quiet keeps stdout to the connection string and says UTC on stderr", async () => {
+      const result = await runCli(["--quiet", "--region", "us-east-1", "--ttl", "2h"], ELSEWHERE);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe(CONNECTION_STRING);
+      expect(result.stderr).toBe(
+        `Keep your database for free: ${CLAIM_URL}&utm_source=create-db&utm_medium=cli&utm_content=quiet . Deleted on ${SERVICE_TIME} (in 2 h) if not claimed.`
+      );
+    });
+
+    it("--env writes DATABASE_EXPIRES_AT and prints the same time", async () => {
+      const result = await runCli(["--env", ".env", "--region", "us-east-1"], ELSEWHERE);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.split("\n")).toEqual([
+        "Wrote DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to .env",
+        expect.stringMatching(
+          new RegExp(`^Keep your database for free: \\S+ \\. Deleted on ${SERVICE_TIME} \\(in 72 h\\) if not claimed\\.$`)
+        ),
+      ]);
+      const assignments = readEnv().split("\n").filter((line) => /^\w+=/.test(line));
+      expect(assignments).toEqual([
+        `DATABASE_URL="${CONNECTION_STRING}"`,
+        expect.stringMatching(/^CLAIM_URL="/),
+        `DATABASE_EXPIRES_AT="${SERVICE_TIME}"`,
+      ]);
+    });
+
+    it("--json --env writes the deletionDate of the JSON", async () => {
+      const result = await runCli(["--json", "--env", ".env", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(0);
+      const json = JSON.parse(result.stdout);
+      expect(json.deletionDate).toBe(SERVICE_TIME);
+      expect(readEnv()).toContain(`\nDATABASE_EXPIRES_AT="${json.deletionDate}"\n`);
+    });
+
+    it("a second --env run replaces DATABASE_EXPIRES_AT in place", async () => {
+      fs.writeFileSync(
+        path.join(workDir, ".env"),
+        'DATABASE_URL="postgresql://old"\nDATABASE_EXPIRES_AT="2029-01-01T00:00:00Z" # deadline\nAPI_KEY=keep\nCLAIM_URL="https://old"\n'
+      );
+
+      const result = await runCli(["--env", ".env", "--region", "us-east-1"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain(
+        "Wrote DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to .env (replaced the existing DATABASE_URL, DATABASE_EXPIRES_AT and CLAIM_URL)"
+      );
+      const assignments = readEnv().split("\n").filter((line) => /^\w+=/.test(line));
+      expect(assignments).toEqual([
+        `DATABASE_URL="${CONNECTION_STRING}"`,
+        `DATABASE_EXPIRES_AT="${SERVICE_TIME}" # deadline`,
+        "API_KEY=keep",
+        expect.stringMatching(/^CLAIM_URL="/),
+      ]);
+    });
+
+    it("--env writes it with CLAIM_URL when the existing DATABASE_URL is kept", async () => {
+      returnConnectionString = false;
+      fs.writeFileSync(path.join(workDir, ".env"), 'DATABASE_URL="postgresql://good"\n');
+
+      const result = await runCli(["--env", ".env", "--region", "us-east-1"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("Wrote CLAIM_URL and DATABASE_EXPIRES_AT to .env");
+      // The new deadline is not the kept URL's: the CLI says whose it is.
+      expect(result.stderr).toBe(
+        "No connection string was returned, so the existing DATABASE_URL in .env was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL."
+      );
+      expect(readEnv()).toContain('DATABASE_URL="postgresql://good"');
+      expect(readEnv()).toContain(`DATABASE_EXPIRES_AT="${SERVICE_TIME}"`);
+    });
+
+    it.each([
+      { flags: ["--quiet"], stdout: "", exitCode: 0 },
+      { flags: ["--json"], stdout: undefined, exitCode: 1 },
+    ])(
+      "$flags --env also says on stderr that the kept DATABASE_URL is not the new database's",
+      async ({ flags, stdout, exitCode }) => {
+        returnConnectionString = false;
+        fs.writeFileSync(path.join(workDir, ".env"), 'DATABASE_URL="postgresql://good"\n');
+
+        const result = await runCli([...flags, "--env", ".env", "--region", "us-east-1"]);
+
+        expect(result.exitCode).toBe(exitCode);
+        expect(result.stderr.split("\n")).toContain(
+          "No connection string was returned, so the existing DATABASE_URL in .env was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL."
+        );
+        // stdout is unchanged: empty under --quiet, the one JSON object under --json.
+        if (stdout === undefined) {
+          expect(JSON.parse(result.stdout)).toMatchObject({
+            success: false,
+            error: "no_connection_string",
+          });
+        } else {
+          expect(result.stdout).toBe(stdout);
+        }
+        expect(readEnv()).toContain('DATABASE_URL="postgresql://good"');
+        expect(readEnv()).toContain(`DATABASE_EXPIRES_AT="${SERVICE_TIME}"`);
+      }
+    );
+
+    it("--quiet --env keeps stdout to the connection string and writes the file", async () => {
+      const result = await runCli(
+        ["--quiet", "--env", ".env", "--region", "us-east-1", "--ttl", "2h"],
+        ELSEWHERE
+      );
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe(CONNECTION_STRING);
+      expect(result.stderr).toBe(
+        `Keep your database for free: ${CLAIM_URL}&utm_source=create-db&utm_medium=cli&utm_content=quiet . Deleted on ${SERVICE_TIME} (in 2 h) if not claimed.`
+      );
+      const assignments = readEnv().split("\n").filter((line) => /^\w+=/.test(line));
+      expect(assignments).toEqual([
+        `DATABASE_URL="${CONNECTION_STRING}"`,
+        expect.stringMatching(/^CLAIM_URL="/),
+        `DATABASE_EXPIRES_AT="${SERVICE_TIME}"`,
+      ]);
+    });
+
+    it.each([
+      [[], "env", "stdout"],
+      [["--quiet"], "quiet", "stderr"],
+    ] as const)(
+      "--env %j to a path that cannot be written exits 1 and still prints the deadline",
+      async (flags, mode, stream) => {
+        fs.mkdirSync(path.join(workDir, "a-directory"));
+        const result = await runCli(
+          [...flags, "--env", "a-directory", "--region", "us-east-1", "--ttl", "2h"],
+          ELSEWHERE
+        );
+        expect(result.exitCode).toBe(1);
+        const reminder = `Keep your database for free: ${CLAIM_URL}&utm_source=create-db&utm_medium=cli&utm_content=${mode} . Deleted on ${SERVICE_TIME} (in 2 h) if not claimed.`;
+        const failure = expect.stringMatching(
+          /^Failed to write environment variables to a-directory: /
+        );
+        if (stream === "stdout") {
+          expect(result.stdout.split("\n")).toEqual([
+            `Connection string: ${CONNECTION_STRING}`,
+            reminder,
+          ]);
+          expect(result.stderr.split("\n")).toEqual([failure]);
+        } else {
+          expect(result.stdout).toBe(CONNECTION_STRING);
+          expect(result.stderr.split("\n")).toEqual([reminder, failure]);
+        }
+        expect(fs.statSync(path.join(workDir, "a-directory")).isDirectory()).toBe(true);
+      }
+    );
+  });
+
+  describe("from a service that returns none or something else", () => {
+    it.each([
+      ["none", undefined],
+      ["a word", "soon"],
+      ["a number", 123],
+      ["an empty string", ""],
+      ["null", null],
+      ["a local time", "2030-01-02T03:04:05+09:00"],
+    ])("%s: falls back to this machine's clock, in UTC to the second", async (_label, value) => {
+      serviceDeletionDate = value;
+      const before = Date.now();
+      const result = await runCli(["--json", "--env", ".env", "--region", "us-east-1"], ELSEWHERE);
+      const after = Date.now();
+
+      expect(result.exitCode).toBe(0);
+      const json = JSON.parse(result.stdout);
+      expect(json.deletionDate).toMatch(ISO_SECONDS);
+      const lifetime = 72 * 60 * 60 * 1000;
+      expect(Date.parse(json.deletionDate)).toBeGreaterThanOrEqual(before + lifetime);
+      expect(Date.parse(json.deletionDate)).toBeLessThanOrEqual(after + lifetime + 1000);
+      expect(readEnv()).toContain(`DATABASE_EXPIRES_AT="${json.deletionDate}"`);
+    });
+
+    it("prints the fallback in the same form", async () => {
+      const result = await runCli(["--region", "us-east-1", "--ttl", "2h"], ELSEWHERE);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.split("\n").at(-1)).toMatch(
+        /^Deleted at: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \(in 2 h\) unless claimed$/
+      );
+    });
   });
 });
 
@@ -742,7 +999,7 @@ describe("--copy and --open after the database is created", () => {
       helperEnv(["copy", "open"])
     );
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("Wrote DATABASE_URL and CLAIM_URL to .env");
+    expect(result.stdout).toContain("Wrote DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to .env");
     expect(result.stdout).toContain(`Keep your database for free: ${CLAIM_URL}`);
     expect(result.stdout).not.toContain(CONNECTION_STRING);
     expect(result.stderr).toBe(

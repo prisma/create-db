@@ -10,6 +10,7 @@ import type { DatabaseResult } from "../types.js";
 import type { CliWarning } from "./errors.js";
 import { setClaimUrlParam } from "../core/claim-url.js";
 import { isPlainOutput } from "../utils/agent-env.js";
+import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
 
 type OperationResult = { success: true } | { success: false; error: string };
@@ -83,25 +84,74 @@ export function createSpinner() {
   };
 }
 
-/** Print the same tagged URLs as the terminal, one fact per line. */
-export function printPlainDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
-  const minutes = ttlMs / 60_000;
-  const duration = minutes < 60 ? `${minutes} min` : `${minutes / 60} h`;
-  console.log(`Connection string: ${result.connectionString ?? "unavailable"}`);
-  console.log(`Claim URL (give this to the user to keep the database): ${result.claimUrl}`);
-  console.log(`Deleted at: ${result.deletionDate} (in ${duration}) unless claimed`);
+const MINUTE_MS = 60_000;
+
+/**
+ * Format the deletion date as ISO 8601 UTC to the second: the same text in
+ * every locale and time zone, so it stays right when an agent relays it from
+ * a sandbox in another zone.
+ * @param deletionDate - ISO deletion date from the database result
+ * @returns The formatted date, e.g. "2026-10-30T12:48:58Z"
+ */
+export function formatDeletionDate(deletionDate: string) {
+  const time = parseDeletionDate(deletionDate);
+  return time === undefined ? deletionDate : toDeletionDate(time);
 }
 
 /**
- * Format the deletion date in local time with the time zone, so the time
- * stays unambiguous when it's relayed from a sandbox in another zone.
- * @param deletionDate - ISO deletion date from the database result
- * @returns The formatted date, e.g. "10/30/2026, 9:02:10 AM UTC"
+ * Format a length of time, cut to the minute so it never promises more.
+ * @param ms - Milliseconds
+ * @returns The duration, e.g. "72 h", "1 h 59 min" or "30 min"
  */
-export function formatDeletionDate(deletionDate: string) {
-  return new Date(deletionDate).toLocaleString(undefined, {
-    timeZoneName: "short",
-  });
+export function formatDuration(ms: number) {
+  const minutes = Math.floor(ms / MINUTE_MS);
+  if (minutes < 1) return "less than 1 min";
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `${rest} min`;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+/**
+ * The one form of the deletion time in every message for a person: ISO 8601
+ * UTC with a hint of how long that is from now.
+ * @param deletionDate - ISO deletion date from the database result
+ * @param remainingMs - Time left. The hint is left out without it, and when
+ *   it has passed or is longer than a database can live (a wrong clock).
+ * @returns The time, e.g. "2026-10-30T12:48:58Z (in 72 h)"
+ */
+export function formatDeletionTime(deletionDate: string, remainingMs?: number) {
+  const utc = formatDeletionDate(deletionDate);
+  // A minute of slack for two clocks that disagree slightly.
+  if (remainingMs === undefined || !(remainingMs > 0) || remainingMs > MAX_TTL_MS + MINUTE_MS) {
+    return utc;
+  }
+  return `${utc} (in ${formatDuration(remainingMs)})`;
+}
+
+/**
+ * The deletion line of the plain output, `status` and `claim`.
+ * @param deletionDate - ISO deletion date
+ * @param remainingMs - Time left: the requested lifetime right after create,
+ *   and later what the claim service's clock says. Without either it is
+ *   counted from this machine's clock.
+ */
+export function formatDeletionLine(
+  deletionDate: string,
+  remainingMs = Date.parse(deletionDate) - Date.now()
+) {
+  return `Deleted at: ${formatDeletionTime(deletionDate, remainingMs)} unless claimed`;
+}
+
+/**
+ * Print the same tagged URLs as the terminal, one fact per line.
+ * @param result - The successful database creation result
+ * @param ttlMs - The lifetime that was asked for
+ */
+export function printPlainDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
+  console.log(`Connection string: ${result.connectionString ?? "unavailable"}`);
+  console.log(`Claim URL (give this to the user to keep the database): ${result.claimUrl}`);
+  console.log(formatDeletionLine(result.deletionDate, ttlMs));
 }
 
 const agentGuidance =
@@ -110,10 +160,11 @@ const agentGuidance =
 /**
  * Print formatted database creation result to the console.
  * @param result - The successful database creation result
+ * @param ttlMs - The lifetime that was asked for
  */
-export function printDatabaseResult(result: DatabaseResult) {
+export function printDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
   const opts = terminalOptions();
-  const expiryFormatted = formatDeletionDate(result.deletionDate);
+  const expiryFormatted = formatDeletionTime(result.deletionDate, ttlMs);
   const clickableUrl = process.env.NO_COLOR
     ? result.claimUrl
     : terminalLink(result.claimUrl, result.claimUrl, { fallback: false });
@@ -172,11 +223,15 @@ export function withOutputMode(
 /**
  * A short message for the person, ready to show as is. Agents paraphrase a
  * `nextStep` and often drop the claim URL; a finished sentence survives.
+ * An agent repeats this message later, when "in 72 h" would be wrong, so the
+ * hint here is the lifetime counted from creation, which stays true. The
+ * other `--json` instructions are for the agent and carry the UTC time alone.
  * @param result - The successful database creation result
- * @returns The message, with the claim URL and deletion time
+ * @param ttlMs - The lifetime that was asked for
+ * @returns The message, with the claim URL and UTC deletion time
  */
-export function formatUserMessage(result: DatabaseResult) {
-  return `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)}. Claim it before you deploy or share an app that uses it.`;
+export function formatUserMessage(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
+  return `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)} (${formatDuration(ttlMs)} after creation). Claim it before you deploy or share an app that uses it.`;
 }
 
 /**
@@ -202,14 +257,19 @@ export function formatFinalStep(result: DatabaseResult) {
  * - `warnings`: only when `--copy` or `--open` failed; the database exists.
  * @param result - The successful database creation result
  * @param warnings - What failed after the database was created
+ * @param ttlMs - The lifetime that was asked for
  * @returns The JSON payload
  */
-export function formatJsonResult(result: DatabaseResult, warnings: CliWarning[] = []) {
+export function formatJsonResult(
+  result: DatabaseResult,
+  warnings: CliWarning[] = [],
+  ttlMs = MAX_TTL_MS
+) {
   return {
     ...result,
     ...(warnings.length > 0 ? { warnings } : {}),
     agentGuidance,
-    userMessage: formatUserMessage(result),
+    userMessage: formatUserMessage(result, ttlMs),
     nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
     finalStep: formatFinalStep(result),
   };
@@ -219,13 +279,15 @@ export function formatJsonResult(result: DatabaseResult, warnings: CliWarning[] 
  * Print a one-line claim reminder for the non-interactive modes.
  * @param result - The successful database creation result
  * @param stream - Where to print; `stderr` keeps stdout clean for `--quiet`
+ * @param ttlMs - The lifetime that was asked for
  */
 export function printClaimReminder(
   result: DatabaseResult,
-  stream: "stdout" | "stderr" = "stdout"
+  stream: "stdout" | "stderr" = "stdout",
+  ttlMs = MAX_TTL_MS
 ) {
-  const expiryFormatted = formatDeletionDate(result.deletionDate);
-  const line = `Keep your database for free: ${result.claimUrl} (deleted on ${expiryFormatted} if not claimed)`;
+  const expiryFormatted = formatDeletionTime(result.deletionDate, ttlMs);
+  const line = `Keep your database for free: ${result.claimUrl} . Deleted on ${expiryFormatted} if not claimed.`;
   if (stream === "stderr") {
     console.error(line);
   } else {
@@ -273,29 +335,34 @@ export function printSuccess(message: string) {
 export const ENV_FILE_COMMENT =
   "# Prisma Postgres from create-db: free, no account needed. Open CLAIM_URL to keep it for free. Unclaimed, it is deleted. Claim it before you deploy or share an app that uses it.";
 
-type EnvKey = "DATABASE_URL" | "CLAIM_URL";
+export type EnvKey = "DATABASE_URL" | "CLAIM_URL" | "DATABASE_EXPIRES_AT";
 
 /**
  * Write database credentials to an env file. The first existing
- * `DATABASE_URL` and `CLAIM_URL` line gets the new value in place, keeping
- * any inline comment, and later lines with the same key are dropped, so the
- * file ends with one of each; a create-db comment directly above a dropped
- * duplicate goes too. Keys the file lacks are appended. Other lines are left
- * as is. With no connection string, an existing `DATABASE_URL` is kept.
+ * `DATABASE_URL`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` line gets the new
+ * value in place, keeping any inline comment, and later lines with the same
+ * key are dropped, so the file ends with one of each; a create-db comment
+ * directly above a dropped duplicate goes too. Keys the file lacks are
+ * appended. Other lines are left as is. With no connection string, an
+ * existing `DATABASE_URL` is kept; `DATABASE_EXPIRES_AT` is still written
+ * with `CLAIM_URL`, as it is the deadline for opening that link.
  * @param envPath - Path to the env file
  * @param connectionString - Database connection string
  * @param claimUrl - URL to claim the database
+ * @param expiresAt - When the database is deleted unless claimed, ISO 8601 UTC; without it no `DATABASE_EXPIRES_AT` is written or changed
  * @returns Success with the keys whose existing value was replaced or kept, or failure with error message
  */
 export function writeEnvFile(
   envPath: string,
   connectionString: string | null,
-  claimUrl: string
+  claimUrl: string,
+  expiresAt?: string
 ): { success: true; replaced: EnvKey[]; kept: EnvKey[] } | { success: false; error: string } {
   try {
-    const values: Record<EnvKey, string> = {
+    const values: Partial<Record<EnvKey, string>> = {
       DATABASE_URL: connectionString ?? "",
       CLAIM_URL: claimUrl,
+      ...(expiresAt ? { DATABASE_EXPIRES_AT: expiresAt } : {}),
     };
     const keys = Object.keys(values) as EnvKey[];
     const keyLine = new RegExp(

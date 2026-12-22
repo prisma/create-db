@@ -15,8 +15,32 @@ import { projectClaimUrl, lookupProjectStatus } from "../src/core/status.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI_PATH = path.resolve(__dirname, "../dist/cli.mjs");
 
-const ANSWERS: Record<string, { status: number; body: string }> = {
+// More than 72 hours away, whenever the tests run: printed without a hint.
+const FAR_TIME = "2099-01-02T03:04:05Z";
+// A claim service whose clock is years from this machine's. By its clock,
+// the `Date` header of its answer, the database has two hours left.
+const SERVICE_CLOCK = "Wed, 02 Jan 2030 01:04:00 GMT";
+const SERVICE_CLOCK_TIME = "2030-01-02T03:04:05Z";
+
+const ANSWERS: Record<string, { status: number; body: string; date?: string | null }> = {
+  proj_service_clock: {
+    status: 200,
+    body: JSON.stringify({ state: "unclaimed", deletionDate: SERVICE_CLOCK_TIME }),
+    date: SERVICE_CLOCK,
+  },
+  // The service's clock is past the time it reports.
+  proj_overdue: {
+    status: 200,
+    body: JSON.stringify({ state: "unclaimed", deletionDate: "2030-01-02T01:00:00Z" }),
+    date: SERVICE_CLOCK,
+  },
   proj_fresh: { status: 200, body: JSON.stringify({ state: "unclaimed" }) },
+  proj_far: { status: 200, body: JSON.stringify({ state: "unclaimed", deletionDate: FAR_TIME }) },
+  proj_bad_time: { status: 200, body: JSON.stringify({ state: "unclaimed", deletionDate: "soon" }) },
+  proj_gone_dated: {
+    status: 200,
+    body: JSON.stringify({ state: "claimed_or_deleted", deletionDate: FAR_TIME }),
+  },
   proj_gone: { status: 200, body: JSON.stringify({ state: "claimed_or_deleted" }) },
   proj_broken: { status: 503, body: JSON.stringify({ state: "unknown" }) },
   proj_busy: { status: 429, body: JSON.stringify({ error: "rate_limited" }) },
@@ -29,15 +53,29 @@ let server: http.Server;
 let workerUrl: string;
 let requests: string[] = [];
 let cwd: string;
+// Set when the stand-in answers for `proj_dated`: two hours and a little
+// after that moment, so the CLI prints "(in 2 h)".
+let datedTime = "";
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
     requests.push(`${req.method} ${req.url ?? ""}`);
     const url = new URL(req.url ?? "/", "http://localhost");
-    const answer =
-      url.pathname === "/api/status"
-        ? ANSWERS[url.searchParams.get("projectID") ?? ""]
-        : undefined;
+    const projectID = url.searchParams.get("projectID") ?? "";
+    if (projectID === "proj_dated") {
+      datedTime = new Date(Date.now() + 2 * 60 * 60 * 1000 + 30_000)
+        .toISOString()
+        .replace(/\.\d{3}Z$/, "Z");
+      ANSWERS.proj_dated = {
+        status: 200,
+        body: JSON.stringify({ state: "unclaimed", deletionDate: datedTime }),
+        // No Date header: the CLI has only this machine's clock to count from.
+        date: null,
+      };
+    }
+    const answer = url.pathname === "/api/status" ? ANSWERS[projectID] : undefined;
+    if (answer?.date === null) res.sendDate = false;
+    else if (answer?.date) res.setHeader("Date", answer.date);
     res.writeHead(answer?.status ?? 404, { "Content-Type": "application/json" });
     res.end(answer?.body ?? JSON.stringify({ error: "not_found" }));
   });
@@ -55,11 +93,12 @@ beforeEach(() => {
   requests = [];
 });
 
-const runCli = (args: string[], claimUrl = workerUrl) =>
+const runCli = (args: string[], claimUrl = workerUrl, env: Record<string, string> = {}) =>
   execa("node", [CLI_PATH, ...args], {
     cwd,
     env: {
       ...process.env,
+      ...env,
       CLAIM_DB_WORKER_URL: claimUrl,
       CREATE_DB_WORKER_URL: workerUrl,
     },
@@ -138,10 +177,84 @@ describe("create-db status", () => {
     });
   });
 
+  it("adds the deletion time when the claim service knows it", async () => {
+    const result = await runCli(["status", "proj_far", "--json"]);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      success: true,
+      projectId: "proj_far",
+      state: "unclaimed",
+      claimUrl: `${workerUrl}/claim?projectID=proj_far&utm_source=create-db&utm_medium=cli`,
+      deletionDate: FAR_TIME,
+    });
+  });
+
+  it.each([{}, { TZ: "Asia/Tokyo", LC_ALL: "de_DE.UTF-8" }])(
+    "prints the UTC deletion time and how long is left (%j)",
+    async (env) => {
+      const result = await runCli(["status", "proj_dated"], workerUrl, env);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.split("\n")).toEqual([
+        "proj_dated is unclaimed.",
+        `Claim it for free, no card: ${workerUrl}/claim?projectID=proj_dated&utm_source=create-db&utm_medium=cli`,
+        `Deleted at: ${datedTime} (in 2 h) unless claimed`,
+      ]);
+    }
+  );
+
+  it.each([{}, { TZ: "Asia/Tokyo", LC_ALL: "de_DE.UTF-8" }])(
+    "counts how long is left on the claim service's clock, not this machine's (%j)",
+    async (env) => {
+      const result = await runCli(["status", "proj_service_clock"], workerUrl, env);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.split("\n").at(-1)).toBe(
+        `Deleted at: ${SERVICE_CLOCK_TIME} (in 2 h) unless claimed`
+      );
+
+      const json = await runCli(["status", "proj_service_clock", "--json"], workerUrl, env);
+      expect(JSON.parse(json.stdout)).toEqual({
+        success: true,
+        projectId: "proj_service_clock",
+        state: "unclaimed",
+        claimUrl: `${workerUrl}/claim?projectID=proj_service_clock&utm_source=create-db&utm_medium=cli`,
+        deletionDate: SERVICE_CLOCK_TIME,
+      });
+    }
+  );
+
+  it("leaves the hint out when the claim service's clock has passed the time", async () => {
+    const result = await runCli(["status", "proj_overdue"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.split("\n").at(-1)).toBe(
+      "Deleted at: 2030-01-02T01:00:00Z unless claimed"
+    );
+  });
+
+  it("leaves the hint out for a time further away than a database can live", async () => {
+    const result = await runCli(["status", "proj_far"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.split("\n").at(-1)).toBe(`Deleted at: ${FAR_TIME} unless claimed`);
+  });
+
+  it.each(["proj_bad_time", "proj_gone_dated"])(
+    "%s: keeps the state and reports no time",
+    async (id) => {
+      const json = await runCli(["status", id, "--json"]);
+      expect(json.exitCode).toBe(0);
+      expect(JSON.parse(json.stdout)).not.toHaveProperty("deletionDate");
+
+      const text = await runCli(["status", id]);
+      expect(text.exitCode).toBe(0);
+      expect(text.stdout).not.toContain("Deleted at:");
+    }
+  );
+
   it("says it in words without --json", async () => {
     const fresh = await runCli(["status", "proj_fresh"]);
     expect(fresh.exitCode).toBe(0);
     expect(fresh.stdout).toContain("proj_fresh is unclaimed");
+    // The claim service sent no time: the two lines it always printed.
+    expect(fresh.stdout.split("\n")).toHaveLength(2);
 
     const gone = await runCli(["status", "proj_gone"]);
     expect(gone.exitCode).toBe(0);
@@ -228,6 +341,45 @@ describe("create-db claim", () => {
     expect(new URL(out.claimUrl).searchParams.get("projectID")).toBe("proj_fresh");
     // No utm_content: the claim worker's allow-list has no value for it.
     expect(new URL(out.claimUrl).searchParams.has("utm_content")).toBe(false);
+  });
+
+  it("adds the deletion time when the claim service knows it", async () => {
+    const json = await runCli(["claim", "proj_far", "--json"]);
+    expect(json.exitCode).toBe(0);
+    expect(JSON.parse(json.stdout)).toEqual({
+      success: true,
+      projectId: "proj_far",
+      claimUrl: `${workerUrl}/claim?projectID=proj_far&utm_source=create-db&utm_medium=cli`,
+      state: "unclaimed",
+      deletionDate: FAR_TIME,
+    });
+
+    const text = await runCli(["claim", "proj_dated"]);
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout.split("\n")).toEqual([
+      `Claim URL: ${workerUrl}/claim?projectID=proj_dated&utm_source=create-db&utm_medium=cli`,
+      `Deleted at: ${datedTime} (in 2 h) unless claimed`,
+    ]);
+  });
+
+  it("counts how long is left on the claim service's clock, not this machine's", async () => {
+    const text = await runCli(["claim", "proj_service_clock"]);
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout.split("\n")).toEqual([
+      `Claim URL: ${workerUrl}/claim?projectID=proj_service_clock&utm_source=create-db&utm_medium=cli`,
+      `Deleted at: ${SERVICE_CLOCK_TIME} (in 2 h) unless claimed`,
+    ]);
+
+    const json = await runCli(["claim", "proj_service_clock", "--json"]);
+    expect(JSON.parse(json.stdout)).not.toHaveProperty("remainingMs");
+  });
+
+  it("prints the claim URL alone when the claim service sends no time", async () => {
+    const result = await runCli(["claim", "proj_fresh"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe(
+      `Claim URL: ${workerUrl}/claim?projectID=proj_fresh&utm_source=create-db&utm_medium=cli`
+    );
   });
 
   it("gives the link for a claimed or deleted database too: the claim page sorts it out", async () => {

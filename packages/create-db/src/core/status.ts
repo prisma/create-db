@@ -1,10 +1,11 @@
 import { HINTS, type CliJsonError } from "../cli/errors.js";
+import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
 import { getCommandName } from "./database.js";
 
 /**
  * Where a create-db database stands, from the claim worker's
- * `GET /api/status` (DR-9408). The worker answers `{ state }` only:
+ * `GET /api/status` (DR-9408). The worker answers `{ state }`:
  *
  * - `unclaimed`: still create-db's; it can be claimed.
  * - `claimed_or_deleted`: the project was not found. It may have been
@@ -12,7 +13,23 @@ import { getCommandName } from "./database.js";
  */
 export type ProjectState = "unclaimed" | "claimed_or_deleted";
 
-export type ProjectStatus = { projectId: string; state: ProjectState };
+export type ProjectStatus = {
+  projectId: string;
+  state: ProjectState;
+  /**
+   * When an `unclaimed` database is deleted, ISO 8601 UTC such as
+   * `2026-10-30T12:48:58Z`. Absent when the worker sends none: an older
+   * worker, or a database it has no record of.
+   */
+  deletionDate?: string;
+  /**
+   * Milliseconds from the worker's answer to `deletionDate`, counted on the
+   * worker's clock (the `Date` header of its answer), so a wrong clock on
+   * this machine cannot promise more time than is left. Absent without
+   * `deletionDate` or a readable header.
+   */
+  remainingMs?: number;
+};
 
 export type StatusError = CliJsonError & {
   error: "invalid_project_id" | "rate_limited" | "service_unreachable" | "api_error";
@@ -81,7 +98,7 @@ export async function lookupProjectStatus(
   url.searchParams.set("projectID", projectId);
 
   let response: Response;
-  let body: { state?: unknown } | undefined;
+  let body: { state?: unknown; deletionDate?: unknown } | undefined;
   try {
     response = await fetchImpl(url, {
       headers: { Accept: "application/json" },
@@ -117,7 +134,21 @@ export async function lookupProjectStatus(
   }
 
   if (body?.state === "unclaimed" || body?.state === "claimed_or_deleted") {
-    return { success: true, status: { projectId, state: body.state } };
+    // Anything that is not a time is left out; the state is still good.
+    const deletionTime =
+      body.state === "unclaimed" ? parseDeletionDate(body.deletionDate) : undefined;
+    const answeredAt = Date.parse(response.headers.get("date") ?? "");
+    return {
+      success: true,
+      status: {
+        projectId,
+        state: body.state,
+        ...(deletionTime === undefined ? {} : { deletionDate: toDeletionDate(deletionTime) }),
+        ...(deletionTime === undefined || !Number.isFinite(answeredAt)
+          ? {}
+          : { remainingMs: deletionTime - answeredAt }),
+      },
+    };
   }
 
   return apiError(
