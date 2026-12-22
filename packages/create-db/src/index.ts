@@ -20,6 +20,8 @@ import {
   StatusFlags,
   ClaimFlags,
 } from "./cli/commands/index.js";
+import { toCliJsonError } from "./cli/errors.js";
+import { exitWhenFlushed, printError } from "./cli/output.js";
 import { createDatabase, fetchRegions } from "./core/services.js";
 import { parseTtlToMilliseconds, TTL_RANGE_TEXT } from "./utils/ttl.js";
 
@@ -40,6 +42,26 @@ export {
   type RegionsFlagsInput,
 } from "./cli/flags.js";
 
+/**
+ * Run a command. Without `--json`, an error it throws is printed as its
+ * message and hint on stderr and the command exits with 1; trpc-cli would
+ * print the error object with its stack trace. With `--json` the error is
+ * rethrown for the JSON error output (see cli.ts).
+ */
+async function runCommand<Input extends { json: boolean }>(
+  handler: (input: Input) => Promise<void>,
+  input: Input
+): Promise<void> {
+  try {
+    await handler(input);
+  } catch (cause) {
+    if (input.json) throw cause;
+    const { message, hint } = toCliJsonError(cause);
+    printError(hint ? `${message}\n${hint}` : message);
+    return exitWhenFlushed(1);
+  }
+}
+
 const router = os.router({
   create: os
     .meta({
@@ -47,12 +69,12 @@ const router = os.router({
       default: true,
     })
     .input(CreateFlags)
-    .handler(async ({ input }) => handleCreate(input)),
+    .handler(async ({ input }) => runCommand(handleCreate, input)),
 
   regions: os
     .meta({ description: "List available Prisma Postgres regions" })
     .input(RegionsFlags)
-    .handler(async ({ input }) => handleRegions(input)),
+    .handler(async ({ input }) => runCommand(handleRegions, input)),
 
   status: os
     .meta({
@@ -60,12 +82,12 @@ const router = os.router({
         "Check whether a database is unclaimed, or already claimed or expired",
     })
     .input(StatusFlags)
-    .handler(async ({ input }) => handleStatus(input)),
+    .handler(async ({ input }) => runCommand(handleStatus, input)),
 
   claim: os
     .meta({ description: "Print or open the claim URL of a database" })
     .input(ClaimFlags)
-    .handler(async ({ input }) => handleClaim(input)),
+    .handler(async ({ input }) => runCommand(handleClaim, input)),
 });
 
 /**
