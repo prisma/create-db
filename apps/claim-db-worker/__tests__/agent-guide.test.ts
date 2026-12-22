@@ -22,3 +22,19 @@ describe.each([
     expect(text).toContain("claim <projectId> --json");
   });
 });
+
+// Recorded from the routes before guide fetches were counted. Counting happens
+// in the middleware, so the status, headers and body must stay as they were.
+describe.each([
+  ["llms.txt", getIndex],
+  ["SKILL.md", getSkill],
+] as const)("%s response", (_file, get) => {
+  it("is unchanged", async () => {
+    const response = get();
+    expect({
+      status: response.status,
+      headers: [...response.headers],
+      body: await response.text(),
+    }).toMatchSnapshot();
+  });
+});
