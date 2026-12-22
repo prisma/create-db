@@ -83,7 +83,7 @@ A Prisma Postgres database has two connection strings, and `create-db` returns b
 
 The pooler runs in transaction mode, so work that needs one session, such as migrations or `LISTEN` / `NOTIFY`, goes over the direct connection. See [Connection pooling](https://www.prisma.io/docs/postgres/database/connection-pooling) for the details.
 
-`connectionString` and `DATABASE_URL` are the same as before. The pooled line, `pooledConnectionString` and `DATABASE_URL_POOLED` are there when the service returns a pooled endpoint next to the direct one. Otherwise they are left out, and the database is still created. `--quiet` and `--copy` use the direct connection string only; use `--json` or `--env` to get the pooled one in a script.
+`connectionString` and `DATABASE_URL` are the same as before: the direct connection string, or the pooled one if the service returns no direct endpoint. The pooled line, `pooledConnectionString` and `DATABASE_URL_POOLED` are there when the service returns a pooled endpoint next to the direct one. Otherwise they are left out, and the database is still created. `--quiet` and `--copy` use `connectionString` only; use `--json` or `--env` to get the pooled one in a script.
 
 `--interactive` needs a terminal for input and for the region picker. The picker
 uses stdout by default and stderr with `--json`. In CI or an agent, use
