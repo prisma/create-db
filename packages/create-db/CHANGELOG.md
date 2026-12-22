@@ -1,5 +1,20 @@
 # create-db
 
+## 1.9.0
+
+### Minor Changes
+
+- fb76838: Print every deletion time as ISO 8601 UTC with a hint of how long is left, such as `2026-10-30T12:48:58Z (in 72 h)`, in every locale and time zone. The time is the one the service has scheduled the deletion for, when the service returns it. `--env` also writes `DATABASE_EXPIRES_AT`. `status` and `claim` show when an unclaimed database is deleted, when the service knows it.
+
+  Three outputs change shape. `deletionDate` in the JSON output and in the result of `create()` is rounded up to the second and no longer has milliseconds (`2026-10-30T12:48:58Z`). The claim reminder of `--env` and `--quiet` now reads `<url> . Deleted on <time> (in 72 h) if not claimed.`. `userMessage` in the JSON output gives the UTC time with the lifetime, such as `(72 h after creation)`.
+
+- 08b5635: Exit with code 0 when `--copy` or `--open` fails after the database was created, so a retry no longer creates a second database. The failure is a one-line warning on stderr, and the connection string, claim URL and deletion time are still printed. `--copy` and `--open` now also work with `--json`, where a failure is listed in `warnings` (`clipboard_unavailable`, `browser_open_failed`). A clipboard or browser command that has not returned after 5 seconds is stopped and reported as a warning.
+
+### Patch Changes
+
+- ee99f94: Print a short message and hint on stderr, with exit code 1, when a command without `--json` fails because the service can't be reached or a request to it fails. Before, `create-db --region <id>` and `create-db regions` printed the internal error with its stack trace in these cases. The output of a successful run is unchanged, and so is the output with `--json`, except that an error message no longer includes the user name and password of a URL.
+- 020db37: Record how long a create takes: `create_db:database_created` and `create_db:database_creation_failed` now carry `create-duration-ms` and, from the CLI, `total-duration-ms`. The output is unchanged.
+
 ## 1.8.0
 
 ### Minor Changes

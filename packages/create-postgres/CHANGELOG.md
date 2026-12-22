@@ -1,5 +1,15 @@
 # create-postgres
 
+## 1.9.0
+
+### Patch Changes
+
+- Updated dependencies [ee99f94]
+- Updated dependencies [020db37]
+- Updated dependencies [fb76838]
+- Updated dependencies [08b5635]
+  - create-db@1.9.0
+
 ## 1.8.0
 
 ### Patch Changes
