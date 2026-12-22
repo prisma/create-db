@@ -47,8 +47,10 @@ npx create-db --help
 
 # Write DATABASE_URL (direct: migrations and Prisma Studio), DATABASE_URL_POOLED
 # (pooled: your app at runtime), CLAIM_URL and DATABASE_EXPIRES_AT (the UTC
-# deletion time) to .env. Without a connection string, the CLI still writes
-# CLAIM_URL and DATABASE_EXPIRES_AT and keeps any previous DATABASE_URL.
+# deletion time) to .env. If the service returns no direct connection string,
+# DATABASE_URL holds the pooled one and no DATABASE_URL_POOLED is written.
+# Without a connection string, the CLI still writes CLAIM_URL and
+# DATABASE_EXPIRES_AT and keeps any previous DATABASE_URL.
 npx create-db --env .env
 
 # Alternative command shorthand names work the same way
