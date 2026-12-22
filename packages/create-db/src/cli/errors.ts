@@ -241,6 +241,16 @@ function causeChain(cause: unknown): unknown[] {
   return chain;
 }
 
+/**
+ * Remove `user:password@` from URLs in an error's message. fetch() names the
+ * URL when it refuses one with credentials, and the hint asks people to
+ * report the message. Everything up to the last `@` before the path goes: a
+ * user name can contain `@` itself.
+ */
+function withoutUrlCredentials(message: string): string {
+  return message.replace(/(\b[a-z][a-z\d+.-]*:\/\/)[^\s/\\?#]*@/gi, "$1");
+}
+
 /** Map anything a command threw to a `--json` error. */
 export function toCliJsonError(cause: unknown): CliJsonError {
   const chain = causeChain(cause);
@@ -249,7 +259,9 @@ export function toCliJsonError(cause: unknown): CliJsonError {
   if (chain.some(isNetworkError)) return serviceUnreachableError().toJson();
 
   const innermost = chain[chain.length - 1] ?? cause;
-  const message = innermost instanceof Error ? innermost.message : String(innermost);
+  const message = withoutUrlCredentials(
+    innermost instanceof Error ? innermost.message : String(innermost)
+  );
   const status = chain
     .map((c) => (c as { status?: unknown }).status)
     .find((s): s is number => typeof s === "number" && s >= 400);

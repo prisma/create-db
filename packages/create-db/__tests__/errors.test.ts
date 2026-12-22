@@ -164,6 +164,30 @@ describe("toCliJsonError", () => {
     });
   });
 
+  it("leaves the credentials of a URL out of the message", () => {
+    const refused = new TypeError(
+      "Request cannot be constructed from a URL that includes credentials: http://name:not-a-real-secret@127.0.0.1:8787/regions"
+    );
+    expect(toCliJsonError(refused).message).toBe(
+      "Request cannot be constructed from a URL that includes credentials: http://127.0.0.1:8787/regions"
+    );
+    expect(
+      toCliJsonError(
+        Object.assign(new Error("502 from https://token@proxy.example.test/create?to=a@b.test"), {
+          status: 502,
+        })
+      ).message
+    ).toBe("502 from https://proxy.example.test/create?to=a@b.test");
+    // A user name can contain "@": everything before the host goes.
+    expect(
+      toCliJsonError(new Error("refused http://name@team:not-a-real-secret@127.0.0.1:8787/a@b")).message
+    ).toBe("refused http://127.0.0.1:8787/a@b");
+    // Nothing else is touched: no URL, or a URL without credentials.
+    for (const text of ["weird", "mail a@b.test", "see https://example.test/a@b and http://127.0.0.1:1/x"]) {
+      expect(toCliJsonError(new Error(text)).message).toBe(text);
+    }
+  });
+
   it("gives every code a boolean retryable", () => {
     for (const err of [serviceUnreachableError(), noConnectionStringError(), interactiveNeedsTtyError()]) {
       expect(err).toBeInstanceOf(CliError);
