@@ -53,6 +53,8 @@ let serviceDeletionDate: unknown;
 let regionsStatus = 200;
 /** A path the stand-in answers by closing the connection without a response. */
 let droppedPath: "/regions" | "/create" | undefined;
+/** How long the create service takes to answer. */
+let createDelayMs = 0;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -83,8 +85,10 @@ beforeAll(async () => {
       if (req.url === "/create" && req.method === "POST") {
         createRequests++;
         if (droppedPath === "/create") return void req.socket.destroy();
-        if (createFails) return json(500, { error: { message: "Internal error", status: 500 } });
-        return json(201, {
+        const answer = (status: number, data: unknown) =>
+          setTimeout(() => json(status, data), createDelayMs);
+        if (createFails) return answer(500, { error: { message: "Internal error", status: 500 } });
+        return answer(201, {
           data: {
             id: PROJECT_ID,
             database: {
@@ -122,6 +126,7 @@ beforeEach(() => {
   serviceDeletionDate = undefined;
   regionsStatus = 200;
   droppedPath = undefined;
+  createDelayMs = 0;
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-local-"));
 });
 
@@ -896,6 +901,38 @@ describe("the create_db:database_created event", () => {
       });
     }
   );
+
+  it("records how long the create request and the whole command took", async () => {
+    createDelayMs = 400;
+    const startedAt = performance.now();
+    const result = await runCli(["--json", "--region", "us-east-1"]);
+    const elapsed = performance.now() - startedAt;
+    expect(result.exitCode).toBe(0);
+
+    const { "create-duration-ms": create, "total-duration-ms": total } =
+      createdEvent()!.properties as Record<string, number>;
+    expect(Number.isInteger(create)).toBe(true);
+    expect(Number.isInteger(total)).toBe(true);
+    // A timer can fire up to a millisecond early.
+    expect(create).toBeGreaterThanOrEqual(399);
+    expect(total).toBeGreaterThan(create!);
+    expect(total).toBeLessThanOrEqual(Math.ceil(elapsed));
+  });
+
+  it("records the durations when the service refuses the create request", async () => {
+    createFails = true;
+    createDelayMs = 400;
+    const result = await runCli(["--json", "--region", "us-east-1"]);
+    expect(result.exitCode).toBe(1);
+
+    const event = analytics.find(
+      ({ eventName }) => eventName === "create_db:database_creation_failed"
+    );
+    const { "create-duration-ms": create, "total-duration-ms": total } =
+      event!.properties as Record<string, number>;
+    expect(create).toBeGreaterThanOrEqual(399);
+    expect(total).toBeGreaterThan(create!);
+  });
 
   it("never sends the connection string or the claim URL", async () => {
     const result = await runCli(["--json", "--region", "us-east-1"]);

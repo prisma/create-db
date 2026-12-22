@@ -104,6 +104,7 @@ export async function createDatabaseCore(
     payload.freebuffClickId = freebuffClickId;
   }
 
+  const createStartedAt = performance.now();
   const resp = await fetch(`${createDbWorkerUrl}/create`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -112,10 +113,30 @@ export async function createDatabaseCore(
 
   // The public create() API keeps its existing body-based error handling.
   const isCli = source !== "programmatic";
+
+  /**
+   * How long the create request has taken and, for the CLI, how long the
+   * command has run, in whole milliseconds. `performance.now()` counts from the
+   * start of the process, which says nothing about create() in a long-running
+   * app, so the total is left out there.
+   */
+  const durations = () => {
+    const now = performance.now();
+    return {
+      "create-duration-ms": Math.round(now - createStartedAt),
+      ...(isCli ? { "total-duration-ms": Math.round(now) } : {}),
+    };
+  };
+
   if (resp.status === 429) {
     void sendAnalytics(
       "create_db:database_creation_failed",
-      { region, "error-type": "rate_limit", "status-code": 429 },
+      {
+        region,
+        "error-type": "rate_limit",
+        "status-code": 429,
+        ...durations(),
+      },
       runId,
       createDbWorkerUrl
     );
@@ -163,7 +184,12 @@ export async function createDatabaseCore(
   } catch {
     void sendAnalytics(
       "create_db:database_creation_failed",
-      { region, "error-type": "invalid_json", "status-code": resp.status },
+      {
+        region,
+        "error-type": "invalid_json",
+        "status-code": resp.status,
+        ...durations(),
+      },
       runId,
       createDbWorkerUrl
     );
@@ -192,6 +218,7 @@ export async function createDatabaseCore(
         region,
         "error-type": "api_error",
         "error-message": error?.message,
+        ...durations(),
       },
       runId,
       createDbWorkerUrl
@@ -238,6 +265,7 @@ export async function createDatabaseCore(
       "claim-message-variant": "final",
       "cli-version": version,
       platform: process.platform,
+      ...durations(),
     },
     runId,
     createDbWorkerUrl
