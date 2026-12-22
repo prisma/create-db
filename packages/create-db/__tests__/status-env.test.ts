@@ -312,6 +312,16 @@ describe("create-db status without a project id", () => {
     });
   });
 
+  it("reads a file that starts with a byte order mark, as some Windows editors save it", async () => {
+    fs.writeFileSync(
+      path.join(workDir, ".env"),
+      '\uFEFFCLAIM_URL="https://create-db.prisma.io/claim?projectID=proj_fresh"\r\n'
+    );
+    const result = await runCli(["status", "--json"]);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ projectId: "proj_fresh", state: "unclaimed" });
+  });
+
   it("takes only the project id from CLAIM_URL: the link is the claim service's own", async () => {
     fs.writeFileSync(
       path.join(workDir, ".env"),
@@ -468,7 +478,7 @@ describe("when no database can be found", () => {
       "a directory at the --env path",
       () => fs.mkdirSync(path.join(workDir, "dir")),
       ["--env", "dir"],
-      "No project id was given, and no env file was found at dir.",
+      "No project id was given, and dir could not be read.",
     ],
     [
       "an env file without CLAIM_URL",
@@ -545,6 +555,26 @@ describe("when no database can be found", () => {
     expect(statusRequests).toEqual([]);
     expect(analytics).toEqual([]);
   });
+
+  // Windows has no such permission, and root can read every file.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a file that can't be read: exit 1, and the message says so",
+    async () => {
+      writeEnv("proj_fresh");
+      fs.chmodSync(path.join(workDir, ".env"), 0o000);
+
+      const result = await runCli(["status"]);
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr.split("\n")).toEqual([
+        "No project id was given, and .env could not be read.",
+        HINT,
+      ]);
+      expectNoStackTrace(result);
+      expect(statusRequests).toEqual([]);
+      expect(analytics).toEqual([]);
+    }
+  );
 });
 
 describe("the create_db:claim_reminder_shown event", () => {

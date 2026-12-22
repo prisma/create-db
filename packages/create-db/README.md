@@ -444,14 +444,14 @@ Deleted at: 2026-10-30T12:48:58Z (in 1 h 59 min) unless claimed
 
 The output is the one of `status <projectId>`, with these differences:
 
-- The deletion time is the service's when it sends one, else `DATABASE_EXPIRES_AT` from the file, counted on your machine's clock. With `--json`, `remainingSeconds` is the time left when the command ran. It is left out when the time has passed.
+- The deletion time is the service's when it sends one, else `DATABASE_EXPIRES_AT` from the file, counted on your machine's clock. With `--json`, `remainingSeconds` is the time left when the command ran. It is left out when the time has passed, or is more than 72 hours away (a wrong clock).
 - The claim link is built for the project ID in `CLAIM_URL` and ends in `utm_content=reminder`. Nothing else from the file is printed: `DATABASE_URL` is never printed.
 - If the state can't be checked (service down, rate limited, unexpected answer), the command still exits with code 0 and prints the claim link and the time from the file. The first line then says that the live state could not be checked. With `--json` there is no `state`, and `warnings` holds one entry with the code `status_check_failed`, which is also a line on stderr.
 
 | Case | Exit code |
 |---|---|
 | A database was found: `unclaimed`, `claimed_or_deleted`, or state not checked | 0 |
-| No env file, no `CLAIM_URL` in it, or a `CLAIM_URL` without a valid project ID | 1, no request made |
+| No env file, one that can't be read, no `CLAIM_URL` in it, or a `CLAIM_URL` without a valid project ID | 1, no request made |
 | Misconfigured `CLAIM_DB_WORKER_URL` | 1, no request made |
 
 When no database is found, the command prints one message and a hint on stderr. With `--json`, stdout has the error format above with `error: "no_claim_url"`.

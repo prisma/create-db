@@ -1,3 +1,5 @@
+import fs from "fs";
+
 import { HINTS, type CliJsonError } from "../cli/errors.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { readEnvFile } from "../utils/env-utils.js";
@@ -91,7 +93,12 @@ export function readSavedDatabase(envPath: string): SavedDatabase | SavedDatabas
 
   const env = readEnvFile(envPath);
   if (!env) {
-    return fail(`No project id was given, and no env file was found at ${envPath}.`);
+    // A folder, or a file this user may not read, is there but is no env file.
+    return fail(
+      fs.existsSync(envPath)
+        ? `No project id was given, and ${envPath} could not be read.`
+        : `No project id was given, and no env file was found at ${envPath}.`
+    );
   }
   if (!env.CLAIM_URL) {
     return fail(`No project id was given, and ${envPath} has no CLAIM_URL.`);
