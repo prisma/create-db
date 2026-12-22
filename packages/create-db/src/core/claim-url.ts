@@ -10,7 +10,10 @@ export interface ClaimUrlParams {
   /** The `--user-agent` value, or the command name (`create-db`, `create-pg`, ...). */
   utmSource: string;
   utmMedium?: string;
-  /** How the CLI printed the result (`default`, `json`, `env`, `quiet`). */
+  /**
+   * How the CLI printed the result (`default`, `json`, `env`, `quiet`), or
+   * `reminder` for the link that `status` without a project id prints.
+   */
   utmContent?: string;
 }
 

@@ -313,10 +313,10 @@ describe("create-db status", () => {
     }
   );
 
-  it("without a project id: a usage error, never a new database", async () => {
+  it("without a project id or an env file: an error, never a new database", async () => {
     const result = await runCli(["status", "--json"]);
-    expect(result.exitCode).not.toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ success: false });
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({ success: false, error: "no_claim_url" });
     expect(requests.filter((r) => r.startsWith("POST"))).toEqual([]);
   });
 

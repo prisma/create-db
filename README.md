@@ -267,6 +267,7 @@ Both workers implement rate limiting:
 The system tracks usage via PostHog:
 
 - Database creation events. `create_db:database_created` and `create_db:database_creation_failed` from the CLI carry `create-duration-ms` (the create request) and `total-duration-ms` (from the start of the process, so it includes any time spent answering prompts). The programmatic `create()` sends only the first
+- Claim reminders (`create_db:claim_reminder_shown`), sent by the CLI when `create-db status` without a project ID prints a claim link, with the `project-id`, the `claim-state` (`unclaimed`, or `unknown` when the state could not be checked), `has-json-flag`, the command, the CLI version and the platform. Join it to `create_db:claim_successful` by `project-id` to count claims that followed a reminder. The reminder's claim link ends in `utm_content=reminder`
 - Claim attempts and successes
 - Claims of a replacement for an expired database (`create_db:claim_expired_recovered`)
 - Claim page views sent from the browser itself (`create_db:claim_page_viewed_client`), to tell real visits from fetches

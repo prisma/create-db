@@ -113,6 +113,20 @@ export function formatDuration(ms: number) {
 }
 
 /**
+ * The time left, when it is worth saying.
+ * @param remainingMs - Time left
+ * @returns The same time, or undefined without one, and when it has passed
+ *   or is longer than a database can live (a wrong clock)
+ */
+export function remainingTime(remainingMs?: number) {
+  // A minute of slack for two clocks that disagree slightly.
+  if (remainingMs === undefined || !(remainingMs > 0) || remainingMs > MAX_TTL_MS + MINUTE_MS) {
+    return undefined;
+  }
+  return remainingMs;
+}
+
+/**
  * The one form of the deletion time in every message for a person: ISO 8601
  * UTC with a hint of how long that is from now.
  * @param deletionDate - ISO deletion date from the database result
@@ -122,11 +136,8 @@ export function formatDuration(ms: number) {
  */
 export function formatDeletionTime(deletionDate: string, remainingMs?: number) {
   const utc = formatDeletionDate(deletionDate);
-  // A minute of slack for two clocks that disagree slightly.
-  if (remainingMs === undefined || !(remainingMs > 0) || remainingMs > MAX_TTL_MS + MINUTE_MS) {
-    return utc;
-  }
-  return `${utc} (in ${formatDuration(remainingMs)})`;
+  const left = remainingTime(remainingMs);
+  return left === undefined ? utc : `${utc} (in ${formatDuration(left)})`;
 }
 
 /**

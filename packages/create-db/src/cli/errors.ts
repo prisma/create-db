@@ -7,6 +7,7 @@ import { TTL_ALLOWED_VALUES_TEXT } from "../utils/ttl.js";
  */
 export type CliErrorCode =
   | "invalid_project_id"
+  | "no_claim_url"
   | "invalid_flag"
   | "invalid_region"
   | "invalid_ttl"
@@ -29,12 +30,19 @@ export interface CliJsonError {
   rateLimitInfo?: DatabaseError["rateLimitInfo"];
 }
 
-/** The `code` values in the `warnings` of a successful `create --json`. */
-export type CliWarningCode = "clipboard_unavailable" | "browser_open_failed";
+/**
+ * The `code` values in `warnings`: of a successful `create --json`, and
+ * `status_check_failed` of `status --json` without a project id.
+ */
+export type CliWarningCode =
+  | "clipboard_unavailable"
+  | "browser_open_failed"
+  | "status_check_failed";
 
 /**
- * A step that failed after the database was created. The command still exits
- * with 0: a retry would create another database.
+ * A step that failed while the command still exits with 0: after the database
+ * was created, where a retry would create another database, or the state
+ * check of `status` without a project id, which still prints the claim link.
  */
 export interface CliWarning {
   code: CliWarningCode;
@@ -48,6 +56,8 @@ export const HINTS = {
     "Correct CLAIM_DB_WORKER_URL or unset it to use the default claim service.",
   invalid_project_id:
     "Use the projectId that create-db printed, such as proj_abc123.",
+  no_claim_url:
+    "Pass the project id: create-db status <projectId>. Or create a database and save its claim link: npx create-db@latest --env .env",
   invalid_flag: "Run create-db --help to see the flags.",
   invalid_region: `Use one of: ${REGION_IDS.join(", ")}. Or leave out --region to use the nearest one.`,
   invalid_ttl: `Use --ttl 24h. Allowed values are ${TTL_ALLOWED_VALUES_TEXT}.`,

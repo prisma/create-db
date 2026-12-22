@@ -252,6 +252,7 @@ For errors with `success: false`, `error` says what failed, `retryable` says whe
 | `error` | `retryable` | When |
 |---------|-------------|------|
 | `invalid_flag` | `false` | An unknown flag or argument |
+| `no_claim_url` | `false` | `status` without a project ID found no env file, or no usable `CLAIM_URL` in it |
 | `invalid_region` | `false` | An unknown or unavailable `--region` |
 | `invalid_ttl` | `false` | A `--ttl` outside `30m` or `1h` to `72h` |
 | `interactive_needs_tty` | `false` | `--interactive` without a terminal |
@@ -415,15 +416,45 @@ For an unclaimed database, both commands also give the deletion time when the se
 | Command | Exit code |
 |---|---|
 | `status`, database `unclaimed` or `claimed_or_deleted` | 0 |
-| `status`, state can't be read (service down, rate limited, unexpected answer) | 1 |
+| `status <projectId>`, state can't be read (service down, rate limited, unexpected answer) | 1 |
 | `claim`, any state | 0 |
 | either, invalid project ID or misconfigured `CLAIM_DB_WORKER_URL` | 1, no request made |
 
 With `--json`, both commands report an invalid project ID or claim service URL with `success: false`, `error`, `message`, `retryable`, and `hint`.
 
-If the status lookup fails, `status --json` exits with code 1 and uses the same error format. The lookup error is `rate_limited`, `service_unreachable`, or `api_error`.
+If the status lookup fails, `status <projectId> --json` exits with code 1 and uses the same error format. The lookup error is `rate_limited`, `service_unreachable`, or `api_error`.
 
 In that case, `claim --json` still exits with code 0 and returns `success: true`, `projectId`, and `claimUrl` without `state`. Success means the CLI generated a link. You still need to open it and sign in to claim the database.
+
+### Check the database of this folder
+
+If you created the database with `--env`, `status` needs no project ID. It reads `CLAIM_URL` from `.env` in the current folder, or from the file you pass with `--env`:
+
+```bash
+npx create-db status                      # the database behind CLAIM_URL in .env
+npx create-db status --env .env.local     # the same, from another file
+npx create-db status --json               # {"success":true,"projectId":"...","state":"unclaimed","claimUrl":"...","deletionDate":"2026-10-30T12:48:58Z","remainingSeconds":7140}
+```
+
+```text
+proj_abc123 is unclaimed.
+Claim it for free, no card: https://create-db.prisma.io/claim?projectID=proj_abc123&utm_source=create-db&utm_medium=cli&utm_content=reminder
+Deleted at: 2026-10-30T12:48:58Z (in 1 h 59 min) unless claimed
+```
+
+The output is the one of `status <projectId>`, with these differences:
+
+- The deletion time is the service's when it sends one, else `DATABASE_EXPIRES_AT` from the file, counted on your machine's clock. With `--json`, `remainingSeconds` is the time left when the command ran. It is left out when the time has passed.
+- The claim link is built for the project ID in `CLAIM_URL` and ends in `utm_content=reminder`. Nothing else from the file is printed: `DATABASE_URL` is never printed.
+- If the state can't be checked (service down, rate limited, unexpected answer), the command still exits with code 0 and prints the claim link and the time from the file. The first line then says that the live state could not be checked. With `--json` there is no `state`, and `warnings` holds one entry with the code `status_check_failed`, which is also a line on stderr.
+
+| Case | Exit code |
+|---|---|
+| A database was found: `unclaimed`, `claimed_or_deleted`, or state not checked | 0 |
+| No env file, no `CLAIM_URL` in it, or a `CLAIM_URL` without a valid project ID | 1, no request made |
+| Misconfigured `CLAIM_DB_WORKER_URL` | 1, no request made |
+
+When no database is found, the command prints one message and a hint on stderr. With `--json`, stdout has the error format above with `error: "no_claim_url"`.
 
 ## Next Steps
 
