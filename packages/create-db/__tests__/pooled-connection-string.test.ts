@@ -100,6 +100,42 @@ describe.each(SOURCES)("createDatabaseCore pooledConnectionString (%s)", (source
     expect(result).not.toHaveProperty("pooledConnectionString");
   });
 
+  it("has no pooled field when no connection has a direct string", async () => {
+    const OTHER_POOLED = "postgresql://user:not-a-real-secret@pooled-2.db.example.test:5432/postgres";
+    mockCreateService([
+      { endpoints: { pooled: { connectionString: POOLED } } },
+      { endpoints: { pooled: { connectionString: OTHER_POOLED } } },
+    ]);
+
+    const result = await create(source);
+
+    expect(result).toMatchObject({ success: true, connectionString: POOLED });
+    expect(result).not.toHaveProperty("pooledConnectionString");
+  });
+
+  it("skips a pooled value equal to the direct string and takes a later one", async () => {
+    mockCreateService([
+      { endpoints: { direct: { connectionString: DIRECT }, pooled: { connectionString: DIRECT } } },
+      { endpoints: { pooled: { connectionString: POOLED } } },
+    ]);
+
+    expect(await create(source)).toMatchObject({
+      connectionString: DIRECT,
+      pooledConnectionString: POOLED,
+    });
+  });
+
+  it("has no pooled field when the only pooled value equals the direct string", async () => {
+    mockCreateService([
+      { endpoints: { direct: { connectionString: DIRECT }, pooled: { connectionString: DIRECT } } },
+    ]);
+
+    const result = await create(source);
+
+    expect(result).toMatchObject({ success: true, connectionString: DIRECT });
+    expect(result).not.toHaveProperty("pooledConnectionString");
+  });
+
   it.each([[undefined], [[]], [[{}]], [[{ endpoints: {} }]]])(
     "has no pooled field when there is no connection string (%j)",
     async (connections) => {

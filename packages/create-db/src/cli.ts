@@ -105,7 +105,8 @@ simplifyHelpFlags(program);
 const connectionHelp =
   "Connection strings:\n" +
   "  pooled (pooledConnectionString, DATABASE_URL_POOLED): for your app at runtime\n" +
-  "  direct (connectionString, DATABASE_URL): for migrations and Prisma Studio";
+  "  direct (connectionString, DATABASE_URL): for migrations and Prisma Studio\n" +
+  "  If the service returns no direct one, connectionString is the pooled one.";
 const agentHelp =
   "For agents: use --json. Give the user claimUrl and the exact deletionDate.\n" +
   "Create one database per task. Pass --user-agent <agent>/<version>.";

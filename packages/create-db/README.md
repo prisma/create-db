@@ -98,8 +98,8 @@ uses stdout by default and stderr with `--json`. In CI or an agent, use
 | `--json` | `-j` | Output machine-readable JSON |
 | `--env <path>` | `-e` | Write DATABASE_URL, DATABASE_URL_POOLED, CLAIM_URL and DATABASE_EXPIRES_AT to specified .env file |
 | `--ttl <duration>` | `-t` | Custom database TTL (`30m`, `1h` ... `72h`) |
-| `--copy` | `-c` | Copy connection string to clipboard (the direct one) |
-| `--quiet` | `-q` | Output only the connection string, the direct one (the claim URL goes to stderr) |
+| `--copy` | `-c` | Copy connection string to clipboard (`connectionString`) |
+| `--quiet` | `-q` | Output only the connection string, `connectionString` (the claim URL goes to stderr) |
 | `--open` | `-o` | Open claim URL in browser |
 | `--user-agent <agent>/<version>` | `-u` | Identify the calling tool. The label appears in the claim URL. Omit secrets and personal data. |
 | `--help` | `-h` | Show help message |
@@ -238,7 +238,7 @@ CLAIM_URL="https://create-db.prisma.io/claim?projectID=..."
 DATABASE_EXPIRES_AT="2026-10-30T12:48:58Z"
 ```
 
-`DATABASE_URL` is the direct connection string, for migrations and Prisma Studio. `DATABASE_URL_POOLED` is the pooled one, for the app at runtime: the same two names the Prisma Postgres integration for Vercel sets. If the service returns no pooled connection string, no `DATABASE_URL_POOLED` is written. A `DATABASE_URL_POOLED` line the file already has is then left unchanged, and the CLI says on stderr that it does not belong to the new `DATABASE_URL`.
+`DATABASE_URL` is the direct connection string, for migrations and Prisma Studio (the pooled one if the service returns no direct endpoint). `DATABASE_URL_POOLED` is the pooled one, for the app at runtime: the same two names the Prisma Postgres integration for Vercel sets. If the service returns no pooled connection string, no `DATABASE_URL_POOLED` is written. A `DATABASE_URL_POOLED` line the file already has is then left unchanged, and the CLI says on stderr that it does not belong to the new `DATABASE_URL`.
 
 `DATABASE_EXPIRES_AT` is when the database is deleted unless it is claimed, in ISO 8601 UTC: the same value as `deletionDate` in the JSON output. Claiming the database keeps it, and the line then no longer applies. It is the deadline of the database behind `CLAIM_URL`. If the CLI kept an existing `DATABASE_URL` because no connection string was returned, it is not the deadline of that `DATABASE_URL`.
 
@@ -368,7 +368,7 @@ type RegionId = "ap-southeast-1" | "ap-northeast-1" | "eu-central-1" | "eu-west-
 // DatabaseResult (success)
 interface DatabaseResult {
   success: true;
-  connectionString: string | null; // direct: migrations and Prisma Studio
+  connectionString: string | null; // direct (migrations, Prisma Studio); pooled if no direct endpoint is returned
   pooledConnectionString?: string; // pooled: the app at runtime
   claimUrl: string;
   deletionDate: string; // ISO 8601 UTC, e.g. "2026-10-30T12:48:58Z"

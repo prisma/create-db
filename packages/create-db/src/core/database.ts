@@ -74,11 +74,13 @@ function selectPooledConnectionString(
   connectionString: string | null
 ): string | undefined {
   if (typeof connectionString !== "string" || !connectionString.trim()) return undefined;
+  const isDirect = connections.some(
+    (connection) => connection?.endpoints?.direct?.connectionString === connectionString
+  );
+  if (!isDirect) return undefined;
   for (const connection of connections) {
     const value = connection?.endpoints?.pooled?.connectionString;
-    if (typeof value === "string" && value.trim()) {
-      return value === connectionString ? undefined : value;
-    }
+    if (typeof value === "string" && value.trim() && value !== connectionString) return value;
   }
   return undefined;
 }
