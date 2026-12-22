@@ -75,6 +75,8 @@ describe("create_db:database_created", () => {
       "cli-version": PACKAGE_VERSION,
       platform: process.platform,
       "has-json-flag": true,
+      "create-duration-ms": expect.any(Number),
+      "total-duration-ms": expect.any(Number),
     });
   });
 
@@ -92,6 +94,9 @@ describe("create_db:database_created", () => {
 
     const event = createdEvent(fetchMock);
     expect(event.properties).not.toHaveProperty("has-json-flag");
+    // The process may have run for days before it called create().
+    expect(event.properties).not.toHaveProperty("total-duration-ms");
+    expect(event.properties["create-duration-ms"]).toEqual(expect.any(Number));
     expect(event.properties["project-id"]).toBe("proj_1");
   });
 
