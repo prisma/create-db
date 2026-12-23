@@ -21,10 +21,32 @@ describe.each([
     expect(text).toContain("rate_limited");
     expect(text).toContain("claim <projectId> --json");
   });
+
+  it("says which connection string goes where", async () => {
+    const text = await get().text();
+    expect(text).toContain("Use pooledConnectionString in the app at runtime");
+    expect(text).toContain(
+      "connectionString, the direct one, for migrations and Prisma Studio"
+    );
+    expect(text).toContain("If pooledConnectionString is absent");
+    expect(text).toContain(
+      "DATABASE_URL (direct), DATABASE_URL_POOLED, CLAIM_URL and DATABASE_EXPIRES_AT"
+    );
+    expect(text).not.toContain("connectionString as DATABASE_URL");
+  });
+
+  it("says how to re-check the claim link, with and without a project ID", async () => {
+    const text = await get().text();
+    expect(text).toContain("npx create-db@latest status --json");
+    expect(text).toContain("reads CLAIM_URL from .env");
+    expect(text).toContain("remainingSeconds");
+    expect(text).toContain("npx create-db@latest status <projectId> --json");
+  });
 });
 
-// Recorded from the routes before guide fetches were counted. Counting happens
-// in the middleware, so the status, headers and body must stay as they were.
+// The full response of each route. Guide fetches are counted in the middleware,
+// which must not change the status, headers or body. Update the snapshot only
+// when the guide text changes.
 describe.each([
   ["llms.txt", getIndex],
   ["SKILL.md", getSkill],
