@@ -87,6 +87,12 @@ export const CreateFlags = z.object({
     .optional()
     .describe("Agent name/version for attribution (visible in the claim URL)")
     .meta({ alias: "u" }),
+  wait: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe("Wait until the database accepts a connection before returning (on by default)")
+    .meta({ negatable: true }),
 });
 
 /** Inferred type from CreateFlags schema. */

@@ -116,6 +116,9 @@ const runCli = (args: string[], env: Record<string, string> = {}) =>
       HOME: workDir,
       CREATE_DB_WORKER_URL: serviceUrl,
       CLAIM_DB_WORKER_URL: CLAIM_ORIGIN,
+      // The stand-in's connection strings name no real host: skip the wait
+      // for the database. wait.test.ts covers the wait.
+      CREATE_DB_WAIT_MS: "0",
       ...env,
     },
     reject: false,

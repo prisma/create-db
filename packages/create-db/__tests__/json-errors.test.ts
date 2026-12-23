@@ -124,6 +124,9 @@ const runCli = (
       HOME: workDir,
       CREATE_DB_WORKER_URL: workerUrl,
       CLAIM_DB_WORKER_URL: claimWorkerUrl,
+      // The stand-in's connection strings name no real host: skip the wait
+      // for the database. wait.test.ts covers the wait.
+      CREATE_DB_WAIT_MS: "0",
     },
     reject: false,
     timeout: 15000,
