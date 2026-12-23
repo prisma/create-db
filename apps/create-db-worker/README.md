@@ -37,4 +37,14 @@ npx wrangler deploy
 
 ## Monitoring
 
+Each create whose upstream answer is JSON writes one data point to the `create_db_dataset` Analytics Engine dataset, also when that answer is an error:
+
+| Column | Value |
+|---|---|
+| `blob1` | `database_created` |
+| `double1` | Milliseconds from sending the request to `POST https://api.prisma.io/v1/projects` until its answer is read |
+| `double2` | HTTP status of that answer |
+
+When the create request carries an `analytics` event, that PostHog event gets the same two values as `upstream-duration-ms` and `upstream-status-code`. Nothing is recorded when the upstream call throws or its answer is not JSON. Older data points carry neither number, so leave them out of averages.
+
 [Cloudflare Dashboard](https://dash.cloudflare.com/0ef7f922ce028e16c1a44d98c86511b0/workers/services/view/create-db-worker/production/metrics)

@@ -241,6 +241,10 @@ export const handler = {
 				return new Response('Missing region or name in request body', { status: 400 });
 			}
 
+			// Workers only move the clock on I/O, so the two readings are the time
+			// spent waiting for the Management API, from the request to the end of
+			// its answer.
+			const upstreamStartedAt = performance.now();
 			const prismaResponse = await fetch('https://api.prisma.io/v1/projects', {
 				method: 'POST',
 				headers: {
@@ -255,6 +259,7 @@ export const handler = {
 			});
 
 			const prismaText = await prismaResponse.text();
+			const upstreamDurationMs = Math.round(performance.now() - upstreamStartedAt);
 
 			// The one deletion time of this database, on this worker's clock: the
 			// delete workflow sleeps until it, the response returns it and the claim
@@ -275,12 +280,18 @@ export const handler = {
 
 					const analyticsPromise = env.CREATE_DB_DATASET.writeDataPoint({
 						blobs: ['database_created'],
+						// Queries read these by position (double1, double2): only append.
+						doubles: [upstreamDurationMs, prismaResponse.status],
 						indexes: ['create_db'],
 					});
 
 					const posthogPromise = analyticsData?.eventName
 						? analytics
-								.capture(analyticsData.eventName, analyticsData.properties || {})
+								.capture(analyticsData.eventName, {
+									...analyticsData.properties,
+									'upstream-duration-ms': upstreamDurationMs,
+									'upstream-status-code': prismaResponse.status,
+								})
 								.catch((e) => console.error('Error sending PostHog analytics:', e))
 						: Promise.resolve();
 
