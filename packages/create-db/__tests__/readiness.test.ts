@@ -60,6 +60,16 @@ describe("probeConnection", () => {
     }
   );
 
+  it("is not ready when a SCRAM server's signature does not match, and runs no query", async () => {
+    server = await startFakePostgres({ auth: "scram", wrongScramSignature: true });
+
+    const result = await probeConnection(server.url({ sslmode: "disable" }), { timeoutMs: 2000 });
+
+    expect(result).toEqual({ ok: false, reason: "not_ready", code: "scram_server_signature" });
+    await settled(server);
+    expect(server).toMatchObject({ queries: 0, rejected: 0 });
+  });
+
   it("is not ready while the database is starting: an error without an SQLSTATE", async () => {
     server = await startFakePostgres({ behavior: () => "starting" });
 

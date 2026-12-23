@@ -31,6 +31,8 @@ export interface FakePostgresOptions {
   tlsPsk?: Buffer;
   /** Answer the TLS request with this byte instead (for a server that refuses TLS). */
   tlsAnswer?: string;
+  /** End a SCRAM login with a server signature that does not match, as a server without the password would. */
+  wrongScramSignature?: boolean;
 }
 
 export interface FakePostgres {
@@ -179,7 +181,9 @@ export async function startFakePostgres(options: FakePostgresOptions = {}): Prom
       const signature = hmac(storedKey, authMessage);
       const recovered = Buffer.from(proof.map((byte, i) => byte ^ signature[i]!));
       if (!createHash("sha256").update(recovered).digest().equals(storedKey)) return refuse();
-      const serverSignature = hmac(hmac(scram.salted, "Server Key"), authMessage).toString("base64");
+      const serverSignature = options.wrongScramSignature
+        ? Buffer.alloc(32).toString("base64")
+        : hmac(hmac(scram.salted, "Server Key"), authMessage).toString("base64");
       socket.write(authentication(12, Buffer.from(`v=${serverSignature}`)));
       return behavior === "starting" ? startingError() : welcome();
     };
