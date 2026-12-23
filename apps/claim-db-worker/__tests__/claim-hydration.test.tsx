@@ -21,6 +21,7 @@ const HOUR = 60 * 60 * 1000;
 const SERVER_TIME = Date.UTC(2026, 9, 30, 10, 48, 58);
 const NOTICE = "*Deleted on 2026-10-30 12:48 UTC (in 2 h) unless you claim it.";
 
+const fetchMock = vi.fn();
 let root: Root | undefined;
 
 /** Renders on the "server", then hydrates in a browser whose clock reads `browserTime`. */
@@ -50,6 +51,7 @@ describe("claim page hydration", () => {
 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("fetch", fetchMock.mockReset().mockRejectedValue(new Error()));
     vi.useFakeTimers({ toFake: ["Date"] });
     consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
   });
@@ -94,4 +96,35 @@ describe("claim page hydration", () => {
       "*Deleted within 72 hours of creation unless you claim it."
     );
   });
+
+  it.each([
+    ["five hours ahead", SERVER_TIME + 5 * HOUR],
+    ["a day behind", SERVER_TIME - 24 * HOUR],
+  ])(
+    "changes a page without a deletion time only after hydration, with a browser clock %s",
+    async (_, browserTime) => {
+      let answer!: (response: Response) => void;
+      fetchMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const { html, container, errors } = await hydrate(
+        { state: "unclaimed", renderedAt: SERVER_TIME },
+        browserTime
+      );
+
+      expect(html).toContain("within 72 hours of creation");
+      expect(container.textContent).toContain("within 72 hours of creation");
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+      await act(async () =>
+        answer(
+          Response.json(
+            { state: "unclaimed", deletionDate: "2026-10-30T12:48:58Z" },
+            { headers: { Date: new Date(SERVER_TIME).toUTCString() } }
+          )
+        )
+      );
+      expect(container.textContent).toContain(NOTICE);
+      expect(errors).toEqual([]);
+      expect(consoleError).not.toHaveBeenCalled();
+    }
+  );
 });
