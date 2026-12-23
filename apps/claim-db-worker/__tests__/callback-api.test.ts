@@ -192,6 +192,13 @@ describe("auth callback API", () => {
           ""
         );
         expect(reportFreebuffClaim).toHaveBeenCalledWith("test-project-123");
+        // Reported before the lookups, so a slow one cannot lose the report.
+        const projectLookup = mockFetch.mock.calls.findIndex(([url]) =>
+          String(url).endsWith("/test-project-123")
+        );
+        expect(
+          vi.mocked(reportFreebuffClaim).mock.invocationCallOrder[0]
+        ).toBeLessThan(mockFetch.mock.invocationCallOrder[projectLookup]!);
         // The create-db worker ignores an empty workspace id.
         expect(linkFreebuffWorkspace).toHaveBeenCalledWith(
           "test-project-123",
