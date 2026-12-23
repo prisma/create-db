@@ -79,7 +79,7 @@ const router = os.router({
   status: os
     .meta({
       description:
-        "Check whether a database is unclaimed, or already claimed or expired",
+        "Check whether a database is unclaimed, or already claimed or expired. Without a projectId, checks the database in the env file",
     })
     .input(StatusFlags)
     .handler(async ({ input }) => runCommand(handleStatus, input)),

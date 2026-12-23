@@ -1,5 +1,8 @@
+import fs from "fs";
+
 import { HINTS, type CliJsonError } from "../cli/errors.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
+import { readEnvFile } from "../utils/env-utils.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
 import { getCommandName } from "./database.js";
 
@@ -48,6 +51,75 @@ export function isProjectId(value: string): boolean {
 /** Use the same command attribution as create, without an output mode. */
 export function projectClaimUrl(claimWorkerUrl: string, projectId: string): string {
   return buildClaimUrl(claimWorkerUrl, { projectId, utmSource: getCommandName() });
+}
+
+/**
+ * The link of a claim reminder, which `status` prints when it reads the
+ * database from an env file: the attribution of {@link projectClaimUrl},
+ * with `utm_content=reminder` to tell it apart from the link create printed.
+ */
+export function reminderClaimUrl(claimWorkerUrl: string, projectId: string): string {
+  return buildClaimUrl(claimWorkerUrl, {
+    projectId,
+    utmSource: getCommandName(),
+    utmContent: "reminder",
+  });
+}
+
+export type SavedDatabase = {
+  success: true;
+  projectId: string;
+  /** `DATABASE_EXPIRES_AT` of the file, ISO 8601 UTC, when it holds a time. */
+  deletionDate?: string;
+};
+
+export type SavedDatabaseError = CliJsonError & { error: "no_claim_url"; hint: string };
+
+/**
+ * The database an env file points to, as `create-db --env` wrote it: the
+ * project id in `CLAIM_URL`, and `DATABASE_EXPIRES_AT`. Only a checked
+ * project id is taken from the link, so no other text of the file reaches a
+ * URL or the output. `DATABASE_URL` is not used.
+ * @param envPath - Path to the env file
+ */
+export function readSavedDatabase(envPath: string): SavedDatabase | SavedDatabaseError {
+  const fail = (message: string): SavedDatabaseError => ({
+    success: false,
+    error: "no_claim_url",
+    message,
+    retryable: false,
+    hint: HINTS.no_claim_url,
+  });
+
+  const env = readEnvFile(envPath);
+  if (!env) {
+    // A folder, or a file this user may not read, is there but is no env file.
+    return fail(
+      fs.existsSync(envPath)
+        ? `No project id was given, and ${envPath} could not be read.`
+        : `No project id was given, and no env file was found at ${envPath}.`
+    );
+  }
+  if (!env.CLAIM_URL) {
+    return fail(`No project id was given, and ${envPath} has no CLAIM_URL.`);
+  }
+
+  let projectId: string | null = null;
+  try {
+    projectId = new URL(env.CLAIM_URL).searchParams.get("projectID");
+  } catch {
+    // Not a URL: reported below, without the value.
+  }
+  if (!projectId || !isProjectId(projectId)) {
+    return fail(`CLAIM_URL in ${envPath} is not a create-db claim link.`);
+  }
+
+  const deletionTime = parseDeletionDate(env.DATABASE_EXPIRES_AT);
+  return {
+    success: true,
+    projectId,
+    ...(deletionTime === undefined ? {} : { deletionDate: toDeletionDate(deletionTime) }),
+  };
 }
 
 function apiError(status: number, message: string): StatusError {
