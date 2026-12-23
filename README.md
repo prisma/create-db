@@ -389,7 +389,9 @@ Create a new database project.
 }
 ```
 
-**Response**: Prisma API project creation response
+Optional: `ttlMs`, the lifetime in milliseconds (30 minutes to 72 hours, default 72 hours).
+
+**Response**: Prisma API project creation response, plus `deletionDate`: the time the database is deleted unless it is claimed, in ISO 8601 UTC (`2026-10-30T12:48:58Z`). It is the time the delete workflow is scheduled for.
 
 ### Claim DB Worker
 
