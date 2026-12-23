@@ -216,6 +216,8 @@ describe('parseIdempotencyKey', () => {
 		['a documentation example', '550e8400-e29b-41d4-a716-446655440000'],
 		['the same example in upper case', '550E8400-E29B-41D4-A716-446655440000'],
 		['an example with other last digits', '550e8400-e29b-41d4-a716-446655440001'],
+		['the example for crypto.randomUUID()', '36b8f84d-df4e-4d49-b662-bcde71a8764f'],
+		['another common example', 'de305d54-75b4-431b-adb2-eb6b9e546014'],
 		['a made-up sequence', 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'],
 	])('refuses a key that is %s', (_, key) => {
 		expect(parseIdempotencyKey(key)).toBeUndefined();
@@ -300,16 +302,18 @@ describe('POST /create with an Idempotency-Key', () => {
 		const store = vi.spyOn(bindings.FREEBUFF_CLICK, 'get');
 
 		const ctx = createExecutionContext();
-		const answers = [1, 2, 3].map(() => worker.fetch(request(key, body), testEnv as any, ctx).then((res) => res.json<Body>()));
+		const answers = [1, 2, 3].map(() => worker.fetch(request(key, body), testEnv as any, ctx));
 		await vi.waitFor(() => expect(projectCalls()).toHaveLength(1));
 		release();
-		const bodies = await Promise.all(answers);
+		const responses = await Promise.all(answers);
+		const bodies = await Promise.all(responses.map((res) => res.json<Body>()));
 		await waitOnExecutionContext(ctx);
 		await send(key, body);
 
 		expect(new Set(bodies.map(({ data }) => data.id)).size).toBe(1);
 		expect(new Set(bodies.map(directString)).size).toBe(1);
 		expect(bodies.filter(({ reused }) => reused)).toHaveLength(2);
+		expect(responses.map(({ status }) => status).sort()).toEqual([200, 200, 201]);
 		expect(projectCalls()).toHaveLength(1);
 		expect(programmaticLimit).toHaveBeenCalledTimes(1);
 		expect(createWorkflow).toHaveBeenCalledTimes(1);
@@ -429,6 +433,40 @@ describe('POST /create with an Idempotency-Key', () => {
 
 		setClock(Date.now() + CREATE_WAIT_MS + 1000);
 		expect((await send(key)).status).toBe(201);
+	});
+
+	it('gives up on an upstream call that does not answer, on a create before the wait is over', async () => {
+		const key = crypto.randomUUID();
+		const limits: number[] = [];
+		vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+			limits.push(ms);
+			return AbortSignal.abort(new DOMException('timed out', 'TimeoutError'));
+		});
+		const fetchMock = vi.mocked(globalThis.fetch);
+		const answer = fetchMock.getMockImplementation()!;
+		fetchMock.mockImplementation(async (input, init) => {
+			const res = await answer(input, init);
+			init?.signal?.throwIfAborted();
+			return res;
+		});
+
+		const lost = await send(key);
+		expect(lost.status).toBe(502);
+		expect(lost.json().error).toBe('upstream_unavailable');
+		expect(limits).toHaveLength(1);
+		expect(limits[0]).toBeGreaterThan(26_000);
+		expect(limits[0]).toBeLessThan(CREATE_WAIT_MS);
+		expect((await send(key)).status).toBe(409);
+
+		fetchMock.mockImplementation(answer);
+		setClock(Date.now() + CREATE_WAIT_MS + 1000);
+		expect((await send(key)).status).toBe(201);
+		fetchMock.mockImplementation(async (input, init) => {
+			init?.signal?.throwIfAborted();
+			return answer(input, init);
+		});
+		expect((await send(key)).status).toBe(502);
+		expect(limits).toHaveLength(3);
 	});
 
 	it('answers 410 once the database was claimed or deleted, and makes no new project', async () => {
@@ -598,6 +636,21 @@ describe('POST /create with an Idempotency-Key', () => {
 			expect((await send(crypto.randomUUID(), { source: 'programmatic' })).status).toBe(503);
 			expect(projectCalls()).toHaveLength(0);
 		});
+	});
+
+	it('can be repeated after the object failed before the create', async () => {
+		const key = crypto.randomUUID();
+		const stub = await prepare(key);
+		await runInDurableObject(stub, (_, state) => {
+			vi.spyOn(state.storage, 'setAlarm').mockRejectedValueOnce(new Error('unavailable'));
+		});
+		expect((await send(key)).status).toBe(503);
+		expect(projectCalls()).toHaveLength(0);
+		expect(JSON.stringify(logs)).not.toContain(key);
+
+		setClock(Date.now() + CREATE_WAIT_MS + 1000);
+		expect((await send(key)).status).toBe(201);
+		expect(projectCalls()).toHaveLength(1);
 	});
 
 	it('creates nothing when the object cannot be reached, and does not touch calls without a key', async () => {

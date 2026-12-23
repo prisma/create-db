@@ -38,10 +38,12 @@ const EXAMPLE_KEY_STARTS = new Set([
 	'123e4567-e89b',
 	'16fd2706-8baf',
 	'1b9d6bcd-bbfd',
+	'36b8f84d-df4e',
 	'3fa85f64-5717',
 	'550e8400-e29b',
 	'67e55044-10b1',
 	'6ec0bd7f-11c0',
+	'7b92603e-77ed',
 	'7c9e6679-7425',
 	'8e03978e-40d5',
 	'919108f7-52d1',
@@ -49,6 +51,7 @@ const EXAMPLE_KEY_STARTS = new Set([
 	'9b1deb4d-3b7d',
 	'a0eebc99-9c0b',
 	'a1b2c3d4-e5f6',
+	'de305d54-75b4',
 	'f47ac10b-58cc',
 ]);
 /** A key with fewer different digits is typed, not random, such as `00000000-0000-4000-8000-000000000000`. */
@@ -98,7 +101,7 @@ export const MAX_NEW_CREDENTIALS = 5;
  * create seen took 26 seconds.
  */
 export const CREATE_WAIT_MS = 60_000;
-/** Shorter than the wait, so a create is never still running when the next one may start. */
+/** Shorter than the wait, so this worker has given up on a create before the next one may start. */
 const CREATE_TIMEOUT_MS = 55_000;
 const CREDENTIAL_TIMEOUT_MS = 30_000;
 /** Answers from a gateway that gave up: the call behind it may still have worked. */
