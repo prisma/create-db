@@ -5,6 +5,7 @@ import { randomUUID } from "crypto";
 import type { CreateFlagsInput } from "../flags.js";
 import type { RegionId, DatabaseResult } from "../../types.js";
 import { getCommandName } from "../../core/database.js";
+import { connectionHost, type WaitResult } from "../../core/readiness.js";
 import { isPlainOutput } from "../../utils/agent-env.js";
 import { readUserEnvFile } from "../../utils/env-utils.js";
 import { detectUserLocation, getRegionClosestToLocation } from "../../utils/geolocation.js";
@@ -22,6 +23,7 @@ import {
   databaseErrorToJson,
   interactiveNeedsTtyError,
   noConnectionStringError,
+  readinessWarning,
   type CliWarning,
 } from "../errors.js";
 import {
@@ -128,6 +130,22 @@ async function applyCopyAndOpen(
   return warnings;
 }
 
+/**
+ * What to say when the wait for the new database ended without an answer.
+ * It is printed on stderr in every mode and listed in the `--json` result.
+ * The command still exits with 0: the database exists.
+ */
+function waitWarnings(result: DatabaseResult, wait: WaitResult | undefined): CliWarning[] {
+  if (!wait) return [];
+  const warning = readinessWarning(wait, {
+    direct: result.connectionString ? connectionHost(result.connectionString) : undefined,
+    pooled: result.pooledConnectionString
+      ? connectionHost(result.pooledConnectionString)
+      : undefined,
+  });
+  return warning ? [warning] : [];
+}
+
 export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   const cliRunId = randomUUID();
   const CLI_NAME = getCommandName();
@@ -162,6 +180,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       "has-copy-flag": input.copy,
       "has-quiet-flag": input.quiet,
       "has-open-flag": input.open,
+      "has-no-wait-flag": !input.wait,
       "ttl-ms": ttlMs,
       "user-agent": userAgent || undefined,
       "cli-version": version,
@@ -222,13 +241,15 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     }
 
     await ensureOnline({ json: input.json });
+    let wait: WaitResult | undefined;
     const created = await createDatabase(
       region,
       userAgent,
       cliRunId,
       "cli",
       ttlMs,
-      { "has-json-flag": input.json }
+      { "has-json-flag": input.json },
+      { wait: input.wait, onWaitEnd: (ended) => (wait = ended) }
     );
     await flushAnalytics();
 
@@ -252,11 +273,13 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       // Keep the recovery link even if the service omitted the connection
       // string or the local file could not be written.
       if (result.connectionString) {
+        const notReady = waitWarnings(result, wait);
+        for (const warning of notReady) printWarning(warning.message);
         // A failed --env write exits 1 before --copy and --open in every mode.
         const warnings =
           writeResult && !writeResult.success
-            ? []
-            : await applyCopyAndOpen(input, result, "json");
+            ? notReady
+            : [...notReady, ...(await applyCopyAndOpen(input, result, "json"))];
         printJson(formatJsonResult(result, warnings, ttlMs));
       } else {
         printJson({
@@ -308,6 +331,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
           }
           printClaimReminder(result, "stdout", ttlMs);
         }
+        for (const warning of waitWarnings(result, wait)) printWarning(warning.message);
         printError(`Failed to write environment variables to ${envPath}: ${writeResult.error}`);
         return exitWhenFlushed(1);
       }
@@ -348,6 +372,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       printPlainDatabaseResult(result, ttlMs);
     }
 
+    for (const warning of waitWarnings(result, wait)) printWarning(warning.message);
     await applyCopyAndOpen(input, result, mode);
 
     return flushOutput();
@@ -392,13 +417,19 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   const spinner = createSpinner();
   spinner.start(region);
 
+  let wait: WaitResult | undefined;
   const created = await createDatabase(
     region,
     userAgent,
     cliRunId,
     "cli",
     ttlMs,
-    { "has-json-flag": input.json }
+    { "has-json-flag": input.json },
+    {
+      wait: input.wait,
+      onWaitStart: () => spinner.waiting(),
+      onWaitEnd: (ended) => (wait = ended),
+    }
   );
 
   if (!created.success) {
@@ -412,6 +443,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   spinner.success();
   printDatabaseResult(result, ttlMs);
 
+  for (const warning of waitWarnings(result, wait)) printWarning(warning.message);
   await applyCopyAndOpen(input, result, "default");
 
   showOutro();

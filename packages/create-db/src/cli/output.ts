@@ -61,16 +61,22 @@ export function showCancelled(output: NodeJS.WriteStream = process.stdout) {
   cancel(pc.red("Operation cancelled."), terminalOptions(output));
 }
 
+/** Shown by the spinner while create-db waits for the new database. */
+export const WAITING_MESSAGE = "Waiting for the database to accept connections...";
+
 /**
  * Create a spinner for terminal output. Use static steps under NO_COLOR
  * so the spinner doesn't add cursor escapes to an unstyled result.
- * @returns An object with start, success, and error methods
+ * `waiting` changes the spinner's text once the database exists; the static
+ * steps print nothing for it, so their output stays the same.
+ * @returns An object with start, waiting, success, and error methods
  */
 export function createSpinner() {
   if (!process.stdout.isTTY || process.env.NO_COLOR) {
     const opts = terminalOptions();
     return {
       start: (region: string) => log.step(`Creating database in ${pc.cyan(region)}...`, opts),
+      waiting: () => {},
       success: () => log.success(pc.green("Database created successfully!"), opts),
       error: (message: string) => log.error(pc.red(`Error: ${message}`), opts),
     };
@@ -79,6 +85,7 @@ export function createSpinner() {
   const s = clackSpinner();
   return {
     start: (region: string) => s.start(`Creating database in ${pc.cyan(region)}...`),
+    waiting: () => s.message(WAITING_MESSAGE),
     success: () => s.stop(pc.green("Database created successfully!")),
     error: (message: string) => s.stop(pc.red(`Error: ${message}`)),
   };
@@ -284,7 +291,8 @@ export function formatFinalStep(result: DatabaseResult) {
  * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
  *   With a `pooledConnectionString`, it also says which string is for what.
  * - `finalStep`: what to do at the end of the task: show the claim URL again.
- * - `warnings`: only when `--copy` or `--open` failed; the database exists.
+ * - `warnings`: only when the database did not answer within the wait, or
+ *   `--copy` or `--open` failed; the database exists.
  * @param result - The successful database creation result
  * @param warnings - What failed after the database was created
  * @param ttlMs - The lifetime that was asked for

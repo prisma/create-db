@@ -40,6 +40,7 @@ To keep the database, open the link and claim it with a free Prisma account befo
 - Run `npx create-db@latest --json` and read the one JSON object on stdout.
 - Give the user the full `claimUrl` and exact UTC `deletionDate` in your private final reply. Keep the connection string out of chat and logs.
 - Create one database per task and reuse it; don't run the command again to retry a later step.
+- The command returns once the database accepts a connection, so you can connect right away. If `ready` is `false`, the database exists but did not answer in time: try the connection again after a few seconds, and don't create another database. See [Waiting for the database](#waiting-for-the-database).
 - `--env .env` writes `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT`, the UTC deletion time. If `connectionString` is null, the CLI still writes `CLAIM_URL` and `DATABASE_EXPIRES_AT` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
 - `connectionString` (and `DATABASE_URL`) is a Postgres connection string, `postgresql://…`, for Prisma ORM, `psql` or any Postgres driver: the direct endpoint, or the pooled one if the service returns no direct endpoint.
 - `pooledConnectionString` (and `DATABASE_URL_POOLED`) is the pooled connection string. Use it in the app at runtime, and `connectionString` for migrations and Prisma Studio. See [Pooled and direct connection strings](#pooled-and-direct-connection-strings).
@@ -85,6 +86,18 @@ The pooler runs in transaction mode, so work that needs one session, such as mig
 
 `connectionString` and `DATABASE_URL` are the same as before: the direct connection string, or the pooled one if the service returns no direct endpoint. The pooled line, `pooledConnectionString` and `DATABASE_URL_POOLED` are there when the service returns a pooled endpoint next to the direct one. Otherwise they are left out, and the database is still created. `--quiet` and `--copy` use `connectionString` only; use `--json` or `--env` to get the pooled one in a script.
 
+### Waiting for the database
+
+A new database turns connections away for its first seconds: the create service answers before the database accepts connections. So `create-db` waits until each connection string it returns has accepted a connection and answered a query (`SELECT 1`), and only then prints the result. You can connect as soon as the command returns.
+
+- The wait ends when both the direct and the pooled connection string have answered, or after 30 seconds. In 8 creates measured on 2026-12-23, the direct connection string answered within 3.4 seconds. The pooled one did too in 5 of them and took about 16 to 17 seconds in the other 3, so expect a create to take about 2 to 3 seconds longer than without the wait, and sometimes about 17.
+- The wait never fails the command. If the database has not answered after 30 seconds, the result is printed as usual and the exit code is 0. One line on stderr says so, and the JSON output has `"ready": false` and a `database_not_ready` entry in `warnings`. The database exists: try the connection again after a few seconds instead of creating another one.
+- If this machine cannot reach the database host at all, for example because the network blocks port 5432, the wait stops after two attempts. The warning is then `database_unreachable` and names the host and the error code.
+- `--no-wait` skips the wait: the command returns as soon as the database is created, and the output has no `ready` field. `CREATE_DB_WAIT_MS=0` in the environment does the same, for a setup where you can't change the flags. Any other whole number of milliseconds replaces the 30-second limit.
+- In a terminal the spinner shows "Waiting for the database to accept connections..." during the wait. The plain, `--quiet` and `--env` output on stdout is the same with and without the wait.
+
+The check uses the same host, port, TLS and login as your app will, with Node's built-in modules and no database driver.
+
 `--interactive` needs a terminal for input and for the region picker. The picker
 uses stdout by default and stderr with `--json`. In CI or an agent, use
 `--region <id>` instead. Run `create-db regions` to list the IDs.
@@ -102,6 +115,7 @@ uses stdout by default and stderr with `--json`. In CI or an agent, use
 | `--quiet` | `-q` | Output only the connection string, `connectionString` (the claim URL goes to stderr) |
 | `--open` | `-o` | Open claim URL in browser |
 | `--user-agent <agent>/<version>` | `-u` | Identify the calling tool. The label appears in the claim URL. Omit secrets and personal data. |
+| `--no-wait` | | Return as soon as the database is created, without waiting until it accepts a connection |
 | `--help` | `-h` | Show help message |
 | `--version` | | Show version |
 
@@ -152,6 +166,9 @@ npx create-db -q
 npx create-db --open
 npx create-db -o
 
+# Return right after the create, without waiting for the database to accept a connection
+npx create-db --no-wait
+
 # Combine flags
 npx create-db -r eu-central-1 -j
 npx create-db -i -e .env
@@ -173,6 +190,8 @@ When using `--json` with `create`, the output includes:
   "success": true,
   "connectionString": "postgresql://user:pass@host:5432/postgres?sslmode=require",
   "pooledConnectionString": "postgresql://user:pass@pooled-host:5432/postgres?sslmode=require",
+  "ready": true,
+  "pooledReady": true,
   "claimUrl": "https://create-db.prisma.io/claim?projectID=...",
   "deletionDate": "2026-10-30T12:48:58Z",
   "region": "us-east-1",
@@ -186,6 +205,8 @@ When using `--json` with `create`, the output includes:
 ```
 
 `pooledConnectionString` is the pooled connection string, for the app at runtime; `connectionString` is then the direct one, for migrations and Prisma Studio. When the service returns no pooled endpoint next to the direct one, the object has no `pooledConnectionString` key and `nextStep` has no sentence about it.
+
+`ready` says whether `connectionString` accepted a connection and answered a query before the command returned, and `pooledReady` says the same for `pooledConnectionString`. `true` means you can connect now. `false` means it had not answered when the wait ended; the object then also has a warning (see below). `pooledReady` is there only next to a `pooledConnectionString`. With `--no-wait` the object has neither key and is the same as before the wait existed. See [Waiting for the database](#waiting-for-the-database).
 
 `deletionDate` is ISO 8601 UTC to the second: the time the service has scheduled the deletion for. An older service returns none, and the CLI then counts the lifetime from its own clock.
 
@@ -214,6 +235,23 @@ Add `--env <path>` to also write `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_U
 ```
 
 `code` is `clipboard_unavailable` or `browser_open_failed`. There is no `warnings` key when nothing failed. Each warning is also one line on stderr. A clipboard or browser command that has not returned after 5 seconds is stopped and reported the same way. Without `--json`, the same failures print the warning line on stderr and the exit code is also 0.
+
+The same `warnings` list says when the database did not answer within the wait. The command still exits with code 0, and `ready` or `pooledReady` is `false`:
+
+```json
+"ready": false,
+"warnings": [
+  {
+    "code": "database_not_ready",
+    "message": "The database was created but did not accept a connection within 30 s. It may need a few more seconds: retry the connection instead of creating another database."
+  }
+]
+```
+
+| `code` | When | What to do |
+|--------|------|------------|
+| `database_not_ready` | A connection string did not answer within the wait. The message says whether it is the database or only the pooled connection string. | Try the connection again after a few seconds. Don't create another database. |
+| `database_unreachable` | This machine could not open a connection to the database host. The message names the host and the error code. | Check that the network allows outgoing connections to port 5432, or connect from one that does. |
 
 When using `--json` with `regions`, the output is an array of region objects:
 
@@ -309,6 +347,12 @@ if (!result.success) {
 const { connectionString, pooledConnectionString, claimUrl, deletionDate } = result;
 ```
 
+`create()` resolves once the database accepts a connection, after 30 seconds at most, so you can connect right away. `result.ready` is `true` when `connectionString` answered a query and `false` when it had not by the end of the wait; `result.pooledReady` says the same for `pooledConnectionString`. A database that is not ready in time is still a success: `create()` never fails because of the wait. Pass `wait: false` to get the result as soon as the database is created, without `ready`:
+
+```typescript
+const result = await create({ region: "us-east-1", wait: false });
+```
+
 Handle errors privately. Keep raw service responses out of logs.
 
 Give the database owner the `claimUrl` and `deletionDate` privately. Pass `pooledConnectionString` to your app's database client and use `connectionString`, the direct one, for migrations and Prisma Studio, without logging either. `pooledConnectionString` is undefined when the service returns no pooled endpoint; use `connectionString` then. If `connectionString` is null, the owner can claim the database and get credentials from Prisma Console.
@@ -320,6 +364,7 @@ Give the database owner the `claimUrl` and `deletionDate` privately. Pass `poole
 | `region` | `RegionId` | AWS region for the database (optional, defaults to `us-east-1`) |
 | `userAgent` | `string` | Custom user agent string for tracking (optional) |
 | `ttl` | `string` | TTL string (`30m`, `1h` ... `72h`) |
+| `wait` | `boolean` | Wait until the database accepts a connection before resolving, for at most 30 seconds (optional, defaults to `true`) |
 
 ### `regions()`
 
@@ -371,6 +416,8 @@ interface DatabaseResult {
   success: true;
   connectionString: string | null; // direct (migrations, Prisma Studio); pooled if no direct endpoint is returned
   pooledConnectionString?: string; // pooled: the app at runtime
+  ready?: boolean; // connectionString answered a query before create() resolved; absent with wait: false
+  pooledReady?: boolean; // the same for pooledConnectionString
   claimUrl: string;
   deletionDate: string; // ISO 8601 UTC, e.g. "2026-10-30T12:48:58Z"
   region: string;

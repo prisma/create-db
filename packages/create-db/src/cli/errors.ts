@@ -1,3 +1,4 @@
+import type { WaitResult } from "../core/readiness.js";
 import { RegionSchema, type DatabaseError } from "../types.js";
 import { TTL_ALLOWED_VALUES_TEXT } from "../utils/ttl.js";
 
@@ -37,6 +38,8 @@ export interface CliJsonError {
 export type CliWarningCode =
   | "clipboard_unavailable"
   | "browser_open_failed"
+  | "database_not_ready"
+  | "database_unreachable"
   | "status_check_failed";
 
 /**
@@ -152,6 +155,63 @@ export function browserWarning(source: string): CliWarning {
     code: "browser_open_failed",
     message: `Could not open the claim URL in the browser. The database was created; open ${source}.`,
   };
+}
+
+/** "30 s", or "500 ms" for a limit under a second. */
+function formatWaitCap(capMs: number): string {
+  return capMs >= 1000 ? `${Math.round(capMs / 1000)} s` : `${capMs} ms`;
+}
+
+/**
+ * The wait for the new database ended without an answered query. The
+ * database exists, so the command still exits with 0 and says what to do
+ * instead of creating another one. The text names a host and an error code
+ * at most, never a connection string.
+ * @param wait - How the wait ended
+ * @param hosts - `host:port` of the direct and the pooled connection string
+ * @returns One warning, or none when every connection string answered
+ */
+export function readinessWarning(
+  wait: WaitResult,
+  hosts: { direct?: string; pooled?: string } = {}
+): CliWarning | undefined {
+  const unreachable = (host: string | undefined, code: string | undefined, rest: string) =>
+    `Could not reach ${host ?? "the database host"} from this machine${code ? ` (${code})` : ""}, ${rest}`;
+  const cap = formatWaitCap(wait.capMs);
+
+  if (wait.direct.outcome === "timeout") {
+    return {
+      code: "database_not_ready",
+      message: `The database was created but did not accept a connection within ${cap}. It may need a few more seconds: retry the connection instead of creating another database.`,
+    };
+  }
+  if (wait.direct.outcome === "unreachable") {
+    return {
+      code: "database_unreachable",
+      message: unreachable(
+        hosts.direct,
+        wait.direct.lastFailure,
+        "so the new database was not checked. It was created: if this network blocks that port, connect from one that allows it."
+      ),
+    };
+  }
+  if (wait.pooled?.outcome === "timeout") {
+    return {
+      code: "database_not_ready",
+      message: `The pooled connection string did not accept a connection within ${cap}; the direct one did. Retry it in a few seconds, or use the direct connection string until then.`,
+    };
+  }
+  if (wait.pooled?.outcome === "unreachable") {
+    return {
+      code: "database_unreachable",
+      message: unreachable(
+        hosts.pooled,
+        wait.pooled.lastFailure,
+        "so the pooled connection string was not checked. The direct one answered."
+      ),
+    };
+  }
+  return undefined;
 }
 
 /**

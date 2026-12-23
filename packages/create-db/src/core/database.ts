@@ -5,6 +5,24 @@ import { sendAnalytics } from "../utils/analytics.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
+import { waitUntilReady, type WaitResult } from "./readiness.js";
+
+/** What happens between the create request's answer and the returned result. */
+export interface CreateDatabaseOptions {
+  /**
+   * Wait until the new database accepts a connection before returning.
+   * Without it the result is returned as soon as the create service answers.
+   */
+  wait?: boolean;
+  /** The longest the wait may take, in milliseconds. */
+  waitCapMs?: number;
+  /** Called once when the wait starts, for a progress message. */
+  onWaitStart?: () => void;
+  /** Called once with how the wait ended, for a warning. */
+  onWaitEnd?: (wait: WaitResult) => void;
+  /** For tests. */
+  waitUntilReady?: typeof waitUntilReady;
+}
 
 export function getCommandName(): string {
   const executable = process.argv[1] || "create-db";
@@ -96,7 +114,8 @@ export async function createDatabaseCore(
   cliRunId?: string,
   source?: "programmatic" | "cli",
   ttlMs?: number,
-  createdEventProperties?: Record<string, unknown>
+  createdEventProperties?: Record<string, unknown>,
+  options: CreateDatabaseOptions = {}
 ): Promise<CreateDatabaseResult> {
   // A malformed claim URL must fail before the irreversible create request.
   if (!isClaimWorkerUrl(claimDbWorkerUrl)) {
@@ -299,10 +318,64 @@ export async function createDatabaseCore(
     createDbWorkerUrl
   );
 
+  // The create service answers before the database accepts connections, so a
+  // client that connects at once can be turned away for a few seconds. The
+  // wait can never fail the create: the database exists either way.
+  let wait: WaitResult | undefined;
+  if (options.wait && typeof connectionString === "string" && connectionString.trim()) {
+    options.onWaitStart?.();
+    try {
+      wait = await (options.waitUntilReady ?? waitUntilReady)(
+        connectionString,
+        pooledConnectionString,
+        options.waitCapMs === undefined ? {} : { capMs: options.waitCapMs }
+      );
+    } catch {
+      wait = undefined;
+    }
+    if (wait) {
+      const perString = (name: "direct" | "pooled", target: WaitResult["direct"]) => ({
+        [`${name}-wait-outcome`]: target.outcome,
+        [`${name}-wait-ms`]: target.ms,
+        [`${name}-wait-attempts`]: target.attempts,
+        ...(target.lastFailure ? { [`${name}-wait-last-failure`]: target.lastFailure } : {}),
+      });
+      // Outcomes, counts, times and error codes only. Never add a connection
+      // string, a host or a server message here.
+      void sendAnalytics(
+        "create_db:database_wait_finished",
+        {
+          region,
+          "project-id": projectId,
+          "cli-version": version,
+          "wait-ms": wait.waitMs,
+          "wait-cap-ms": wait.capMs,
+          // "ready" only when every connection string answered.
+          "wait-outcome":
+            wait.direct.outcome === "ready" && wait.pooled
+              ? wait.pooled.outcome
+              : wait.direct.outcome,
+          ...perString("direct", wait.direct),
+          ...(wait.pooled ? perString("pooled", wait.pooled) : {}),
+        },
+        runId,
+        createDbWorkerUrl
+      );
+      options.onWaitEnd?.(wait);
+    }
+  }
+  // A check that could not be made says nothing, so its field is left out.
+  const readiness = (outcome: string | undefined) =>
+    outcome === undefined || outcome === "unsupported" ? undefined : outcome === "ready";
+  const ready = readiness(wait?.direct.outcome);
+  const pooledReady = readiness(wait?.pooled?.outcome);
+
   return {
     success: true,
     connectionString,
     ...(pooledConnectionString ? { pooledConnectionString } : {}),
+    ...(ready === undefined ? {} : { ready }),
+    ...(pooledReady === undefined ? {} : { pooledReady }),
     claimUrl,
     deletionDate,
     region: database?.region?.id || region,

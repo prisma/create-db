@@ -45,6 +45,15 @@ export interface DatabaseResult {
    * service returns no pooled endpoint next to a direct one.
    */
   pooledConnectionString?: string;
+  /**
+   * Whether `connectionString` accepted a connection and answered a query
+   * before the result was returned. `false`: it did not within the wait, so
+   * try again in a few seconds. Absent when the wait was skipped or the check
+   * could not be made.
+   */
+  ready?: boolean;
+  /** The same for `pooledConnectionString`. Absent without one. */
+  pooledReady?: boolean;
   claimUrl: string;
   /** When the database is deleted unless claimed: ISO 8601 UTC to the second, e.g. `2026-10-30T12:48:58Z`. */
   deletionDate: string;
@@ -164,4 +173,10 @@ export interface ProgrammaticCreateOptions {
   region?: RegionId;
   userAgent?: string;
   ttl?: string;
+  /**
+   * Wait until the database accepts a connection before resolving, for at
+   * most 30 seconds. Default `true`. With `false` the result is returned as
+   * soon as the database is created, without `ready`.
+   */
+  wait?: boolean;
 }

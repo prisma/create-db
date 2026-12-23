@@ -25,6 +25,7 @@ This monorepo contains tools and services that enable developers to quickly prov
 | `--copy`, `-c`        | Copy connection string to clipboard                          | `--copy`               |
 | `--quiet`, `-q`       | Output only the connection string (claim URL on stderr)      | `--quiet`              |
 | `--open`, `-o`        | Open claim URL in browser                                    | `--open`               |
+| `--no-wait`           | Return as soon as the database is created, without waiting until it accepts a connection | `--no-wait` |
 | `--help`, `-h`        | Show help information                                        | `--help`               |
 
 ### Examples
@@ -41,6 +42,11 @@ npx create-db --interactive
 
 # Output in JSON format
 npx create-db --json
+
+# The command returns once the database accepts a connection (30 s at most).
+# If it has not by then, the result is still printed, with a warning on stderr
+# and "ready": false in the JSON output. Skip the wait:
+npx create-db --no-wait
 
 # Show help
 npx create-db --help
@@ -270,6 +276,7 @@ Both workers implement rate limiting:
 The system tracks usage via PostHog:
 
 - Database creation events. `create_db:database_created` and `create_db:database_creation_failed` from the CLI carry `create-duration-ms` (the create request) and `total-duration-ms` (from the start of the process, so it includes any time spent answering prompts). The programmatic `create()` sends only the first
+- The wait for a new database (`create_db:database_wait_finished`), sent by the CLI and `create()` when the wait ends, with the `project-id`, `wait-ms`, `wait-cap-ms` and `wait-outcome` (`ready`, `timeout`, `unreachable` or `unsupported`), and per connection string `direct-wait-*` and `pooled-wait-*`: outcome, milliseconds, attempts and the error code of the last failed attempt. It never carries a connection string, a host or a server message. `create_db:database_created` is still sent before the wait, so its durations do not include it. `create_db:cli_command_ran` has `has-no-wait-flag`
 - Claim reminders (`create_db:claim_reminder_shown`), sent by the CLI when `create-db status` without a project ID prints a claim link, with the `project-id`, the `claim-state` (`unclaimed`, or `unknown` when the state could not be checked), `has-json-flag`, the command, the CLI version and the platform. Join it to `create_db:claim_successful` by `project-id` to count claims that followed a reminder. The reminder's claim link ends in `utm_content=reminder`
 - Claim attempts and successes
 - Claims of a replacement for an expired database (`create_db:claim_expired_recovered`)
@@ -327,6 +334,7 @@ When the PR is merged, the workflow opens a "chore(release): version packages" P
 | ---------------------- | ---------------------- | -------------------- |
 | `CREATE_DB_WORKER_URL` | Create worker endpoint | `packages/create-db/.env` |
 | `CLAIM_DB_WORKER_URL`  | Claim worker endpoint  | `packages/create-db/.env` |
+| `CREATE_DB_WAIT_MS`    | Longest wait for a new database to accept a connection, in milliseconds (default 30000); `0` skips the wait | The shell that runs `create-db` |
 | `INTEGRATION_TOKEN`    | Prisma API access      | Worker secrets       |
 | `CLIENT_SECRET`        | OAuth secret           | Claim worker secrets |
 | `CLIENT_ID`            | OAuth client ID        | Claim worker secrets |
