@@ -34,6 +34,27 @@ describe("auth url API", () => {
     expect(url.searchParams.get("utm_content")).toBe("json");
   });
 
+  it("passes the reminder link's tag on to sign-in", async () => {
+    const url = await authUrlFor({
+      redirectUri: "http://localhost:3000/api/auth/callback?projectID=p",
+      utm: { utm_source: "create-db", utm_medium: "cli", utm_content: "reminder" },
+    });
+    expect(url.searchParams.get("utm_source")).toBe("create-db");
+    expect(url.searchParams.get("utm_medium")).toBe("cli");
+    expect(url.searchParams.get("utm_content")).toBe("reminder");
+  });
+
+  it("drops an unknown utm_content and keeps the command and medium", async () => {
+    const url = await authUrlFor({
+      redirectUri: "http://localhost:3000/api/auth/callback?projectID=p",
+      utm: { utm_source: "create-db", utm_medium: "cli", utm_content: "Jane Doe" },
+    });
+    expect(url.searchParams.get("utm_source")).toBe("create-db");
+    expect(url.searchParams.get("utm_medium")).toBe("cli");
+    expect(url.searchParams.has("utm_content")).toBe(false);
+    expect(url.search).not.toMatch(/jane/i);
+  });
+
   it("never passes a custom user agent or env-file value on", async () => {
     const url = await authUrlFor({
       redirectUri: "http://localhost:3000/api/auth/callback?projectID=p",
@@ -57,6 +78,9 @@ describe("claimCampaign", () => {
   it.each([
     [{ utm_source: "create-db", utm_medium: "cli" }, { utm_source: "create-db", utm_medium: "cli" }],
     [{ utm_source: " Create-Postgres ", utm_medium: "CLI", utm_content: "quiet" }, { utm_source: "create-postgres", utm_medium: "cli", utm_content: "quiet" }],
+    [{ utm_source: "create-db", utm_medium: "cli", utm_content: " Reminder " }, { utm_source: "create-db", utm_medium: "cli", utm_content: "reminder" }],
+    [{ utm_source: "create-db", utm_medium: "cli", utm_content: "reminder-2" }, { utm_source: "create-db", utm_medium: "cli" }],
+    [{ utm_source: "create-db", utm_medium: "cli", utm_content: ["reminder"] }, { utm_source: "create-db", utm_medium: "cli" }],
     [{ utm_source: "create-db-frontend", utm_medium: "claim_button" }, { utm_source: "create-db-frontend", utm_medium: "claim_button" }],
     [{ utm_source: "claude-code/my-app", utm_medium: "cli" }, { utm_source: "create-db", utm_medium: "cli" }],
     [{ utm_source: "x", utm_medium: "email", utm_content: "free text" }, { utm_source: "create-db-frontend", utm_medium: "claim_button" }],
