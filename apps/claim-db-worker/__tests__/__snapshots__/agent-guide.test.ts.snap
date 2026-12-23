@@ -15,7 +15,7 @@ Use create-db when a task needs temporary PostgreSQL and no database is configur
 2. Read the JSON object on stdout. Use pooledConnectionString in the app at runtime, and connectionString, the direct one, for migrations and Prisma Studio. If pooledConnectionString is absent, use connectionString for both. Keep credentials out of logs, chat and source control. Save projectId for recovery.
    - To also save them to a file, add --env .env to the create command. It writes DATABASE_URL (direct), DATABASE_URL_POOLED, CLAIM_URL and DATABASE_EXPIRES_AT. Without a pooled string, DATABASE_URL_POOLED is not written, and one already in the file belongs to another database.
 3. Give the user the complete claimUrl and exact UTC deletionDate (ISO 8601, to the second) in your final reply. Ask them to open the link and sign in with a free Prisma account to keep the database before it expires. An unclaimed database is deleted after 72 hours by default. A shorter --ttl changes the deadline.
-   - Before that reply, re-check the link and deadline. If you used --env .env, run npx create-db@latest status --json. It reads CLAIM_URL from .env (or the file given with --env), adds remainingSeconds and never prints DATABASE_URL. Otherwise, use status <projectId> --json.
+   - Before that reply, re-check the link and deadline. If --env .env was written (the create command exited with code 0), run npx create-db@latest status --json. It reads CLAIM_URL from .env (or the file given with --env), adds remainingSeconds and never prints DATABASE_URL. Otherwise, use status <projectId> --json.
 
 ## Recovery
 
@@ -48,7 +48,7 @@ Use create-db when a task needs temporary PostgreSQL and no database is configur
 2. Read the JSON object on stdout. Use pooledConnectionString in the app at runtime, and connectionString, the direct one, for migrations and Prisma Studio. If pooledConnectionString is absent, use connectionString for both. Keep credentials out of logs, chat and source control. Save projectId for recovery.
    - To also save them to a file, add --env .env to the create command. It writes DATABASE_URL (direct), DATABASE_URL_POOLED, CLAIM_URL and DATABASE_EXPIRES_AT. Without a pooled string, DATABASE_URL_POOLED is not written, and one already in the file belongs to another database.
 3. Give the user the complete claimUrl and exact UTC deletionDate (ISO 8601, to the second) in your final reply. Ask them to open the link and sign in with a free Prisma account to keep the database before it expires. An unclaimed database is deleted after 72 hours by default. A shorter --ttl changes the deadline.
-   - Before that reply, re-check the link and deadline. If you used --env .env, run npx create-db@latest status --json. It reads CLAIM_URL from .env (or the file given with --env), adds remainingSeconds and never prints DATABASE_URL. Otherwise, use status <projectId> --json.
+   - Before that reply, re-check the link and deadline. If --env .env was written (the create command exited with code 0), run npx create-db@latest status --json. It reads CLAIM_URL from .env (or the file given with --env), adds remainingSeconds and never prints DATABASE_URL. Otherwise, use status <projectId> --json.
 
 ## Recovery
 

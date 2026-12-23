@@ -39,6 +39,7 @@ describe.each([
     const text = await get().text();
     expect(text).toContain("npx create-db@latest status --json");
     expect(text).toContain("reads CLAIM_URL from .env");
+    expect(text).toContain("If --env .env was written (the create command exited with code 0)");
     expect(text).toContain("remainingSeconds");
     expect(text).toContain("npx create-db@latest status <projectId> --json");
   });
