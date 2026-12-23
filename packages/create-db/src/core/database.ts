@@ -16,6 +16,13 @@ export interface CreateDatabaseOptions {
   wait?: boolean;
   /** The longest the wait may take, in milliseconds. */
   waitCapMs?: number;
+  /**
+   * Stops the wait at once. The result is returned as usual, with `false` in
+   * `ready` or `pooledReady` for a connection string that had not answered.
+   * It never cancels the create request: a database that was created is
+   * always returned.
+   */
+  signal?: AbortSignal;
   /** Called once when the wait starts, for a progress message. */
   onWaitStart?: () => void;
   /** Called once with how the wait ended, for a warning. */
@@ -328,7 +335,10 @@ export async function createDatabaseCore(
       wait = await (options.waitUntilReady ?? waitUntilReady)(
         connectionString,
         pooledConnectionString,
-        options.waitCapMs === undefined ? {} : { capMs: options.waitCapMs }
+        {
+          ...(options.waitCapMs === undefined ? {} : { capMs: options.waitCapMs }),
+          ...(options.signal ? { signal: options.signal } : {}),
+        }
       );
     } catch {
       wait = undefined;
@@ -365,6 +375,8 @@ export async function createDatabaseCore(
     }
   }
   // A check that could not be made says nothing, so its field is left out.
+  // A wait that was stopped is like one that reached its limit: the
+  // connection string had not answered, so its field is `false`.
   const readiness = (outcome: string | undefined) =>
     outcome === undefined || outcome === "unsupported" ? undefined : outcome === "ready";
   const ready = readiness(wait?.direct.outcome);

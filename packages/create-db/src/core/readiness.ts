@@ -30,6 +30,11 @@ export interface ProbeOptions {
   connectTimeoutMs?: number;
   /** Extra TLS options, for tests. */
   tls?: tls.ConnectionOptions;
+  /**
+   * Ends the attempt at once and closes its connection. The result is then
+   * "not_ready" with the code "aborted".
+   */
+  signal?: AbortSignal;
 }
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 3_000;
@@ -134,6 +139,9 @@ export function probeConnection(
   if (!target) {
     return Promise.resolve({ ok: false, reason: "unsupported", code: "not_postgres_url" });
   }
+  if (options.signal?.aborted) {
+    return Promise.resolve({ ok: false, reason: "not_ready", code: "aborted" });
+  }
 
   return new Promise<ProbeResult>((resolve) => {
     const raw = net.connect({ host: target.host, port: target.port });
@@ -150,6 +158,7 @@ export function probeConnection(
       settled = true;
       clearTimeout(timer);
       clearTimeout(connectTimer);
+      options.signal?.removeEventListener("abort", onAbort);
       const close = () => {
         socket.destroy();
         raw.destroy();
@@ -176,6 +185,9 @@ export function probeConnection(
       },
       Math.min(options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS, options.timeoutMs)
     );
+
+    const onAbort = () => fail("not_ready", "aborted");
+    options.signal?.addEventListener("abort", onAbort, { once: true });
 
     const onError = (error: NodeJS.ErrnoException) =>
       fail(connected ? "not_ready" : "unreachable", error.code || "socket_error");
@@ -317,8 +329,11 @@ export function probeConnection(
   });
 }
 
-/** How one connection string did in the wait. */
-export type WaitOutcome = "ready" | "timeout" | "unreachable" | "unsupported";
+/**
+ * How one connection string did in the wait. "interrupted": the caller
+ * stopped the wait before this connection string had answered.
+ */
+export type WaitOutcome = "ready" | "timeout" | "unreachable" | "unsupported" | "interrupted";
 
 export interface WaitTargetResult {
   outcome: WaitOutcome;
@@ -341,12 +356,24 @@ export interface WaitResult {
 }
 
 export interface WaitOptions {
-  /** The longest the wait may take. Default {@link DEFAULT_WAIT_CAP_MS}. */
+  /**
+   * The longest the wait may take. Default {@link DEFAULT_WAIT_CAP_MS}; a
+   * value above {@link MAX_WAIT_CAP_MS} is treated as that.
+   */
   capMs?: number;
-  /** For tests: one connection attempt. */
-  probe?: (connectionString: string, timeoutMs: number) => Promise<ProbeResult>;
-  /** For tests. */
-  sleep?: (ms: number) => Promise<void>;
+  /**
+   * Stops the wait at once. Open connections are closed, and a connection
+   * string that had not answered by then gets the outcome "interrupted".
+   */
+  signal?: AbortSignal;
+  /** For tests: one connection attempt. It should end when the signal aborts. */
+  probe?: (
+    connectionString: string,
+    timeoutMs: number,
+    signal?: AbortSignal
+  ) => Promise<ProbeResult>;
+  /** For tests. It should end when the signal aborts. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** For tests: a clock in milliseconds. */
   now?: () => number;
 }
@@ -357,6 +384,12 @@ export interface WaitOptions {
  * the pooled one at most 16.7 s, so 30 s leaves room for a slow day.
  */
 export const DEFAULT_WAIT_CAP_MS = 30_000;
+/**
+ * The longest wait that can be asked for: 5 minutes. A larger limit, for
+ * example from a mistyped `CREATE_DB_WAIT_MS`, would hold the command for
+ * hours on a database that never answers.
+ */
+export const MAX_WAIT_CAP_MS = 300_000;
 /** One attempt: a new database can hold a connection open for seconds before it answers. */
 const ATTEMPT_TIMEOUT_MS = 5_000;
 const FIRST_RETRY_DELAY_MS = 250;
@@ -364,13 +397,32 @@ const MAX_RETRY_DELAY_MS = 1_000;
 /** Attempts in a row that reach no server before the wait gives up early. */
 const UNREACHABLE_LIMIT = 2;
 
+/** Sleep that ends early, and clears its timer, when the signal aborts. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const end = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", end);
+      resolve();
+    };
+    const timer = setTimeout(end, ms);
+    signal?.addEventListener("abort", end, { once: true });
+  });
+}
+
 async function waitForOne(
   connectionString: string,
   startedAt: number,
   capMs: number,
-  options: Required<Pick<WaitOptions, "probe" | "sleep" | "now">>
+  options: Required<Pick<WaitOptions, "probe" | "sleep" | "now">> & {
+    signal?: AbortSignal;
+    /** Resolves when the signal aborts, so a step that ignores the signal cannot hold the wait. */
+    stopped?: Promise<void>;
+  }
 ): Promise<WaitTargetResult> {
-  const { probe, sleep, now } = options;
+  const { probe, sleep, now, signal, stopped } = options;
+  const orStopped = <T>(step: Promise<T>): Promise<T | void> =>
+    stopped ? Promise.race([step, stopped]) : step;
   const remaining = () => startedAt + capMs - now();
   let attempts = 0;
   let unreachable = 0;
@@ -384,24 +436,30 @@ async function waitForOne(
   });
 
   for (;;) {
+    if (signal?.aborted) return done("interrupted");
     const left = remaining();
     if (left <= 0) return done("timeout");
     attempts += 1;
-    let result: ProbeResult;
+    let result: ProbeResult | void;
     try {
-      result = await probe(connectionString, Math.min(ATTEMPT_TIMEOUT_MS, left));
+      const timeoutMs = Math.min(ATTEMPT_TIMEOUT_MS, left);
+      result = await orStopped(
+        signal ? probe(connectionString, timeoutMs, signal) : probe(connectionString, timeoutMs)
+      );
     } catch {
       result = { ok: false, reason: "not_ready", code: "probe_error" };
     }
-    if (result.ok) return done("ready");
+    if (result?.ok) return done("ready");
+    // The attempt that was cut off is not a failure of the database.
+    if (!result || signal?.aborted) return done("interrupted");
     lastFailure = result.code;
     if (result.reason === "unsupported") return done("unsupported");
     unreachable = result.reason === "unreachable" ? unreachable + 1 : 0;
     if (unreachable >= UNREACHABLE_LIMIT) return done("unreachable");
 
-    const pause = Math.min(delay, remaining());
-    if (pause <= 0) return done("timeout");
-    await sleep(pause);
+    const wait = Math.min(delay, remaining());
+    if (wait <= 0) return done("timeout");
+    await orStopped(signal ? sleep(wait, signal) : sleep(wait));
     delay = Math.min(delay * 2, MAX_RETRY_DELAY_MS);
   }
 }
@@ -409,9 +467,9 @@ async function waitForOne(
 /**
  * Wait until a new database accepts a connection and answers a query, on each
  * connection string create-db returns. Both are tried at the same time under
- * one limit. It never throws: when the limit is reached, or the database
- * cannot be reached from this machine, the result says so and the caller
- * returns what it has.
+ * one limit. It never throws: when the limit is reached, the database cannot
+ * be reached from this machine, or `signal` stops the wait, the result says
+ * so and the caller returns what it has.
  */
 export async function waitUntilReady(
   connectionString: string,
@@ -422,19 +480,29 @@ export async function waitUntilReady(
   const resolved = {
     probe:
       options.probe ??
-      ((target: string, timeoutMs: number) => probeConnection(target, { timeoutMs })),
-    sleep:
-      options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
+      ((target: string, timeoutMs: number, signal?: AbortSignal) =>
+        probeConnection(target, { timeoutMs, signal })),
+    sleep: options.sleep ?? pause,
     now,
   };
-  const capMs = options.capMs ?? DEFAULT_WAIT_CAP_MS;
+  const capMs = Math.min(options.capMs ?? DEFAULT_WAIT_CAP_MS, MAX_WAIT_CAP_MS);
+  const { signal } = options;
+  let onAbort: (() => void) | undefined;
+  const stopped = signal
+    ? new Promise<void>((resolve) => {
+        onAbort = () => resolve();
+        if (signal.aborted) resolve();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      })
+    : undefined;
+  const each = { ...resolved, signal, stopped };
   const startedAt = now();
   const [direct, pooled] = await Promise.all([
-    waitForOne(connectionString, startedAt, capMs, resolved),
-    pooledConnectionString
-      ? waitForOne(pooledConnectionString, startedAt, capMs, resolved)
-      : undefined,
+    waitForOne(connectionString, startedAt, capMs, each),
+    pooledConnectionString ? waitForOne(pooledConnectionString, startedAt, capMs, each) : undefined,
   ]);
+  // A signal that outlives this wait must not keep a listener for it.
+  if (onAbort) signal?.removeEventListener("abort", onAbort);
   return {
     direct,
     ...(pooled ? { pooled } : {}),

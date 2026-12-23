@@ -40,6 +40,7 @@ export type CliWarningCode =
   | "browser_open_failed"
   | "database_not_ready"
   | "database_unreachable"
+  | "database_wait_interrupted"
   | "status_check_failed";
 
 /**
@@ -164,9 +165,9 @@ function formatWaitCap(capMs: number): string {
 
 /**
  * The wait for the new database ended without an answered query. The
- * database exists, so the command still exits with 0 and says what to do
- * instead of creating another one. The text names a host and an error code
- * at most, never a connection string.
+ * database exists, so the command says what to do instead of creating
+ * another one, and still exits with 0 unless a signal stopped the wait. The
+ * text names a host and an error code at most, never a connection string.
  * @param wait - How the wait ended
  * @param hosts - `host:port` of the direct and the pooled connection string
  * @returns One warning, or none when every connection string answered
@@ -181,6 +182,15 @@ export function readinessWarning(
   // Only say the direct connection string answered when it was checked and did.
   const directAnswered = wait.direct.outcome === "ready";
 
+  // Said first: it is why the command returned, whatever else was found.
+  if (wait.direct.outcome === "interrupted" || wait.pooled?.outcome === "interrupted") {
+    return {
+      code: "database_wait_interrupted",
+      message: directAnswered
+        ? "The wait was stopped before the pooled connection string accepted a connection; the direct one did. Retry it in a few seconds, or use the direct connection string until then."
+        : "The wait was stopped before the database accepted a connection. It was created and may need a few more seconds: retry the connection instead of creating another database.",
+    };
+  }
   if (wait.direct.outcome === "timeout") {
     return {
       code: "database_not_ready",

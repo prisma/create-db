@@ -69,6 +69,11 @@ export const WAITING_MESSAGE = "Waiting for the database to accept connections..
  * so the spinner doesn't add cursor escapes to an unstyled result.
  * `waiting` changes the spinner's text once the database exists; the static
  * steps print nothing for it, so their output stays the same.
+ *
+ * The spinner reads the keyboard itself while it runs, and on Ctrl+C it ends
+ * the process at once. That is fine while nothing exists yet. `waiting` gives
+ * Ctrl+C back to the terminal, where it becomes SIGINT, so a command that is
+ * stopped during the wait still prints the database it created.
  * @returns An object with start, waiting, success, and error methods
  */
 export function createSpinner() {
@@ -85,7 +90,10 @@ export function createSpinner() {
   const s = clackSpinner();
   return {
     start: (region: string) => s.start(`Creating database in ${pc.cyan(region)}...`),
-    waiting: () => s.message(WAITING_MESSAGE),
+    waiting: () => {
+      s.message(WAITING_MESSAGE);
+      if (process.stdin.isTTY) process.stdin.setRawMode?.(false);
+    },
     success: () => s.stop(pc.green("Database created successfully!")),
     error: (message: string) => s.stop(pc.red(`Error: ${message}`)),
   };

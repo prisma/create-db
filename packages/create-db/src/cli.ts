@@ -122,7 +122,10 @@ const waitHelp =
   "Waiting for the database:\n" +
   "  The command returns once the database accepts a connection, after 30 s at most.\n" +
   "  If it has not by then, the result is still printed, with a warning on stderr\n" +
-  "  and \"ready\": false in --json. Skip the wait with --no-wait or CREATE_DB_WAIT_MS=0.";
+  "  and \"ready\": false in --json. Skip the wait with --no-wait or CREATE_DB_WAIT_MS=0.\n" +
+  "  CREATE_DB_WAIT_MS=<milliseconds> sets another limit, 300000 (5 minutes) at most.\n" +
+  "  Ctrl+C or SIGTERM during the wait prints the result first, with a warning,\n" +
+  "  then exits with 130 or 143.";
 const agentHelp =
   "For agents: use --json. Give the user claimUrl and the exact deletionDate.\n" +
   "Create one database per task. Pass --user-agent <agent>/<version>.";

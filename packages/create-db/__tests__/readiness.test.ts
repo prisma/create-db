@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getEventListeners } from "node:events";
 import net, { type AddressInfo } from "node:net";
 
 import {
   DEFAULT_WAIT_CAP_MS,
+  MAX_WAIT_CAP_MS,
   connectionHost,
   probeConnection,
   waitUntilReady,
@@ -97,6 +99,50 @@ describe("probeConnection", () => {
     expect(performance.now() - started).toBeLessThan(1000);
     // The attempt's socket is closed when it gives up.
     await settled(server);
+  });
+
+  it("ends at once and closes its connection when the signal aborts", async () => {
+    server = await startFakePostgres({ behavior: () => "hang" });
+    const controller = new AbortController();
+    const started = performance.now();
+
+    const probing = probeConnection(server.url({ sslmode: "disable" }), {
+      timeoutMs: 10_000,
+      signal: controller.signal,
+    });
+    await vi.waitFor(() => expect(server!.connections).toBe(1));
+    controller.abort();
+
+    expect(await probing).toEqual({ ok: false, reason: "not_ready", code: "aborted" });
+    expect(performance.now() - started).toBeLessThan(2000);
+    await settled(server);
+    // Nothing of the attempt stays on a signal that lives on.
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+  });
+
+  it("opens no connection when the signal has already aborted", async () => {
+    server = await startFakePostgres();
+
+    const result = await probeConnection(server.url({ sslmode: "disable" }), {
+      timeoutMs: 2000,
+      signal: AbortSignal.abort(),
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_ready", code: "aborted" });
+    expect(server.connections).toBe(0);
+  });
+
+  it("leaves no listener on the signal after an attempt that ended by itself", async () => {
+    server = await startFakePostgres();
+    const controller = new AbortController();
+
+    const result = await probeConnection(server.url({ sslmode: "disable" }), {
+      timeoutMs: 2000,
+      signal: controller.signal,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   });
 
   it("is not ready when the server closes the connection", async () => {
@@ -434,5 +480,158 @@ describe("waitUntilReady", () => {
 
     expect(probe).not.toHaveBeenCalled();
     expect(result.direct).toEqual({ outcome: "timeout", ms: 0, attempts: 0 });
+  });
+
+  it("treats a limit above 5 minutes as 5 minutes", async () => {
+    const { probe, calls } = scripted({});
+
+    const waiting = waitUntilReady(DIRECT, undefined, { probe, capMs: 999_999_999 });
+    await vi.advanceTimersByTimeAsync(400_000);
+    const result = await waiting;
+
+    expect(MAX_WAIT_CAP_MS).toBe(300_000);
+    expect(result.capMs).toBe(300_000);
+    expect(result.direct).toMatchObject({ outcome: "timeout", ms: 300_000 });
+    expect(calls.at(-1)!.at).toBeLessThan(300_000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps a limit of exactly 5 minutes", async () => {
+    const { probe } = scripted({ [DIRECT]: [{ ok: true }] });
+
+    expect((await waitUntilReady(DIRECT, undefined, { probe, capMs: 300_000 })).capMs).toBe(300_000);
+  });
+
+  describe("when the signal aborts", () => {
+    it("stops between two attempts, at once, and leaves no timer", async () => {
+      const { probe, calls } = scripted({});
+      const controller = new AbortController();
+
+      const waiting = waitUntilReady(DIRECT, undefined, { probe, signal: controller.signal });
+      // Attempts at 0, 250 and 750 ms; the next one would come at 1750 ms.
+      await vi.advanceTimersByTimeAsync(1000);
+      controller.abort();
+      const result = await waiting;
+
+      expect(result).toEqual({
+        direct: { outcome: "interrupted", ms: 1000, attempts: 3, lastFailure: "server_error" },
+        waitMs: 1000,
+        capMs: DEFAULT_WAIT_CAP_MS,
+      });
+      expect(calls).toHaveLength(3);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toHaveLength(3);
+    });
+
+    it("stops during an attempt, even one that ignores the signal", async () => {
+      const probe = vi.fn(() => new Promise<ProbeResult>(() => {}));
+      const controller = new AbortController();
+
+      const waiting = waitUntilReady(DIRECT, POOLED, { probe, signal: controller.signal });
+      await vi.advanceTimersByTimeAsync(400);
+      controller.abort();
+      const result = await waiting;
+
+      // The attempt that was cut off is counted, and is not a failure.
+      expect(result).toEqual({
+        direct: { outcome: "interrupted", ms: 400, attempts: 1 },
+        pooled: { outcome: "interrupted", ms: 400, attempts: 1 },
+        waitMs: 400,
+        capMs: DEFAULT_WAIT_CAP_MS,
+      });
+    });
+
+    it("passes the signal to each attempt and each pause, so they can end with it", async () => {
+      const controller = new AbortController();
+      const probe = vi.fn(async (): Promise<ProbeResult> => NOT_READY);
+      const sleep = vi.fn((_ms: number, signal?: AbortSignal) => {
+        return new Promise<void>((resolve) => signal!.addEventListener("abort", () => resolve()));
+      });
+
+      const waiting = waitUntilReady(DIRECT, undefined, { probe, sleep, signal: controller.signal });
+      await vi.advanceTimersByTimeAsync(0);
+      controller.abort();
+
+      expect((await waiting).direct.outcome).toBe("interrupted");
+      expect(probe).toHaveBeenCalledExactlyOnceWith(DIRECT, 5000, controller.signal);
+      expect(sleep).toHaveBeenCalledExactlyOnceWith(250, controller.signal);
+    });
+
+    it("tries nothing when the signal has already aborted", async () => {
+      const { probe } = scripted({ [DIRECT]: [{ ok: true }] });
+
+      const result = await waitUntilReady(DIRECT, POOLED, { probe, signal: AbortSignal.abort() });
+
+      expect(probe).not.toHaveBeenCalled();
+      expect(result.direct).toEqual({ outcome: "interrupted", ms: 0, attempts: 0 });
+      expect(result.pooled).toEqual({ outcome: "interrupted", ms: 0, attempts: 0 });
+    });
+
+    it("keeps a connection string that had already answered as ready", async () => {
+      const { probe } = scripted({ [DIRECT]: [NOT_READY, { ok: true }] });
+      const controller = new AbortController();
+
+      const waiting = waitUntilReady(DIRECT, POOLED, { probe, signal: controller.signal });
+      await vi.advanceTimersByTimeAsync(2000);
+      controller.abort();
+      const result = await waiting;
+
+      expect(result.direct).toEqual({
+        outcome: "ready",
+        ms: 250,
+        attempts: 2,
+        lastFailure: "server_error",
+      });
+      expect(result.pooled).toMatchObject({ outcome: "interrupted", ms: 2000 });
+      expect(result.waitMs).toBe(2000);
+    });
+
+    it("changes nothing when it aborts after the wait has ended", async () => {
+      const { probe } = scripted({ [DIRECT]: [{ ok: true }] });
+      const controller = new AbortController();
+
+      const result = await waitUntilReady(DIRECT, undefined, { probe, signal: controller.signal });
+      // Nothing of the wait stays on a signal that lives on.
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+      controller.abort();
+
+      expect(result.direct).toEqual({ outcome: "ready", ms: 0, attempts: 1 });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("calls an attempt and a pause as before when there is no signal", async () => {
+      const probe = vi.fn(async (): Promise<ProbeResult> => ({ ok: true }));
+      const sleep = vi.fn(async () => {});
+      probe.mockResolvedValueOnce(NOT_READY);
+
+      await waitUntilReady(DIRECT, undefined, { probe, sleep });
+
+      expect(probe).toHaveBeenNthCalledWith(1, DIRECT, 5000);
+      expect(sleep).toHaveBeenCalledExactlyOnceWith(250);
+    });
+  });
+
+  it("stops a real attempt and closes its connection when the signal aborts", async () => {
+    vi.useRealTimers();
+    const server = await startFakePostgres({ behavior: () => "hang" });
+    const controller = new AbortController();
+    try {
+      const started = performance.now();
+      const waiting = waitUntilReady(server.url({ sslmode: "disable" }), undefined, {
+        signal: controller.signal,
+      });
+      await vi.waitFor(() => expect(server.connections).toBe(1));
+      controller.abort();
+      const result = await waiting;
+
+      expect(result.direct).toMatchObject({ outcome: "interrupted", attempts: 1 });
+      expect(result.direct).not.toHaveProperty("lastFailure");
+      expect(performance.now() - started).toBeLessThan(2000);
+      await settled(server);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
   });
 });

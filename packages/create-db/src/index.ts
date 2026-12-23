@@ -112,7 +112,8 @@ export function createDbCli() {
  * // Resolves once the database accepts a connection, or after 30 s at the latest.
  * // `result.ready` (and `result.pooledReady`) says which: `true`, or `false` when it had
  * // not answered by then. It is absent when the check could not be made.
- * // Pass `wait: false` to skip the wait.
+ * // Pass `wait: false` to skip the wait, or `signal` (an AbortSignal) to stop it early:
+ * // the result is then returned at once, with `ready: false` if it had not answered.
  * const result = await create({ region: "us-east-1" });
  * if (result.success) {
  *   // Keep the connection private. Share the claim details only with the owner.
@@ -143,7 +144,7 @@ export async function create(
     "programmatic",
     ttlMs ?? undefined,
     undefined,
-    { wait: options?.wait }
+    { wait: options?.wait, ...(options?.signal ? { signal: options.signal } : {}) }
   );
 }
 

@@ -26,6 +26,7 @@ import {
   readinessWarning,
   type CliWarning,
 } from "../errors.js";
+import { createWaitInterrupt } from "../interrupt.js";
 import {
   exitWhenFlushed,
   flushOutput,
@@ -133,7 +134,8 @@ async function applyCopyAndOpen(
 /**
  * What to say when the wait for the new database ended without an answer.
  * It is printed on stderr in every mode and listed in the `--json` result.
- * The command still exits with 0: the database exists.
+ * The command still exits with 0, as the database exists, unless a signal
+ * stopped the wait.
  */
 function waitWarnings(result: DatabaseResult, wait: WaitResult | undefined): CliWarning[] {
   if (!wait) return [];
@@ -144,6 +146,17 @@ function waitWarnings(result: DatabaseResult, wait: WaitResult | undefined): Cli
       : undefined,
   });
   return warning ? [warning] : [];
+}
+
+/**
+ * End a command whose wait a signal stopped. The result is written by now:
+ * drain it first, give the events a moment, then exit with the signal's code.
+ * `--copy` and `--open` are not run after a signal.
+ */
+async function exitAfterInterrupt(code: number): Promise<never> {
+  await flushOutput();
+  await flushAnalytics();
+  return exitWhenFlushed(code);
 }
 
 export async function handleCreate(input: CreateFlagsInput): Promise<void> {
@@ -242,6 +255,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
     await ensureOnline({ json: input.json });
     let wait: WaitResult | undefined;
+    // SIGINT and SIGTERM stop the wait, not the process: see createWaitInterrupt.
+    const interrupt = createWaitInterrupt();
     const created = await createDatabase(
       region,
       userAgent,
@@ -249,9 +264,16 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       "cli",
       ttlMs,
       { "has-json-flag": input.json },
-      { wait: input.wait, onWaitEnd: (ended) => (wait = ended) }
-    );
-    await flushAnalytics();
+      {
+        wait: input.wait,
+        signal: interrupt.signal,
+        onWaitStart: interrupt.listen,
+        onWaitEnd: (ended) => (wait = ended),
+      }
+    ).finally(interrupt.release);
+    const stopCode = interrupt.exitCode();
+    // After a signal the result is printed first; the events follow it.
+    if (stopCode === undefined) await flushAnalytics();
 
     if (input.json) {
       if (!created.success) {
@@ -277,7 +299,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         for (const warning of notReady) printWarning(warning.message);
         // A failed --env write exits 1 before --copy and --open in every mode.
         const warnings =
-          writeResult && !writeResult.success
+          (writeResult && !writeResult.success) || stopCode !== undefined
             ? notReady
             : [...notReady, ...(await applyCopyAndOpen(input, result, "json"))];
         printJson(formatJsonResult(result, warnings, ttlMs));
@@ -301,7 +323,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         printError(keptPooledUrlNote(envPath!));
       }
       if (!result.connectionString) return exitWhenFlushed(1);
-      return flushOutput();
+      return stopCode === undefined ? flushOutput() : exitAfterInterrupt(stopCode);
     }
 
     if (!created.success) {
@@ -373,6 +395,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     }
 
     for (const warning of waitWarnings(result, wait)) printWarning(warning.message);
+    if (stopCode !== undefined) return exitAfterInterrupt(stopCode);
     await applyCopyAndOpen(input, result, mode);
 
     return flushOutput();
@@ -418,6 +441,15 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   spinner.start(region);
 
   let wait: WaitResult | undefined;
+  let announced = false;
+  const announceCreated = () => {
+    if (announced) return;
+    announced = true;
+    spinner.success();
+  };
+  // SIGINT and SIGTERM stop the wait, not the process: see createWaitInterrupt.
+  // The spinner is ended at the signal, before it prints its own cancel line.
+  const interrupt = createWaitInterrupt(announceCreated);
   const created = await createDatabase(
     region,
     userAgent,
@@ -427,10 +459,15 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     { "has-json-flag": input.json },
     {
       wait: input.wait,
-      onWaitStart: () => spinner.waiting(),
+      signal: interrupt.signal,
+      onWaitStart: () => {
+        interrupt.listen();
+        spinner.waiting();
+      },
       onWaitEnd: (ended) => (wait = ended),
     }
-  );
+  ).finally(interrupt.release);
+  const stopCode = interrupt.exitCode();
 
   if (!created.success) {
     spinner.error(created.message);
@@ -440,12 +477,13 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
   const result = withOutputMode(created, "default");
 
-  spinner.success();
+  announceCreated();
   printDatabaseResult(result, ttlMs);
 
   for (const warning of waitWarnings(result, wait)) printWarning(warning.message);
-  await applyCopyAndOpen(input, result, "default");
+  if (stopCode === undefined) await applyCopyAndOpen(input, result, "default");
 
   showOutro();
+  if (stopCode !== undefined) return exitAfterInterrupt(stopCode);
   await flushAnalytics();
 }

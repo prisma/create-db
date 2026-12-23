@@ -41,6 +41,7 @@ To keep the database, open the link and claim it with a free Prisma account befo
 - Give the user the full `claimUrl` and exact UTC `deletionDate` in your private final reply. Keep the connection string out of chat and logs.
 - Create one database per task and reuse it; don't run the command again to retry a later step.
 - The command returns once the database accepts a connection, so you can connect right away. Check the field for the connection string you use: `ready` for `connectionString`, `pooledReady` for `pooledConnectionString`. If it is `false`, the database exists but that connection string did not answer in time: try the connection again after a few seconds, and don't create another database. See [Waiting for the database](#waiting-for-the-database).
+- If a time limit stops the command during the wait (SIGTERM or SIGINT), the complete result is still on stdout and in the env file, and the exit code is 143 or 130. Use that result; don't run the command again.
 - `--env .env` writes `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT`, the UTC deletion time. If `connectionString` is null, the CLI still writes `CLAIM_URL` and `DATABASE_EXPIRES_AT` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
 - `connectionString` (and `DATABASE_URL`) is a Postgres connection string, `postgresql://…`, for Prisma ORM, `psql` or any Postgres driver: the direct endpoint, or the pooled one if the service returns no direct endpoint.
 - `pooledConnectionString` (and `DATABASE_URL_POOLED`) is the pooled connection string. Use it in the app at runtime, and `connectionString` for migrations and Prisma Studio. See [Pooled and direct connection strings](#pooled-and-direct-connection-strings).
@@ -93,7 +94,8 @@ A new database turns connections away for its first seconds: the create service 
 - The wait ends when both the direct and the pooled connection string have answered, or after 30 seconds. In 8 creates measured on 2026-12-23, the direct connection string answered within 3.4 seconds. The pooled one did too in 5 of them and took about 16 to 17 seconds in the other 3, so expect a create to take about 2 to 3 seconds longer than without the wait, and sometimes about 17.
 - The wait never fails the command. If the database has not answered after 30 seconds, the result is printed as usual and the exit code is 0. One line on stderr says so, and the JSON output has a `database_not_ready` entry in `warnings` and `false` in the field of the connection string that did not answer: `ready` for `connectionString`, `pooledReady` for `pooledConnectionString`. A direct connection string that answered keeps `"ready": true` when only the pooled one did not. The database exists: try the connection again after a few seconds instead of creating another one.
 - If this machine cannot reach the database host at all, for example because the network blocks port 5432, the wait stops after two attempts. The warning is then `database_unreachable` and names the host and the error code.
-- `--no-wait` skips the wait: the command returns as soon as the database is created, and the output has no `ready` field. `CREATE_DB_WAIT_MS=0` in the environment does the same, for a setup where you can't change the flags. Any other whole number of milliseconds replaces the 30-second limit.
+- Stopping the command during the wait does not lose the database. On Ctrl+C (SIGINT) or SIGTERM, for example when a tool's time limit ends the command, the wait stops at once and the result is printed, and the env file written, as usual. The warning is `database_wait_interrupted`, and `ready` or `pooledReady` is `false` for a connection string that had not answered yet. The command then exits with code 130 for SIGINT or 143 for SIGTERM, the codes a shell reports for a command ended by that signal. `--copy` and `--open` are not run. Before the create request has answered, a signal ends the command as before, with no output.
+- `--no-wait` skips the wait: the command returns as soon as the database is created, and the output has no `ready` field. `CREATE_DB_WAIT_MS=0` in the environment does the same, for a setup where you can't change the flags. Any other whole number of milliseconds replaces the 30-second limit, up to 300000 (5 minutes): a larger value is treated as 300000.
 - In a terminal the spinner shows "Waiting for the database to accept connections..." during the wait. The plain, `--quiet` and `--env` output on stdout is the same with and without the wait.
 
 The check uses the same host, port, TLS and login as your app will, with Node's built-in modules and no database driver.
@@ -206,7 +208,7 @@ When using `--json` with `create`, the output includes:
 
 `pooledConnectionString` is the pooled connection string, for the app at runtime; `connectionString` is then the direct one, for migrations and Prisma Studio. When the service returns no pooled endpoint next to the direct one, the object has no `pooledConnectionString` key and `nextStep` has no sentence about it.
 
-`ready` says whether `connectionString` accepted a connection and answered a query before the command returned, and `pooledReady` says the same for `pooledConnectionString`. `true` means you can connect now. `false` means it had not answered when the wait ended; the object then also has a warning (see below). `pooledReady` is there only next to a `pooledConnectionString`. With `--no-wait` the object has neither key and is the same as before the wait existed. See [Waiting for the database](#waiting-for-the-database).
+`ready` says whether `connectionString` accepted a connection and answered a query before the command returned, and `pooledReady` says the same for `pooledConnectionString`. `true` means you can connect now. `false` means it had not answered when the wait ended, at its limit or because the command was stopped; the object then also has a warning (see below). `pooledReady` is there only next to a `pooledConnectionString`. With `--no-wait` the object has neither key and is the same as before the wait existed. See [Waiting for the database](#waiting-for-the-database).
 
 `deletionDate` is ISO 8601 UTC to the second: the time the service has scheduled the deletion for. An older service returns none, and the CLI then counts the lifetime from its own clock.
 
@@ -252,6 +254,7 @@ The same `warnings` list says when the database did not answer within the wait. 
 |--------|------|------------|
 | `database_not_ready` | A connection string did not answer within the wait. The message says whether it is the database or only the pooled connection string. | Try the connection again after a few seconds. Don't create another database. |
 | `database_unreachable` | This machine could not open a connection to the database host. The message names the host and the error code. | Check that the network allows outgoing connections to port 5432, or connect from one that does. |
+| `database_wait_interrupted` | The command was stopped during the wait, with Ctrl+C (SIGINT) or SIGTERM, before a connection string had answered. The result is complete; the exit code is 130 or 143, not 0. | Use the result. Try the connection again after a few seconds. Don't create another database. |
 
 When using `--json` with `regions`, the output is an array of region objects:
 
@@ -353,6 +356,15 @@ const { connectionString, pooledConnectionString, claimUrl, deletionDate } = res
 const result = await create({ region: "us-east-1", wait: false });
 ```
 
+To stop a wait that has started, pass an `AbortSignal`. When it aborts, `create()` resolves at once with the database it created, and `ready` (and `pooledReady`) is `false` for a connection string that had not answered yet. The signal stops only the wait: the create request is never cancelled, so a database is never created without being returned. `create()` itself listens for no process signal, so this is how an app stops the wait on its own shutdown:
+
+```typescript
+const controller = new AbortController();
+process.once("SIGTERM", () => controller.abort());
+
+const result = await create({ region: "us-east-1", signal: controller.signal });
+```
+
 Handle errors privately. Keep raw service responses out of logs.
 
 Give the database owner the `claimUrl` and `deletionDate` privately. Pass `pooledConnectionString` to your app's database client and use `connectionString`, the direct one, for migrations and Prisma Studio, without logging either. `pooledConnectionString` is undefined when the service returns no pooled endpoint; use `connectionString` then. If `connectionString` is null, the owner can claim the database and get credentials from Prisma Console.
@@ -365,6 +377,7 @@ Give the database owner the `claimUrl` and `deletionDate` privately. Pass `poole
 | `userAgent` | `string` | Custom user agent string for tracking (optional) |
 | `ttl` | `string` | TTL string (`30m`, `1h` ... `72h`) |
 | `wait` | `boolean` | Wait until the database accepts a connection before resolving, for at most 30 seconds (optional, defaults to `true`) |
+| `signal` | `AbortSignal` | Stops the wait when it aborts; the database is still returned, with `ready: false` if it had not answered (optional) |
 
 ### `regions()`
 
@@ -416,7 +429,7 @@ interface DatabaseResult {
   success: true;
   connectionString: string | null; // direct (migrations, Prisma Studio); pooled if no direct endpoint is returned
   pooledConnectionString?: string; // pooled: the app at runtime
-  ready?: boolean; // connectionString answered a query before create() resolved; absent with wait: false
+  ready?: boolean; // connectionString answered a query before create() resolved; false at the limit or when signal stopped the wait; absent with wait: false
   pooledReady?: boolean; // the same for pooledConnectionString
   claimUrl: string;
   deletionDate: string; // ISO 8601 UTC, e.g. "2026-10-30T12:48:58Z"

@@ -128,6 +128,18 @@ describe("create with the wait", () => {
     expect(waitUntilReady).toHaveBeenCalledExactlyOnceWith(DIRECT, POOLED, { capMs: 1500 });
   });
 
+  it("passes the signal on, next to the limit", async () => {
+    mockCreateService();
+    const waitUntilReady = vi.fn(async () => READY);
+    const { signal } = new AbortController();
+
+    await create({ wait: true, signal, waitUntilReady });
+    await create({ wait: true, signal, waitCapMs: 1500, waitUntilReady });
+
+    expect(waitUntilReady).toHaveBeenNthCalledWith(1, DIRECT, POOLED, { signal });
+    expect(waitUntilReady).toHaveBeenNthCalledWith(2, DIRECT, POOLED, { capMs: 1500, signal });
+  });
+
   it("leaves pooledReady out without a pooled connection string", async () => {
     mockCreateService({ direct: { connectionString: DIRECT } });
     const waitUntilReady = vi.fn(async () => ({ ...READY, pooled: undefined }));
@@ -143,6 +155,10 @@ describe("create with the wait", () => {
     ["timeout", "timeout", false, false],
     ["ready", "timeout", true, false],
     ["unreachable", "unreachable", false, false],
+    // Stopped by the caller: like the limit, what had not answered is false.
+    ["interrupted", "interrupted", false, false],
+    ["ready", "interrupted", true, false],
+    ["interrupted", "ready", false, true],
   ] as const)(
     "still succeeds when the wait ends with %s / %s",
     async (direct, pooled, ready, pooledReady) => {
@@ -320,6 +336,53 @@ describe("create with the wait", () => {
       });
     });
 
+    it("records a wait that the caller stopped as interrupted", async () => {
+      const { events } = mockCreateService();
+
+      const result = await create({
+        wait: true,
+        signal: AbortSignal.abort(),
+        waitUntilReady: async () => ({
+          direct: { outcome: "ready", ms: 2000, attempts: 3, lastFailure: "server_error" },
+          pooled: { outcome: "interrupted", ms: 4200, attempts: 5, lastFailure: "timeout" },
+          waitMs: 4200,
+          capMs: 30_000,
+        }),
+      });
+
+      expect(result).toMatchObject({ success: true, ready: true, pooledReady: false });
+      expect(events().map((event) => event.eventName)).toEqual([
+        "create_db:database_created",
+        "create_db:database_wait_finished",
+      ]);
+      expect(events()[1]!.properties).toMatchObject({
+        "wait-ms": 4200,
+        "wait-outcome": "interrupted",
+        "direct-wait-outcome": "ready",
+        "pooled-wait-outcome": "interrupted",
+        "pooled-wait-attempts": 5,
+      });
+    });
+
+    it("records interrupted as the wait's outcome when the direct string had not answered", async () => {
+      const { events } = mockCreateService({ direct: { connectionString: DIRECT } });
+
+      await create({
+        wait: true,
+        waitUntilReady: async () => ({
+          direct: { outcome: "interrupted", ms: 900, attempts: 3, lastFailure: "server_error" },
+          waitMs: 900,
+          capMs: 30_000,
+        }),
+      });
+
+      expect(events()[1]!.properties).toMatchObject({
+        "wait-outcome": "interrupted",
+        "direct-wait-outcome": "interrupted",
+        "direct-wait-ms": 900,
+      });
+    });
+
     it("never sends a connection string, a host, a user or a password", async () => {
       const { fetchMock } = mockCreateService();
 
@@ -353,7 +416,10 @@ describe("create() from the package", () => {
     server = undefined;
   });
 
-  async function createWith(options: { wait?: boolean } | undefined, env?: string) {
+  async function createWith(
+    options: { wait?: boolean; signal?: AbortSignal } | undefined,
+    env?: string
+  ) {
     // Twice "starting", as a new database answers, then ready.
     server = await startFakePostgres({ behavior: (n) => (n <= 2 ? "starting" : "ready") });
     mockCreateService({ direct: { connectionString: server.url({ sslmode: "disable" }) } });
@@ -397,6 +463,49 @@ describe("create() from the package", () => {
     expect(result).toMatchObject({ success: true, ready: false });
     expect(performance.now() - started).toBeLessThan(2000);
   });
+
+  it("stops the wait when the signal aborts and returns the database, with ready: false", async () => {
+    server = await startFakePostgres({ behavior: () => "hang" });
+    const connectionString = server.url({ sslmode: "disable" });
+    const { events } = mockCreateService({ direct: { connectionString } });
+    vi.stubEnv("CREATE_DB_WAIT_MS", undefined);
+    const { create: createFromPackage } = await import("../src/index.js");
+    const controller = new AbortController();
+    const signalListeners = () =>
+      process.listenerCount("SIGINT") + process.listenerCount("SIGTERM");
+    const listenersBefore = signalListeners();
+    const started = performance.now();
+
+    const creating = createFromPackage({ signal: controller.signal });
+    await vi.waitFor(() => expect(server!.connections).toBe(1));
+    // create() listens for no process signal: stopping it is the caller's call.
+    expect(signalListeners()).toBe(listenersBefore);
+    controller.abort();
+    const result = await creating;
+
+    expect(result).toMatchObject({ success: true, connectionString, ready: false });
+    // Far below the 30 s the wait would have taken.
+    expect(performance.now() - started).toBeLessThan(2000);
+    await vi.waitFor(() => expect(server!.openSockets()).toBe(0));
+    expect(events().at(-1)).toMatchObject({
+      eventName: "create_db:database_wait_finished",
+      properties: { "wait-outcome": "interrupted", "direct-wait-attempts": 1 },
+    });
+  });
+
+  it("still creates the database when the signal has already aborted: only the wait is stopped", async () => {
+    const result = await createWith({ signal: AbortSignal.abort() });
+
+    expect(result).toMatchObject({ success: true, ready: false });
+    expect(server!.connections).toBe(0);
+  });
+
+  it("waits as usual with a signal that never aborts", async () => {
+    const result = await createWith({ signal: new AbortController().signal });
+
+    expect(result).toMatchObject({ success: true, ready: true });
+    expect(server).toMatchObject({ connections: 3, queries: 1 });
+  });
 });
 
 describe("waitCapFromEnv", () => {
@@ -404,9 +513,17 @@ describe("waitCapFromEnv", () => {
     ["0", 0],
     ["1500", 1500],
     [" 30000 ", 30_000],
+    ["300000", 300_000],
   ])("reads %j", (value, expected) => {
     expect(waitCapFromEnv({ CREATE_DB_WAIT_MS: value })).toBe(expected);
   });
+
+  it.each(["300001", "3600000", "999999999"])(
+    "treats %j, more than 5 minutes, as 300000",
+    (value) => {
+      expect(waitCapFromEnv({ CREATE_DB_WAIT_MS: value })).toBe(300_000);
+    }
+  );
 
   it.each([undefined, "", "soon", "-1", "1.5", "10s", "1e3", "12345678901"])(
     "ignores %j",
@@ -478,6 +595,36 @@ describe("readinessWarning", () => {
     });
   });
 
+  it("says that the wait was stopped, and still not to create another database", () => {
+    const stopped = {
+      code: "database_wait_interrupted",
+      message:
+        "The wait was stopped before the database accepted a connection. It was created and may need a few more seconds: retry the connection instead of creating another database.",
+    };
+    expect(readinessWarning(wait(target("interrupted")), hosts)).toEqual(stopped);
+    expect(
+      readinessWarning(wait(target("interrupted", "server_error"), target("interrupted")), hosts)
+    ).toEqual(stopped);
+    expect(readinessWarning(wait(target("interrupted"), target("ready")), hosts)).toEqual(stopped);
+  });
+
+  it("says that only the pooled connection string had not answered when the wait was stopped", () => {
+    expect(readinessWarning(wait(target("ready"), target("interrupted", "timeout")), hosts)).toEqual({
+      code: "database_wait_interrupted",
+      message:
+        "The wait was stopped before the pooled connection string accepted a connection; the direct one did. Retry it in a few seconds, or use the direct connection string until then.",
+    });
+  });
+
+  it("says the wait was stopped rather than what else it found", () => {
+    const warning = readinessWarning(
+      wait(target("unreachable", "ECONNREFUSED"), target("interrupted")),
+      hosts
+    );
+    expect(warning?.code).toBe("database_wait_interrupted");
+    expect(warning?.message).not.toMatch(/direct one did/);
+  });
+
   it("does not say the direct connection string answered when it was not checked", () => {
     const notReady = readinessWarning(
       wait(target("unsupported", "not_postgres_url"), target("timeout", "timeout")),
@@ -502,6 +649,8 @@ describe("readinessWarning", () => {
       wait(target("unreachable", "ECONNREFUSED")),
       wait(target("ready"), target("timeout")),
       wait(target("ready"), target("unreachable", "ENOTFOUND")),
+      wait(target("interrupted"), target("interrupted")),
+      wait(target("ready"), target("interrupted")),
     ]) {
       expect(readinessWarning(result, hosts)!.message).not.toContain("\n");
     }

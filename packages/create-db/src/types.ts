@@ -47,9 +47,9 @@ export interface DatabaseResult {
   pooledConnectionString?: string;
   /**
    * Whether `connectionString` accepted a connection and answered a query
-   * before the result was returned. `false`: it did not within the wait, so
-   * try again in a few seconds. Absent when the wait was skipped or the check
-   * could not be made.
+   * before the result was returned. `false`: it did not within the wait, or
+   * the wait was stopped before it did, so try again in a few seconds. Absent
+   * when the wait was skipped or the check could not be made.
    */
   ready?: boolean;
   /** The same for `pooledConnectionString`. Absent without one. */
@@ -179,4 +179,11 @@ export interface ProgrammaticCreateOptions {
    * soon as the database is created, without `ready`.
    */
   wait?: boolean;
+  /**
+   * Stops the wait when it aborts: `create()` then resolves at once with the
+   * database it created, and `ready` (and `pooledReady`) is `false` for a
+   * connection string that had not answered yet. It never cancels the create
+   * request itself, so a database is never created without being returned.
+   */
+  signal?: AbortSignal;
 }

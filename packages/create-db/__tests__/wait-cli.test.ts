@@ -1,5 +1,6 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execa } from "execa";
+import { spawnSync } from "child_process";
 import fs from "fs";
 import http from "http";
 import net, { type AddressInfo } from "net";
@@ -36,6 +37,9 @@ let pooledBehavior: (connection: number) => FakeBehavior;
 /** Sent as the direct connection string instead of the stand-in database's. */
 let directOverride: string | undefined;
 let withPooled = false;
+/** Leave the create request without an answer, as while the database is being created. */
+let holdCreate = false;
+let createRequests = 0;
 
 beforeAll(async () => {
   service = http.createServer((req, res) => {
@@ -55,6 +59,8 @@ beforeAll(async () => {
         return json(202, { status: "queued" });
       }
       if (req.url === "/create" && req.method === "POST") {
+        createRequests += 1;
+        if (holdCreate) return;
         return json(201, {
           data: {
             id: PROJECT_ID,
@@ -86,6 +92,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  service.closeAllConnections();
   await new Promise<void>((resolve) => service.close(() => resolve()));
 });
 
@@ -95,6 +102,8 @@ beforeEach(async () => {
   pooledBehavior = () => "ready";
   directOverride = undefined;
   withPooled = false;
+  holdCreate = false;
+  createRequests = 0;
   direct = await startFakePostgres({ behavior: (n) => directBehavior(n) });
   pooled = await startFakePostgres({
     password: "not-a-real-pooled-secret",
@@ -473,16 +482,556 @@ describe("create when the database does not answer in time", () => {
   });
 });
 
+describe.skipIf(process.platform === "win32")("create stopped by a signal during the wait", () => {
+  const STOPPED =
+    "The wait was stopped before the database accepted a connection. It was created and may need a few more seconds: retry the connection instead of creating another database.";
+  const STOPPED_POOLED =
+    "The wait was stopped before the pooled connection string accepted a connection; the direct one did. Retry it in a few seconds, or use the direct connection string until then.";
+  const SIGNALS = [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const;
+  type Signal = (typeof SIGNALS)[number][0];
+
+  const until = (condition: () => boolean) =>
+    vi.waitFor(() => expect(condition()).toBe(true), { timeout: 10_000, interval: 10 });
+
+  /**
+   * Run the CLI against a database that never answers, send the signals once
+   * the wait has opened its first connection, and time the exit from there.
+   * The limit stays at its 30 s default, so a run that ends sooner was stopped.
+   */
+  async function stopDuringWait(
+    args: string[],
+    signals: Signal[],
+    env: Record<string, string> = {},
+    waiting: () => boolean = () => direct.connections >= 1
+  ) {
+    const child = runCli(args, env);
+    await until(waiting);
+    const sentAt = performance.now();
+    for (const signal of signals) child.kill(signal);
+    const result = await child;
+    return { result, ms: performance.now() - sentAt };
+  }
+
+  /** Clipboard and browser helpers that leave a file behind when they run. */
+  function helperEnv() {
+    const bin = path.join(workDir, "bin");
+    fs.mkdirSync(bin, { recursive: true });
+    const write = (name: string, mark: string) =>
+      fs.writeFileSync(
+        path.join(bin, name),
+        `#!/bin/sh\ncat > /dev/null\ntouch "${path.join(workDir, mark)}"\n`,
+        { mode: 0o755 }
+      );
+    for (const name of ["wl-copy", "xclip", "xsel", "pbcopy"]) write(name, "copied");
+    for (const name of ["xdg-open", "open"]) write(name, "opened");
+    return { PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` };
+  }
+  const helperRan = (mark: "copied" | "opened") => fs.existsSync(path.join(workDir, mark));
+
+  /** Record how many SIGINT and SIGTERM listeners the CLI had, at most and when it exited. */
+  function listenerLogEnv() {
+    const shim = path.join(workDir, "listeners.cjs");
+    const log = path.join(workDir, "listeners.json");
+    fs.writeFileSync(
+      shim,
+      `
+      const count = () => process.listenerCount("SIGINT") + process.listenerCount("SIGTERM");
+      let most = 0;
+      setInterval(() => (most = Math.max(most, count())), 5).unref();
+      process.on("exit", () =>
+        require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ most, atExit: count() }))
+      );
+    `
+    );
+    return {
+      env: { NODE_OPTIONS: `--require="${shim}"` },
+      read: () => JSON.parse(fs.readFileSync(log, "utf8")) as { most: number; atExit: number },
+    };
+  }
+
+  beforeEach(() => {
+    directBehavior = () => "hang";
+  });
+
+  it.each(SIGNALS)(
+    "%s: prints the complete --json result, with ready: false and a warning, then exits with %i",
+    async (signal, code) => {
+      const { result, ms } = await stopDuringWait(["--json"], [signal]);
+
+      expect(result.exitCode).toBe(code);
+      expect(result.signal).toBeUndefined();
+      expect(ms).toBeLessThan(2000);
+      // One JSON object and nothing else on stdout.
+      const output = JSON.parse(result.stdout);
+      expect(output).toMatchObject({
+        success: true,
+        connectionString: direct.url({ sslmode: "disable" }),
+        ready: false,
+        claimUrl: expect.stringContaining(PROJECT_ID),
+        deletionDate: DELETION_DATE,
+        projectId: PROJECT_ID,
+        warnings: [{ code: "database_wait_interrupted", message: STOPPED }],
+      });
+      expect(Object.keys(output)).toEqual([
+        "success",
+        "connectionString",
+        "ready",
+        "claimUrl",
+        "deletionDate",
+        "region",
+        "name",
+        "projectId",
+        "warnings",
+        "agentGuidance",
+        "userMessage",
+        "nextStep",
+        "finalStep",
+      ]);
+      expect(result.stderr).toBe(`Warning: ${STOPPED}`);
+      expect(direct.queries).toBe(0);
+      expect(waitEvent()?.properties).toMatchObject({
+        "project-id": PROJECT_ID,
+        "wait-outcome": "interrupted",
+        "wait-cap-ms": 30_000,
+        "direct-wait-outcome": "interrupted",
+        "direct-wait-attempts": 1,
+      });
+      expect(waitEvent()!.properties["wait-ms"]).toBeLessThan(10_000);
+    }
+  );
+
+  it.each(SIGNALS)(
+    "%s: prints the usual plain output on stdout and one warning line on stderr",
+    async (signal, code) => {
+      const { result, ms } = await stopDuringWait([], [signal]);
+      const skipped = await runCli(["--no-wait"]);
+
+      expect(result.exitCode).toBe(code);
+      expect(ms).toBeLessThan(2000);
+      expect(result.stdout).toBe(skipped.stdout);
+      expect(result.stdout).toContain(`Connection string: ${direct.url({ sslmode: "disable" })}`);
+      expect(result.stdout).toContain("Claim URL");
+      expect(result.stderr).toBe(`Warning: ${STOPPED}`);
+    }
+  );
+
+  it.each(SIGNALS)(
+    "%s: keeps stdout for the connection string with --quiet",
+    async (signal, code) => {
+      const { result, ms } = await stopDuringWait(["--quiet"], [signal]);
+      const skipped = await runCli(["--quiet", "--no-wait"]);
+
+      expect(result.exitCode).toBe(code);
+      expect(ms).toBeLessThan(2000);
+      expect(result.stdout).toBe(direct.url({ sslmode: "disable" }));
+      expect(result.stderr).toBe(`${skipped.stderr}\nWarning: ${STOPPED}`);
+    }
+  );
+
+  it.each(SIGNALS)(
+    "%s: writes the env file with --env, as without the wait",
+    async (signal, code) => {
+      const envFile = path.join(workDir, ".env");
+      const { result, ms } = await stopDuringWait(["--env", ".env"], [signal]);
+      const written = fs.readFileSync(envFile, "utf8");
+      fs.rmSync(envFile);
+      const skipped = await runCli(["--env", ".env", "--no-wait"]);
+
+      expect(result.exitCode).toBe(code);
+      expect(ms).toBeLessThan(2000);
+      expect(written).toBe(fs.readFileSync(envFile, "utf8"));
+      expect(written).toContain(`DATABASE_URL="${direct.url({ sslmode: "disable" })}"`);
+      expect(written).toContain("CLAIM_URL=");
+      expect(written).toContain(`DATABASE_EXPIRES_AT="${DELETION_DATE}"`);
+      expect(result.stdout).toBe(skipped.stdout);
+      expect(result.stderr).toBe(`Warning: ${STOPPED}`);
+    }
+  );
+
+  it.each(SIGNALS)(
+    "%s: writes the env file and prints the JSON with --json --env",
+    async (signal, code) => {
+      withPooled = true;
+      pooledBehavior = () => "hang";
+
+      const { result } = await stopDuringWait(["--json", "--env", ".env"], [signal]);
+
+      expect(result.exitCode).toBe(code);
+      const output = JSON.parse(result.stdout);
+      expect(output).toMatchObject({
+        success: true,
+        ready: false,
+        pooledReady: false,
+        warnings: [{ code: "database_wait_interrupted", message: STOPPED }],
+      });
+      const written = fs.readFileSync(path.join(workDir, ".env"), "utf8");
+      expect(written).toContain(`DATABASE_URL="${output.connectionString}"`);
+      expect(written).toContain(`DATABASE_URL_POOLED="${output.pooledConnectionString}"`);
+      expect(written).toContain(`CLAIM_URL="${output.claimUrl}"`);
+    }
+  );
+
+  it.each(SIGNALS)(
+    "%s: prints the boxed result in a terminal, without a cancel line",
+    async (signal, code) => {
+      const { result, ms } = await stopDuringWait([], [signal], terminalEnv());
+
+      expect(result.exitCode).toBe(code);
+      expect(ms).toBeLessThan(2000);
+      const stdout = stripVTControlCharacters(result.stdout);
+      expect(stdout).toContain("Database created successfully!");
+      expect(stdout.match(/Database created successfully!/g)).toHaveLength(1);
+      expect(stdout).toContain("Connection String:");
+      expect(stdout).toContain(direct.url({ sslmode: "disable" }));
+      expect(stdout).toContain("Claim Your Database");
+      expect(stdout).not.toMatch(/cancel/i);
+      expect(stripVTControlCharacters(result.stderr)).toBe(`Warning: ${STOPPED}`);
+    }
+  );
+
+  it("keeps ready: true for a direct connection string that had answered", async () => {
+    withPooled = true;
+    directBehavior = () => "ready";
+    pooledBehavior = () => "hang";
+
+    const { result } = await stopDuringWait(
+      ["--json"],
+      ["SIGTERM"],
+      {},
+      () => direct.queries === 1 && pooled!.connections >= 1
+    );
+
+    expect(result.exitCode).toBe(143);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ready: true,
+      pooledReady: false,
+      warnings: [{ code: "database_wait_interrupted", message: STOPPED_POOLED }],
+    });
+    expect(waitEvent()?.properties).toMatchObject({
+      "wait-outcome": "interrupted",
+      "direct-wait-outcome": "ready",
+      "pooled-wait-outcome": "interrupted",
+    });
+  });
+
+  it("stops between two attempts too, while the database turns connections away", async () => {
+    directBehavior = () => "starting";
+
+    const { result, ms } = await stopDuringWait(
+      ["--json"],
+      ["SIGINT"],
+      {},
+      () => direct.connections >= 2
+    );
+
+    expect(result.exitCode).toBe(130);
+    expect(ms).toBeLessThan(2000);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ready: false,
+      warnings: [{ code: "database_wait_interrupted" }],
+    });
+    expect(waitEvent()?.properties).toMatchObject({
+      "wait-outcome": "interrupted",
+      "direct-wait-last-failure": "server_error",
+    });
+  });
+
+  /** Hold back what the CLI writes to stdout for a moment, so a signal can arrive while it is being written. */
+  function slowStdoutEnv() {
+    const shim = path.join(workDir, "slow-stdout.cjs");
+    fs.writeFileSync(
+      shim,
+      `
+      const write = process.stdout.write;
+      process.stdout.write = function (...args) {
+        this.write = write;
+        this.cork();
+        setTimeout(() => this.uncork(), 300);
+        return this.write(...args);
+      };
+    `
+    );
+    return { NODE_OPTIONS: `--require="${shim}"` };
+  }
+
+  it.each([
+    ["SIGINT", "SIGINT", 130],
+    ["SIGINT", "SIGTERM", 130],
+    ["SIGTERM", "SIGINT", 143],
+    ["SIGTERM", "SIGTERM", 143],
+  ] as const)(
+    "%s, then %s while the result is being written: the output is complete and the exit code is %i",
+    async (first, second, code) => {
+      const child = runCli(["--json", "--env", ".env"], slowStdoutEnv());
+      let stderr = "";
+      child.stderr!.on("data", (chunk) => (stderr += chunk));
+      await until(() => direct.connections >= 1);
+
+      child.kill(first);
+      // The warning is on stderr before the JSON, which is still held back.
+      await until(() => stderr.includes("Warning:"));
+      child.kill(second);
+      const result = await child;
+
+      expect(result.signal).toBeUndefined();
+      expect(result.exitCode).toBe(code);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        success: true,
+        ready: false,
+        finalStep: expect.stringContaining(PROJECT_ID),
+      });
+      expect(result.stderr).toBe(`Warning: ${STOPPED}`);
+      expect(fs.readFileSync(path.join(workDir, ".env"), "utf8")).toContain("CLAIM_URL=");
+    }
+  );
+
+  it("writes the result before it gives the events their moment", async () => {
+    // What the CLI does, in order: a write to stdout, or the 500 ms it lets pending events take.
+    const shim = path.join(workDir, "order.cjs");
+    const log = path.join(workDir, "order.json");
+    fs.writeFileSync(
+      shim,
+      `
+      const order = [];
+      const write = process.stdout.write;
+      process.stdout.write = function (...args) {
+        order.push("stdout");
+        return write.apply(this, args);
+      };
+      const { setTimeout: schedule } = globalThis;
+      globalThis.setTimeout = function (callback, ms, ...rest) {
+        if (ms === 500) order.push("events");
+        return schedule(callback, ms, ...rest);
+      };
+      process.on("exit", () => require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify(order)));
+    `
+    );
+
+    const { result } = await stopDuringWait(["--json"], ["SIGTERM"], {
+      NODE_OPTIONS: `--require="${shim}"`,
+    });
+
+    expect(result.exitCode).toBe(143);
+    const order = JSON.parse(fs.readFileSync(log, "utf8")) as string[];
+    expect(order).toContain("events");
+    expect(order[0]).toBe("stdout");
+    expect(waitEvent()?.properties).toMatchObject({ "wait-outcome": "interrupted" });
+  });
+
+  it("several signals at the same moment still leave one complete result", async () => {
+    const { result } = await stopDuringWait(
+      ["--json"],
+      ["SIGINT", "SIGTERM", "SIGINT", "SIGTERM"]
+    );
+
+    expect(result.signal).toBeUndefined();
+    // Which of the two the process sees first is up to the system.
+    expect([130, 143]).toContain(result.exitCode);
+    expect(JSON.parse(result.stdout)).toMatchObject({ success: true, ready: false });
+    expect(result.stderr).toBe(`Warning: ${STOPPED}`);
+  });
+
+  it.each([
+    ["--json", ["--json"]],
+    ["plain", []],
+    ["a terminal", []],
+  ] as const)("does not run --copy or --open after a signal (%s)", async (name, flags) => {
+    const env = { ...helperEnv(), ...(name === "a terminal" ? terminalEnv() : {}) };
+
+    const { result } = await stopDuringWait([...flags, "--copy", "--open"], ["SIGINT"], env);
+
+    expect(result.exitCode).toBe(130);
+    expect(helperRan("copied")).toBe(false);
+    expect(helperRan("opened")).toBe(false);
+    expect(stripVTControlCharacters(result.stdout)).not.toMatch(/Copied|Opened/);
+    expect(stripVTControlCharacters(result.stderr)).toBe(`Warning: ${STOPPED}`);
+    if (name === "--json") expect(JSON.parse(result.stdout).warnings).toHaveLength(1);
+
+    // The same helpers do run after a wait that was not stopped.
+    directBehavior = () => "ready";
+    const finished = await runCli([...flags, "--copy", "--open"], env);
+    expect(finished.exitCode).toBe(0);
+    expect(helperRan("copied")).toBe(true);
+    expect(helperRan("opened")).toBe(true);
+  });
+
+  it("never sends a connection string, a password or the database's host in an event", async () => {
+    withPooled = true;
+    pooledBehavior = () => "hang";
+
+    await stopDuringWait(["--json"], ["SIGTERM"]);
+
+    const sent = JSON.stringify(analytics);
+    expect(sent).toContain('"wait-outcome":"interrupted"');
+    expect(sent).not.toContain("postgresql://");
+    expect(sent).not.toContain("not-a-real");
+    expect(sent).not.toContain(String(direct.port));
+    expect(sent).not.toContain(String(pooled!.port));
+  });
+
+  describe("outside the wait", () => {
+    it.each(SIGNALS)(
+      "%s before the create request answers ends the process as before, with no output",
+      async (signal) => {
+        holdCreate = true;
+
+        const { result } = await stopDuringWait(["--json"], [signal], {}, () => createRequests === 1);
+
+        expect(result.signal).toBe(signal);
+        expect(result.exitCode).toBeUndefined();
+        expect(result.stdout).toBe("");
+        expect(direct.connections).toBe(0);
+      }
+    );
+
+    it("listens for the signals during the wait only, and for none once it has ended", async () => {
+      directBehavior = startsAfter(2);
+      const waited = listenerLogEnv();
+
+      const result = await runCli(["--json"], waited.env);
+
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ready: true });
+      // One listener for SIGINT and one for SIGTERM, gone when the wait ended.
+      expect(waited.read()).toEqual({ most: 2, atExit: 0 });
+    });
+
+    it("removes the listeners when the wait ends at its limit", async () => {
+      directBehavior = () => "starting";
+      const waited = listenerLogEnv();
+
+      const result = await runCli(["--json"], { ...waited.env, CREATE_DB_WAIT_MS: "600" });
+
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ready: false });
+      expect(waited.read()).toEqual({ most: 2, atExit: 0 });
+    });
+
+    it.each([
+      ["--no-wait", ["--no-wait"], {}],
+      ["CREATE_DB_WAIT_MS=0", [], { CREATE_DB_WAIT_MS: "0" }],
+    ])("never listens for a signal with %s", async (_name, flags, env) => {
+      const skipped = listenerLogEnv();
+
+      const result = await runCli(["--json", ...flags], { ...skipped.env, ...env });
+
+      expect(result.exitCode).toBe(0);
+      expect(skipped.read()).toEqual({ most: 0, atExit: 0 });
+    });
+
+    it("never listens for a signal when the create fails", async () => {
+      const failed = listenerLogEnv();
+
+      const result = await runCli(["--json"], {
+        ...failed.env,
+        CLAIM_DB_WORKER_URL: "not a url",
+      });
+
+      expect(result.exitCode).toBe(1);
+      expect(failed.read()).toEqual({ most: 0, atExit: 0 });
+    });
+  });
+});
+
+/**
+ * `script` from util-linux runs a command in a pseudo-terminal. There the
+ * spinner reads the keyboard, so Ctrl+C is a key it handles, not a signal
+ * sent by the test.
+ */
+const hasScript =
+  process.platform === "linux" && spawnSync("script", ["--version"]).status === 0;
+
+describe.skipIf(!hasScript)("Ctrl+C in a terminal", () => {
+  const CTRL_C = "\x03";
+
+  /** Run the CLI in a pseudo-terminal 160 columns wide; stdout and stderr come back as one text. */
+  const runInTerminal = () =>
+    execa(
+      "script",
+      ["-qec", `stty cols 160 rows 40; exec node "${CLI_PATH}" --region us-east-1`, "/dev/null"],
+      {
+        cwd: workDir,
+        extendEnv: false,
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: workDir,
+          TERM: "xterm-256color",
+          CREATE_DB_WORKER_URL: serviceUrl,
+          CLAIM_DB_WORKER_URL: CLAIM_ORIGIN,
+        },
+        stdin: "pipe",
+        reject: false,
+        timeout: 20000,
+      }
+    );
+  const until = (condition: () => boolean) =>
+    vi.waitFor(() => expect(condition()).toBe(true), { timeout: 10_000, interval: 10 });
+
+  it("during the wait prints the database that was created, then exits with 130", async () => {
+    directBehavior = () => "hang";
+
+    const child = runInTerminal();
+    await until(() => direct.connections >= 1);
+    const sentAt = performance.now();
+    child.stdin.write(CTRL_C);
+    const result = await child;
+
+    expect(result.exitCode).toBe(130);
+    expect(performance.now() - sentAt).toBeLessThan(2000);
+    const output = stripVTControlCharacters(result.stdout);
+    expect(output).toContain("Database created successfully!");
+    expect(output).toContain(direct.url({ sslmode: "disable" }));
+    expect(output).toContain("Claim Your Database");
+    expect(output).toContain(
+      "Warning: The wait was stopped before the database accepted a connection."
+    );
+    expect(output).not.toMatch(/cancel/i);
+    expect(waitEvent()?.properties).toMatchObject({ "wait-outcome": "interrupted" });
+  });
+
+  it("before the create request answers ends the command as before: exit code 0 and no result", async () => {
+    holdCreate = true;
+
+    const child = runInTerminal();
+    await until(() => createRequests === 1);
+    child.stdin.write(CTRL_C);
+    const result = await child;
+
+    expect(result.exitCode).toBe(0);
+    const output = stripVTControlCharacters(result.stdout);
+    expect(output).toContain("Creating a Prisma Postgres database");
+    expect(output).not.toContain("Database created successfully!");
+    expect(output).not.toContain("postgresql://");
+    expect(direct.connections).toBe(0);
+  });
+});
+
+describe("CREATE_DB_WAIT_MS above 5 minutes", () => {
+  it("is treated as 300000", async () => {
+    const result = await runCli(["--json"], { CREATE_DB_WAIT_MS: "999999999" });
+
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ ready: true });
+    expect(waitEvent()?.properties).toMatchObject({ "wait-outcome": "ready", "wait-cap-ms": 300_000 });
+  });
+});
+
 describe("create() from the built package", () => {
   /** Call create() and let the process end on its own: no process.exit. */
-  const runCreate = (env: Record<string, string> = {}) => {
+  const runCreate = (env: Record<string, string> = {}, body?: string) => {
     const script = path.join(workDir, "create.mjs");
     fs.writeFileSync(
       script,
       `
       import { create } from ${JSON.stringify(path.resolve(__dirname, "../dist/index.mjs"))};
-      const result = await create({ region: "us-east-1" });
-      console.log(JSON.stringify({ success: result.success, ready: result.ready }));
+      ${
+        body ??
+        `const result = await create({ region: "us-east-1" });
+      console.log(JSON.stringify({ success: result.success, ready: result.ready }));`
+      }
     `
     );
     return execa("node", [script], {
@@ -524,6 +1073,41 @@ describe("create() from the built package", () => {
     expect(performance.now() - started).toBeLessThan(5000);
     expect(direct.openSockets()).toBe(0);
   });
+
+  it("returns the database when its signal stops the wait, and listens for no process signal", async () => {
+    directBehavior = () => "hang";
+    const started = performance.now();
+
+    const result = await runCreate(
+      {},
+      `const controller = new AbortController();
+      let listeners = 0;
+      setTimeout(() => {
+        listeners = process.listenerCount("SIGINT") + process.listenerCount("SIGTERM");
+        controller.abort();
+      }, 400);
+      const result = await create({ region: "us-east-1", signal: controller.signal });
+      console.log(JSON.stringify({
+        success: result.success,
+        ready: result.ready,
+        hasConnectionString: typeof result.connectionString === "string",
+        listeners,
+      }));`
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      success: true,
+      ready: false,
+      hasConnectionString: true,
+      listeners: 0,
+    });
+    // The 30 s limit was not waited out, and the process ended by itself.
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(direct.connections).toBe(1);
+    expect(direct.openSockets()).toBe(0);
+    expect(waitEvent()?.properties).toMatchObject({ "wait-outcome": "interrupted" });
+  });
 });
 
 describe("help", () => {
@@ -536,6 +1120,12 @@ describe("help", () => {
     );
     expect(result.stdout).toContain("Waiting for the database:");
     expect(result.stdout).toContain("--no-wait or CREATE_DB_WAIT_MS=0");
+    expect(result.stdout).toContain(
+      "CREATE_DB_WAIT_MS=<milliseconds> sets another limit, 300000 (5 minutes) at most."
+    );
+    expect(result.stdout).toMatch(
+      /Ctrl\+C or SIGTERM during the wait prints the result first, with a warning,\s+then exits with 130 or 143\./
+    );
     // The wait is the default, so only the flag that turns it off is listed.
     expect(result.stdout).not.toMatch(/^\s+--wait\b/m);
     expect(result.stdout).not.toContain("Negat");
