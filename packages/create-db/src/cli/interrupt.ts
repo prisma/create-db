@@ -30,7 +30,7 @@ export interface WaitInterrupt {
  * ended there would lose it. A signal in that time aborts `signal`; the
  * command then prints its result as usual and exits with `exitCode()`.
  *
- * Outside that time nothing listens and a signal ends the process as before.
+ * Outside that time this adds no listener, and a signal is handled as before.
  * On Windows SIGTERM never arrives; listening for it is allowed.
  * @param onStop - Called once, at the signal, before anything else reacts to it
  */

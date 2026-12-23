@@ -910,6 +910,20 @@ describe.skipIf(process.platform === "win32")("create stopped by a signal during
       expect(waited.read()).toEqual({ most: 2, atExit: 0 });
     });
 
+    it("removes the listeners in a terminal too, next to the spinner's own", async () => {
+      directBehavior = startsAfter(2);
+      const waited = listenerLogEnv();
+
+      const result = await runCli([], {
+        NODE_OPTIONS: `${terminalEnv().NODE_OPTIONS} ${waited.env.NODE_OPTIONS}`,
+      });
+
+      expect(result.exitCode).toBe(0);
+      expect(stripVTControlCharacters(result.stdout)).toContain("Database created successfully!");
+      // The spinner adds one listener per signal while it runs, the wait another.
+      expect(waited.read()).toEqual({ most: 4, atExit: 0 });
+    });
+
     it.each([
       ["--no-wait", ["--no-wait"], {}],
       ["CREATE_DB_WAIT_MS=0", [], { CREATE_DB_WAIT_MS: "0" }],
