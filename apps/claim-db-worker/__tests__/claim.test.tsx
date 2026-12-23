@@ -14,8 +14,13 @@ function ClaimPage(props: React.ComponentProps<typeof ClaimContent>) {
 // It mocks the fetch API and window.location to simulate the claim flow,
 // so long as the Management API is functioning properly, this should be as well.
 
+// The page's own question for a late deletion time is answered apart from the
+// claim flow's requests; claim-late-deletion-time.test.tsx covers it.
 const mockFetch = vi.fn();
-global.fetch = mockFetch;
+global.fetch = ((url: string, init?: RequestInit) =>
+  url.startsWith("/api/status")
+    ? Promise.reject(new Error("no late deletion time"))
+    : mockFetch(url, init)) as typeof fetch;
 
 const mockAssign = vi.fn();
 Object.defineProperty(window, "location", {

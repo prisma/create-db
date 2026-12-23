@@ -17,6 +17,7 @@ import {
 import { parseRegion } from "@/lib/claim-callback";
 import { startClaimSignIn } from "@/lib/start-sign-in";
 import { describeDeletion } from "@/lib/deletion-time";
+import { useLateDeletion } from "@/lib/use-late-deletion";
 import type { ProjectState } from "@/lib/project-status";
 
 export function ClaimContent({
@@ -46,6 +47,17 @@ export function ClaimContent({
   }, [pathname, projectID, router]);
 
   useClaimPageView(analytics, CLAIM_PAGE_VIEWED_CLIENT_EVENT, projectID, state);
+
+  // Asked for only when the server rendered the page without a time. The
+  // answer changes the notice alone: a database that turns out to be claimed
+  // or deleted keeps this page, so the button never changes under the pointer.
+  const lateDeletion = useLateDeletion(
+    deletionDate ||
+      state === "claimed_or_deleted" ||
+      pathname.includes("/test/")
+      ? null
+      : projectID
+  );
 
   // Back from sign-in restores this page from the bfcache with the button
   // still disabled.
@@ -99,9 +111,10 @@ export function ClaimContent({
     }
   };
 
-  // Built from the props alone, never from the browser's clock or locale:
-  // the server's HTML and the first render in the browser must be the same.
-  const deletion = describeDeletion(deletionDate, renderedAt);
+  // Built from the props, never from the browser's clock or locale: the
+  // server's HTML and the first render in the browser must be the same. A
+  // late time only comes after that.
+  const deletion = describeDeletion(deletionDate, renderedAt) ?? lateDeletion;
 
   if (state === "claimed_or_deleted") {
     return (
@@ -145,7 +158,8 @@ export function ClaimContent({
         </PrismButton>
       </div>
 
-      <p className="mt-10 max-w-[48ch] text-pretty text-muted-foreground">
+      {/* Tall enough for the longest notice, so a late time moves nothing below it. */}
+      <p className="mt-10 min-h-[2lh] max-w-[48ch] text-pretty text-muted-foreground max-[359px]:min-h-[3lh]">
         {deletion ? (
           <>
             *Deleted on{" "}
