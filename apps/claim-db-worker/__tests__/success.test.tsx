@@ -91,6 +91,20 @@ describe("success page", () => {
       mockSearchParams.delete("databaseId");
     });
 
+    it("links to the Console's start page when the ids are missing", () => {
+      mockSearchParams.set("projectID", "proj123");
+      mockSearchParams.set("workspaceId", "");
+      mockSearchParams.set("databaseId", "");
+      render(<SuccessContent confirmation={mockSearchParams.toString()} />);
+
+      expect(screen.getByText("Your database is saved")).toBeInTheDocument();
+      expect(
+        screen.getByText("Open in Console").closest("a")
+      ).toHaveAttribute("href", "https://console.prisma.io/");
+      mockSearchParams.delete("workspaceId");
+      mockSearchParams.delete("databaseId");
+    });
+
     it("renders console link to use database", () => {
       mockSearchParams.set("projectID", "test-project-123");
       render(<SuccessContent confirmation={mockSearchParams.toString()} />);
