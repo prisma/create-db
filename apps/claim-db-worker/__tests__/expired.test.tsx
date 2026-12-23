@@ -49,6 +49,9 @@ describe("expired database page", () => {
 
     expect(screen.getByText("This database has expired")).toBeInTheDocument();
     expect(screen.getByText("eu-central-1")).toBeInTheDocument();
+    // A database created with a shorter --ttl is deleted before 72 hours.
+    expect(document.body.textContent).toContain("wasn't claimed in time");
+    expect(document.body.textContent).not.toContain("72 hours");
   });
 
   it("signs in to create and claim a new database in the same region, once", async () => {

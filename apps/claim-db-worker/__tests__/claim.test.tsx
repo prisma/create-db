@@ -72,6 +72,88 @@ describe("claim page", () => {
       expect(screen.getByText("Claim your database")).toBeInTheDocument();
     });
 
+    // DR-9407: the real deletion time instead of a fixed "72 hours".
+    describe("deletion time", () => {
+      const DELETION_DATE = "2026-10-30T12:48:58Z";
+      const DELETE_AT = Date.UTC(2026, 9, 30, 12, 48, 58);
+      const HOUR = 60 * 60 * 1000;
+      const GENERAL = "*Deleted within 72 hours of creation unless you claim it.";
+
+      const generalNotice = () =>
+        screen.getByText("within 72 hours of creation").closest("p")?.textContent;
+
+      beforeEach(() => {
+        mockSearchParams.set("projectID", "test-project-123");
+      });
+
+      it("shows the time in UTC and how long is left, for a database created with --ttl 2h", () => {
+        render(
+          <ClaimPage
+            state="unclaimed"
+            deletionDate={DELETION_DATE}
+            renderedAt={DELETE_AT - 2 * HOUR + 20 * 1000}
+          />
+        );
+
+        const time = screen.getByText("2026-10-30 12:48 UTC");
+        expect(time.tagName).toBe("TIME");
+        expect(time).toHaveAttribute("datetime", "2026-10-30T12:48:58.000Z");
+        expect(time.closest("p")?.textContent).toBe(
+          "*Deleted on 2026-10-30 12:48 UTC (in 1 h 59 min) unless you claim it."
+        );
+        expect(document.body.textContent).not.toContain("72 hours");
+      });
+
+      it("shows 72 h only when that is what is left", () => {
+        render(
+          <ClaimPage
+            state="unclaimed"
+            deletionDate={DELETION_DATE}
+            renderedAt={DELETE_AT - 72 * HOUR}
+          />
+        );
+        expect(screen.getByText("2026-10-30 12:48 UTC").closest("p")?.textContent).toBe(
+          "*Deleted on 2026-10-30 12:48 UTC (in 72 h) unless you claim it."
+        );
+      });
+
+      it.each([
+        ["no time is known", {}],
+        ["the state is unknown", { state: "unknown" as const }],
+        ["the server's clock reading is missing", { deletionDate: DELETION_DATE }],
+        ["the value is not a time", { deletionDate: "soon", renderedAt: DELETE_AT - HOUR }],
+        ["the time has passed", { deletionDate: DELETION_DATE, renderedAt: DELETE_AT + 1 }],
+      ])("says only what holds for every database when %s", (_, props) => {
+        render(<ClaimPage {...props} />);
+
+        expect(generalNotice()).toBe(GENERAL);
+        expect(screen.queryByText(/Deleted on/)).not.toBeInTheDocument();
+        expect(document.querySelector("time")).toBeNull();
+      });
+
+      it("never says a fixed 72 hours after creation", () => {
+        const { unmount } = render(<ClaimPage />);
+        expect(document.body.textContent).not.toContain("72 hours after creation");
+        unmount();
+        render(
+          <ClaimPage deletionDate={DELETION_DATE} renderedAt={DELETE_AT - HOUR} />
+        );
+        expect(document.body.textContent).not.toContain("72 hours after creation");
+      });
+
+      it("shows no deletion time for a database that may be claimed or expired", () => {
+        render(
+          <ClaimPage
+            state="claimed_or_deleted"
+            deletionDate={DELETION_DATE}
+            renderedAt={DELETE_AT - HOUR}
+          />
+        );
+        expect(document.body.textContent).not.toContain("Deleted");
+        expect(document.querySelector("time")).toBeNull();
+      });
+    });
+
     it("offers to check an unavailable link without assuming it was claimed", async () => {
       mockSearchParams.set("projectID", "test-project-123");
       render(<ClaimPage state="claimed_or_deleted" />);
