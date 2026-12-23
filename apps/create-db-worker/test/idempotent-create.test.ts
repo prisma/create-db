@@ -39,6 +39,7 @@ let logs: unknown[][] = [];
 let created = 0;
 let connections = 0;
 
+/** A connection as `POST /v1/databases/{id}/connections` returns it: without a `directConnection`. */
 const connection = (secret: string, name: string) => ({
 	id: `con_${secret}`,
 	type: 'connection',
@@ -49,7 +50,9 @@ const connection = (secret: string, name: string) => ({
 		pooled: { host: 'pooled.example.com', port: 5432, connectionString: `postgres://user:${secret}@pooled.example.com:5432/postgres` },
 	},
 	connectionString: `prisma+postgres://accelerate.example.com/?api_key=${secret}`,
-	directConnection: { host: 'db.example.com', user: 'user', pass: secret },
+	host: 'db.example.com',
+	user: 'user',
+	pass: secret,
 	database: { id: 'db_1', name: 'first-name' },
 });
 
@@ -65,10 +68,10 @@ function newProject(): Response {
 				database: {
 					id: `db_${created}`,
 					name: 'first-name',
-					region: { id: 'us-east-1', name: 'US East' },
+					region: { id: 'us-east-1', name: 'us-east-1' },
 					connections: [first],
 					connectionString: first.connectionString,
-					directConnection: first.directConnection,
+					directConnection: { host: first.host, user: first.user, pass: first.pass },
 				},
 			},
 		},
@@ -259,7 +262,8 @@ describe('POST /create with an Idempotency-Key', () => {
 		expect(data.database.connections).toEqual([issued]);
 		expect(data.database.connections[0].endpoints.pooled.connectionString).toBe(issued.endpoints.pooled.connectionString);
 		expect(data.database.connectionString).toBe(issued.connectionString);
-		expect(data.database.directConnection).toEqual(issued.directConnection);
+		expect(data.database.directConnection).toEqual({ host: 'db.example.com', user: 'user', pass: 'secret-repeat-1' });
+		expect(data.database.region).toEqual({ id: 'us-east-1', name: 'us-east-1' });
 	});
 
 	it('answers the first call exactly as a call without a key', async () => {

@@ -313,6 +313,9 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 		if (!connection?.endpoints) {
 			return noCredentialAnswer();
 		}
+		// A create has these three together in `directConnection`. The connections
+		// endpoint has them on the connection itself.
+		const { host, user, pass } = connection;
 		return {
 			status: 200,
 			headers: JSON_HEADERS,
@@ -325,10 +328,10 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 						id: databaseID,
 						type: 'database',
 						name: record.databaseName ?? connection.database?.name,
-						region: { id: record.region },
+						region: { id: record.region, name: record.region },
 						connections: [connection],
 						connectionString: connection.connectionString,
-						directConnection: connection.directConnection,
+						directConnection: host && user && pass ? { host, user, pass } : null,
 					},
 				},
 				deletionDate: toDeletionDate(record.endsAt),
