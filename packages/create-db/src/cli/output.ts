@@ -155,12 +155,25 @@ export function formatDeletionLine(
 }
 
 /**
- * Print the same tagged URLs as the terminal, one fact per line.
+ * The pooled line of the plain output. `Connection string:` above it is then
+ * the direct one, for migrations and Prisma Studio.
+ * @param pooledConnectionString - The pooled connection string
+ */
+export function formatPooledLine(pooledConnectionString: string) {
+  return `Pooled (use in your app): ${pooledConnectionString}`;
+}
+
+/**
+ * Print the same tagged URLs as the terminal, one fact per line. The pooled
+ * line is printed only when the service returned a pooled connection string.
  * @param result - The successful database creation result
  * @param ttlMs - The lifetime that was asked for
  */
 export function printPlainDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
   console.log(`Connection string: ${result.connectionString ?? "unavailable"}`);
+  if (result.pooledConnectionString) {
+    console.log(formatPooledLine(result.pooledConnectionString));
+  }
   console.log(`Claim URL (give this to the user to keep the database): ${result.claimUrl}`);
   console.log(formatDeletionLine(result.deletionDate, ttlMs));
 }
@@ -188,6 +201,11 @@ export function printDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL_MS) 
     log.message(pc.cyan("  Connection String:"), opts);
     log.message("  " + pc.yellow(result.connectionString), opts);
     log.message("", opts);
+    if (result.pooledConnectionString) {
+      log.message(pc.cyan("  Pooled (use in your app):"), opts);
+      log.message("  " + pc.yellow(result.pooledConnectionString), opts);
+      log.message("", opts);
+    }
   } else {
     log.warning(pc.yellow("  Connection details are not available."), opts);
     log.message("", opts);
@@ -264,6 +282,7 @@ export function formatFinalStep(result: DatabaseResult) {
  * - `agentGuidance`: optional skills and app deployment guidance.
  * - `userMessage`: a sentence to show the user as is.
  * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
+ *   With a `pooledConnectionString`, it also says which string is for what.
  * - `finalStep`: what to do at the end of the task: show the claim URL again.
  * - `warnings`: only when `--copy` or `--open` failed; the database exists.
  * @param result - The successful database creation result
@@ -281,7 +300,7 @@ export function formatJsonResult(
     ...(warnings.length > 0 ? { warnings } : {}),
     agentGuidance,
     userMessage: formatUserMessage(result, ttlMs),
-    nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
+    nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. ${result.pooledConnectionString ? "Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. " : ""}Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
     finalStep: formatFinalStep(result),
   };
 }
@@ -346,32 +365,42 @@ export function printSuccess(message: string) {
 export const ENV_FILE_COMMENT =
   "# Prisma Postgres from create-db: free, no account needed. Open CLAIM_URL to keep it for free. Unclaimed, it is deleted. Claim it before you deploy or share an app that uses it.";
 
-export type EnvKey = "DATABASE_URL" | "CLAIM_URL" | "DATABASE_EXPIRES_AT";
+export type EnvKey =
+  | "DATABASE_URL"
+  | "DATABASE_URL_POOLED"
+  | "CLAIM_URL"
+  | "DATABASE_EXPIRES_AT";
 
 /**
  * Write database credentials to an env file. The first existing
- * `DATABASE_URL`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` line gets the new
- * value in place, keeping any inline comment, and later lines with the same
- * key are dropped, so the file ends with one of each; a create-db comment
- * directly above a dropped duplicate goes too. Keys the file lacks are
- * appended. Other lines are left as is. With no connection string, an
- * existing `DATABASE_URL` is kept; `DATABASE_EXPIRES_AT` is still written
- * with `CLAIM_URL`, as it is the deadline for opening that link.
+ * `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and
+ * `DATABASE_EXPIRES_AT` line gets the new value in place, keeping any inline
+ * comment, and later lines with the same key are dropped, so the file ends
+ * with one of each; a create-db comment directly above a dropped duplicate
+ * goes too. Keys the file lacks are appended. Other lines are left as is.
+ * With no connection string, an existing `DATABASE_URL` is kept;
+ * `DATABASE_EXPIRES_AT` is still written with `CLAIM_URL`, as it is the
+ * deadline for opening that link. With no pooled connection string, no
+ * `DATABASE_URL_POOLED` is written or changed; one the file already has is
+ * reported as kept when a new `DATABASE_URL` is written next to it.
  * @param envPath - Path to the env file
  * @param connectionString - Database connection string
  * @param claimUrl - URL to claim the database
  * @param expiresAt - When the database is deleted unless claimed, ISO 8601 UTC; without it no `DATABASE_EXPIRES_AT` is written or changed
+ * @param pooledConnectionString - Pooled connection string, for `DATABASE_URL_POOLED`
  * @returns Success with the keys whose existing value was replaced or kept, or failure with error message
  */
 export function writeEnvFile(
   envPath: string,
   connectionString: string | null,
   claimUrl: string,
-  expiresAt?: string
+  expiresAt?: string,
+  pooledConnectionString?: string
 ): { success: true; replaced: EnvKey[]; kept: EnvKey[] } | { success: false; error: string } {
   try {
     const values: Partial<Record<EnvKey, string>> = {
       DATABASE_URL: connectionString ?? "",
+      ...(pooledConnectionString ? { DATABASE_URL_POOLED: pooledConnectionString } : {}),
       CLAIM_URL: claimUrl,
       ...(expiresAt ? { DATABASE_EXPIRES_AT: expiresAt } : {}),
     };
@@ -385,6 +414,15 @@ export function writeEnvFile(
     const seen = new Set<EnvKey>();
     const replaced: EnvKey[] = [];
     const kept: EnvKey[] = [];
+    // Next to a new DATABASE_URL, a DATABASE_URL_POOLED that stays in the file
+    // belongs to another database.
+    if (
+      !pooledConnectionString &&
+      connectionString !== null &&
+      /^\s*(?:export\s+)?DATABASE_URL_POOLED\s*=/m.test(existing)
+    ) {
+      kept.push("DATABASE_URL_POOLED");
+    }
     let changed = false;
     const isComment = (line: string | undefined) => line?.replace(/\r$/, "") === ENV_FILE_COMMENT;
 

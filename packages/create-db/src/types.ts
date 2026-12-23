@@ -39,6 +39,12 @@ export interface Region {
 export interface DatabaseResult {
   success: true;
   connectionString: string | null;
+  /**
+   * The pooled connection string, for the app at runtime. `connectionString`
+   * is then the direct one, for migrations and Prisma Studio. Absent when the
+   * service returns no pooled endpoint next to a direct one.
+   */
+  pooledConnectionString?: string;
   claimUrl: string;
   /** When the database is deleted unless claimed: ISO 8601 UTC to the second, e.g. `2026-10-30T12:48:58Z`. */
   deletionDate: string;

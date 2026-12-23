@@ -29,6 +29,8 @@ const { version: PACKAGE_VERSION } = JSON.parse(
 const PROJECT_ID = "proj_local_test";
 const CONNECTION_STRING =
   "postgresql://user:not-a-real-secret@db.example.test:5432/postgres";
+const POOLED_CONNECTION_STRING =
+  "postgresql://user:not-a-real-pooled-secret@pooled.db.example.test:5432/postgres";
 const CLAIM_ORIGIN = "https://claim.example.test";
 const GUIDANCE =
   "Optional Prisma skills: npx skills add prisma/skills | After claiming, deploy your app to Prisma Compute: https://www.prisma.io/docs/compute";
@@ -55,6 +57,9 @@ let regionsStatus = 200;
 let droppedPath: "/regions" | "/create" | undefined;
 /** How long the create service takes to answer. */
 let createDelayMs = 0;
+// What the create service sends as the pooled endpoint's connection string;
+// undefined is a service that returns no pooled endpoint.
+let servicePooledConnectionString: unknown;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -96,9 +101,14 @@ beforeAll(async () => {
               region: { id: "us-east-1" },
               connections: [
                 {
-                  endpoints: returnConnectionString
-                    ? { direct: { connectionString: CONNECTION_STRING } }
-                    : {},
+                  endpoints: {
+                    ...(returnConnectionString
+                      ? { direct: { connectionString: CONNECTION_STRING } }
+                      : {}),
+                    ...(servicePooledConnectionString === undefined
+                      ? {}
+                      : { pooled: { connectionString: servicePooledConnectionString } }),
+                  },
                 },
               ],
             },
@@ -127,6 +137,7 @@ beforeEach(() => {
   regionsStatus = 200;
   droppedPath = undefined;
   createDelayMs = 0;
+  servicePooledConnectionString = undefined;
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-local-"));
 });
 
@@ -1263,4 +1274,302 @@ describe("--copy and --open after the database is created", () => {
       expect(createRequests).toBe(1);
     }
   );
+});
+
+// The pooled connection string is for the app at runtime, the direct one for
+// migrations and Prisma Studio. It is printed next to the direct one only
+// when the service returns it, and every output without it is unchanged.
+describe("pooled connection string", () => {
+  const CLAIM_URL = `${CLAIM_ORIGIN}/claim?projectID=${PROJECT_ID}`;
+  const USE =
+    "Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio.";
+  const STALE_NOTE =
+    "No separate pooled connection string was returned, so the existing DATABASE_URL_POOLED in .env was left unchanged. It is not for the new database: use DATABASE_URL, or remove DATABASE_URL_POOLED.";
+  const readEnv = (name = ".env") => fs.readFileSync(path.join(workDir, name), "utf8");
+  const assignments = (name = ".env") =>
+    readEnv(name).split("\n").filter((line) => /^\w+=/.test(line));
+
+  describe("from a service that returns it", () => {
+    beforeEach(() => {
+      servicePooledConnectionString = POOLED_CONNECTION_STRING;
+    });
+
+    it("the default output adds one line under the connection string", async () => {
+      const result = await runCli(["--region", "us-east-1"]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout.split("\n")).toEqual([
+        `Connection string: ${CONNECTION_STRING}`,
+        `Pooled (use in your app): ${POOLED_CONNECTION_STRING}`,
+        `Claim URL (give this to the user to keep the database): ${CLAIM_URL}&utm_source=create-db&utm_medium=cli&utm_content=default`,
+        expect.stringMatching(/^Deleted at: \S+Z \(in 72 h\) unless claimed$/),
+      ]);
+    });
+
+    it("the terminal output shows it between the connection string and the claim link", async () => {
+      const result = await runCli(["--region", "us-east-1"], { ...terminalEnv(), NO_COLOR: "1" });
+      expect(result.exitCode).toBe(0);
+      // Each message is a bar line, then the text behind a bar.
+      const lines = result.stdout
+        .split("\n")
+        .filter((line) => line.trim() !== "│")
+        .map((line) => line.replace(/^│ {2}/, ""));
+      const at = lines.indexOf("  Connection String:");
+      expect(lines.slice(at, at + 4)).toEqual([
+        "  Connection String:",
+        `  ${CONNECTION_STRING}`,
+        "  Pooled (use in your app):",
+        `  ${POOLED_CONNECTION_STRING}`,
+      ]);
+      expect(lines[at + 4]).toContain("Claim Your Database");
+      expect(result.stdout).not.toContain("\x1b");
+    });
+
+    it("--json adds pooledConnectionString after connectionString and says which is for what", async () => {
+      const result = await runCli(["--json", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe("");
+      const json = JSON.parse(result.stdout);
+      expect(json).toMatchObject({
+        success: true,
+        connectionString: CONNECTION_STRING,
+        pooledConnectionString: POOLED_CONNECTION_STRING,
+      });
+      expect(Object.keys(json).slice(0, 4)).toEqual([
+        "success",
+        "connectionString",
+        "pooledConnectionString",
+        "claimUrl",
+      ]);
+      expect(json.nextStep).toContain(USE);
+      expect(json.nextStep.endsWith(json.claimUrl)).toBe(true);
+      for (const text of [json.userMessage, json.nextStep, json.finalStep]) {
+        expect(text).not.toContain("not-a-real");
+      }
+    });
+
+    it("--env writes DATABASE_URL_POOLED after DATABASE_URL", async () => {
+      const result = await runCli(["--env", ".env", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout.split("\n")[0]).toBe(
+        "Wrote DATABASE_URL, DATABASE_URL_POOLED, CLAIM_URL and DATABASE_EXPIRES_AT to .env"
+      );
+      expect(result.stdout).not.toContain("not-a-real");
+      expect(assignments()).toEqual([
+        `DATABASE_URL="${CONNECTION_STRING}"`,
+        `DATABASE_URL_POOLED="${POOLED_CONNECTION_STRING}"`,
+        expect.stringMatching(/^CLAIM_URL="/),
+        expect.stringMatching(/^DATABASE_EXPIRES_AT="/),
+      ]);
+    });
+
+    it("--env replaces an existing DATABASE_URL_POOLED in place and says so", async () => {
+      fs.writeFileSync(
+        path.join(workDir, ".env"),
+        'DATABASE_URL_POOLED="postgresql://old-pooled" # app\nAPI_KEY=keep\nDATABASE_URL="postgresql://old"\nDATABASE_URL_UNPOOLED="postgresql://other"\n'
+      );
+
+      const result = await runCli(["--env", ".env", "--region", "us-east-1"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout.split("\n")[0]).toBe(
+        "Wrote DATABASE_URL, DATABASE_URL_POOLED, CLAIM_URL and DATABASE_EXPIRES_AT to .env (replaced the existing DATABASE_URL_POOLED and DATABASE_URL)"
+      );
+      expect(assignments()).toEqual([
+        `DATABASE_URL_POOLED="${POOLED_CONNECTION_STRING}" # app`,
+        "API_KEY=keep",
+        `DATABASE_URL="${CONNECTION_STRING}"`,
+        'DATABASE_URL_UNPOOLED="postgresql://other"',
+        expect.stringMatching(/^CLAIM_URL="/),
+        expect.stringMatching(/^DATABASE_EXPIRES_AT="/),
+      ]);
+    });
+
+    it("--json --env writes the same two strings as the JSON", async () => {
+      const result = await runCli(["--json", "--env", ".env", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(0);
+      const json = JSON.parse(result.stdout);
+      expect(assignments().slice(0, 2)).toEqual([
+        `DATABASE_URL="${json.connectionString}"`,
+        `DATABASE_URL_POOLED="${json.pooledConnectionString}"`,
+      ]);
+    });
+
+    it.each([[[]], [["--copy"]]])(
+      "--quiet keeps stdout to the direct connection string alone (%j)",
+      async (flags) => {
+        const result = await runCli(["--quiet", ...flags, "--region", "us-east-1"], helperEnv());
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toBe(CONNECTION_STRING);
+        expect(result.stderr).toMatch(
+          /^Keep your database for free: \S+ \. Deleted on \S+ \(in 72 h\) if not claimed\.$/
+        );
+        expect(result.stderr).not.toContain("pooled");
+      }
+    );
+
+    it("--quiet --env keeps stdout the same and writes DATABASE_URL_POOLED", async () => {
+      const result = await runCli(["--quiet", "--env", ".env", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe(CONNECTION_STRING);
+      expect(result.stderr).not.toContain("pooled");
+      expect(assignments().slice(0, 2)).toEqual([
+        `DATABASE_URL="${CONNECTION_STRING}"`,
+        `DATABASE_URL_POOLED="${POOLED_CONNECTION_STRING}"`,
+      ]);
+    });
+
+    it("--copy copies the direct connection string", async () => {
+      const result = await runCli(["--copy", "--region", "us-east-1"], helperEnv());
+      expect(result.exitCode).toBe(0);
+      expect(helperCalls()).toEqual([
+        expect.objectContaining({ kind: "copy", input: CONNECTION_STRING }),
+      ]);
+    });
+
+    it("--env prints both strings when the file cannot be written", async () => {
+      const result = await runCli(["--env", "missing-dir/.env", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout.split("\n").slice(0, 2)).toEqual([
+        `Connection string: ${CONNECTION_STRING}`,
+        `Pooled (use in your app): ${POOLED_CONNECTION_STRING}`,
+      ]);
+      expect(result.stderr).toContain("Failed to write environment variables to missing-dir/.env");
+    });
+
+    it("--env --quiet prints only the direct string when the file cannot be written", async () => {
+      const result = await runCli(["--quiet", "--env", "missing-dir/.env", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toBe(CONNECTION_STRING);
+      expect(result.stderr).not.toContain("not-a-real");
+    });
+
+    it("never sends it with an analytics event", async () => {
+      const result = await runCli(["--json", "--env", ".env", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(0);
+      expect(analytics.length).toBeGreaterThan(0);
+      for (const event of analytics) {
+        const body = JSON.stringify(event);
+        expect(body).not.toContain("not-a-real");
+        expect(body).not.toContain("pooled.db.example.test");
+      }
+    });
+
+    it("is the connection string, with no pooled field, when there is no direct one", async () => {
+      returnConnectionString = false;
+      const result = await runCli(["--json", "--env", ".env", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(0);
+      const json = JSON.parse(result.stdout);
+      expect(json.connectionString).toBe(POOLED_CONNECTION_STRING);
+      expect(json).not.toHaveProperty("pooledConnectionString");
+      expect(json.nextStep).not.toContain("pooledConnectionString");
+      expect(readEnv()).not.toContain("DATABASE_URL_POOLED");
+
+      const plain = await runCli(["--region", "us-east-1"]);
+      expect(plain.stdout.split("\n")).toHaveLength(3);
+      expect(plain.stdout).not.toContain("Pooled (use in your app)");
+    });
+  });
+
+  describe.each([
+    ["no pooled endpoint", undefined],
+    ["an empty pooled string", ""],
+    ["a blank pooled string", "  "],
+    ["a pooled value that is not a string", 42],
+    ["a null pooled string", null],
+  ])("from a service that returns %s", (_label, pooled) => {
+    beforeEach(() => {
+      servicePooledConnectionString = pooled;
+    });
+
+    it("creates the database and leaves the pooled field, key and line out", async () => {
+      const result = await runCli(["--json", "--env", ".env", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe("");
+      const json = JSON.parse(result.stdout);
+      expect(json).toMatchObject({ success: true, connectionString: CONNECTION_STRING });
+      expect(json).not.toHaveProperty("pooledConnectionString");
+      expect(json.nextStep).toBe(
+        `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${json.deletionDate}. Send them the full claim URL ${json.claimUrl}`
+      );
+      // No pooled URL is made up from the direct one.
+      expect(result.stdout).not.toContain("pooled");
+      expect(readEnv()).not.toContain("POOLED");
+      expect(assignments()).toEqual([
+        `DATABASE_URL="${CONNECTION_STRING}"`,
+        expect.stringMatching(/^CLAIM_URL="/),
+        expect.stringMatching(/^DATABASE_EXPIRES_AT="/),
+      ]);
+
+      const plain = await runCli(["--region", "us-east-1"]);
+      expect(plain.exitCode).toBe(0);
+      expect(plain.stdout.split("\n")).toHaveLength(3);
+      expect(plain.stdout.toLowerCase()).not.toContain("pooled");
+
+      const env = await runCli(["--env", ".env.local", "--region", "us-east-1"]);
+      expect(env.stdout.split("\n")[0]).toBe(
+        "Wrote DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to .env.local"
+      );
+    });
+  });
+
+  describe("an existing DATABASE_URL_POOLED when the service returns no pooled string", () => {
+    const EXISTING = 'DATABASE_URL="postgresql://old"\nDATABASE_URL_POOLED="postgresql://old-pooled"\n';
+
+    beforeEach(() => {
+      fs.writeFileSync(path.join(workDir, ".env"), EXISTING);
+    });
+
+    it.each([
+      { flags: [], stdout: "Wrote DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to .env (replaced the existing DATABASE_URL)" },
+      { flags: ["--quiet"], stdout: CONNECTION_STRING },
+      { flags: ["--json"], stdout: undefined },
+    ])("$flags --env leaves it unchanged and says on stderr that it is another database's", async ({ flags, stdout }) => {
+      const result = await runCli([...flags, "--env", ".env", "--region", "us-east-1"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr.split("\n")).toContain(STALE_NOTE);
+      if (stdout === undefined) {
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          success: true,
+          connectionString: CONNECTION_STRING,
+        });
+      } else {
+        expect(result.stdout.split("\n")[0]).toBe(stdout);
+      }
+      expect(assignments().slice(0, 2)).toEqual([
+        `DATABASE_URL="${CONNECTION_STRING}"`,
+        'DATABASE_URL_POOLED="postgresql://old-pooled"',
+      ]);
+    });
+
+    it("says the same when only a pooled string is returned and DATABASE_URL holds it", async () => {
+      returnConnectionString = false;
+      servicePooledConnectionString = POOLED_CONNECTION_STRING;
+      const result = await runCli(["--env", ".env", "--region", "us-east-1"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe(STALE_NOTE);
+      expect(result.stdout.split("\n")[0]).toBe(
+        "Wrote DATABASE_URL, CLAIM_URL and DATABASE_EXPIRES_AT to .env (replaced the existing DATABASE_URL)"
+      );
+      expect(assignments().slice(0, 2)).toEqual([
+        `DATABASE_URL="${POOLED_CONNECTION_STRING}"`,
+        'DATABASE_URL_POOLED="postgresql://old-pooled"',
+      ]);
+    });
+
+    it("says only that DATABASE_URL was kept when no connection string came back either", async () => {
+      returnConnectionString = false;
+      const result = await runCli(["--env", ".env", "--region", "us-east-1"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe(
+        "No connection string was returned, so the existing DATABASE_URL in .env was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL."
+      );
+      expect(readEnv().startsWith(EXISTING)).toBe(true);
+    });
+  });
 });

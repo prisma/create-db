@@ -102,11 +102,17 @@ if (isPlainOutput()) runParams.prompts = false;
 const cli = createDbCli();
 const program = cli.buildProgram(runParams) as unknown as CommandLike;
 simplifyHelpFlags(program);
+const connectionHelp =
+  "Connection strings:\n" +
+  "  pooled (pooledConnectionString, DATABASE_URL_POOLED): for your app at runtime\n" +
+  "  direct (connectionString, DATABASE_URL): for migrations and Prisma Studio\n" +
+  "  If the service returns no direct one, connectionString is the pooled one.";
 const agentHelp =
   "For agents: use --json. Give the user claimUrl and the exact deletionDate.\n" +
   "Create one database per task. Pass --user-agent <agent>/<version>.";
-program.addHelpText("after", agentHelp);
+const afterHelp = `${connectionHelp}\n\n${agentHelp}`;
+program.addHelpText("after", afterHelp);
 program.commands
   ?.find((command) => command.name() === "create")
-  ?.addHelpText("after", agentHelp);
+  ?.addHelpText("after", afterHelp);
 void cli.run(runParams, program as never);
