@@ -118,7 +118,9 @@ function hmac(key: Buffer, data: string): Buffer {
  * Open one connection, log in and run `SELECT 1`, with Node's own modules and
  * no Postgres client. It speaks only as much of the protocol as that takes:
  * TLS unless the connection string says `sslmode=disable`, with the
- * certificate checked; password, MD5 or SCRAM-SHA-256 login; one simple query.
+ * certificate checked; password or SCRAM-SHA-256 login; one simple query.
+ * MD5 login is left out on purpose: Prisma Postgres does not ask for it, and a
+ * server that does is reported as "unsupported", which ends the wait at once.
  * The password is never sent over a connection that is not encrypted unless
  * the connection string asks for that.
  *
@@ -212,12 +214,6 @@ export function probeConnection(
         return;
       }
       if (code === 3) return void socket.write(message("p", cstring(target.password)));
-      if (code === 5 && body.length >= 8) {
-        const md5 = (data: string | Buffer) => createHash("md5").update(data).digest("hex");
-        const inner = md5(target.password + target.user);
-        const outer = md5(Buffer.concat([Buffer.from(inner), body.subarray(4, 8)]));
-        return void socket.write(message("p", cstring(`md5${outer}`)));
-      }
       if (code === 10) {
         const mechanisms = body.toString("utf8", 4).split("\0").filter(Boolean);
         if (!mechanisms.includes("SCRAM-SHA-256")) return fail("unsupported", "auth_method");

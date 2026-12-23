@@ -110,7 +110,6 @@ export async function startFakePostgres(options: FakePostgresOptions = {}): Prom
     let started = false;
     let loggedIn = false;
     let scram: { clientFirstBare: string; serverFirst: string; salted: Buffer } | undefined;
-    const md5Salt = randomBytes(4);
 
     const welcome = () => {
       loggedIn = true;
@@ -138,7 +137,8 @@ export async function startFakePostgres(options: FakePostgresOptions = {}): Prom
       }
       if (auth === "trust") return behavior === "starting" ? startingError() : welcome();
       if (auth === "password") return void socket.write(authentication(3));
-      if (auth === "md5") return void socket.write(authentication(5, md5Salt));
+      // MD5 login: only the request is sent, the probe does not answer it.
+      if (auth === "md5") return void socket.write(authentication(5, randomBytes(4)));
       if (auth === "scram") {
         return void socket.write(authentication(10, Buffer.concat([cstring("SCRAM-SHA-256"), Buffer.from([0])])));
       }
@@ -151,12 +151,7 @@ export async function startFakePostgres(options: FakePostgresOptions = {}): Prom
     const onPassword = (body: Buffer) => {
       if (auth === "scram") return onScram(body);
       const given = body.toString("utf8", 0, body.length - 1);
-      const md5 = (data: string | Buffer) => createHash("md5").update(data).digest("hex");
-      const expected =
-        auth === "md5"
-          ? `md5${md5(Buffer.concat([Buffer.from(md5(password + user)), md5Salt]))}`
-          : password;
-      if (given !== expected) return refuse();
+      if (given !== password) return refuse();
       return behavior === "starting" ? startingError() : welcome();
     };
 

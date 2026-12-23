@@ -32,7 +32,7 @@ describe("probeConnection", () => {
     server = undefined;
   });
 
-  it.each(["trust", "password", "md5", "scram"] as const)(
+  it.each(["trust", "password", "scram"] as const)(
     "logs in with %s, runs one query and says goodbye",
     async (auth) => {
       server = await startFakePostgres({ auth });
@@ -45,7 +45,7 @@ describe("probeConnection", () => {
     }
   );
 
-  it.each(["password", "md5", "scram"] as const)(
+  it.each(["password", "scram"] as const)(
     "is not ready with a wrong password (%s)",
     async (auth) => {
       server = await startFakePostgres({ auth });
@@ -111,13 +111,17 @@ describe("probeConnection", () => {
     expect(result).toEqual({ ok: false, reason: "unreachable", code: "ECONNREFUSED" });
   });
 
-  it("cannot check a login method it does not speak", async () => {
-    server = await startFakePostgres({ auth: "unknown" });
+  it.each(["unknown", "md5"] as const)(
+    "cannot check a login method it does not speak (%s), and sends no password",
+    async (auth) => {
+      server = await startFakePostgres({ auth });
 
-    const result = await probeConnection(server.url({ sslmode: "disable" }), { timeoutMs: 2000 });
+      const result = await probeConnection(server.url({ sslmode: "disable" }), { timeoutMs: 2000 });
 
-    expect(result).toEqual({ ok: false, reason: "unsupported", code: "auth_method" });
-  });
+      expect(result).toEqual({ ok: false, reason: "unsupported", code: "auth_method" });
+      expect(server).toMatchObject({ queries: 0, rejected: 0 });
+    }
+  );
 
   it.each([
     "prisma+postgres://service.example.test/?api_key=not-a-real-key",
