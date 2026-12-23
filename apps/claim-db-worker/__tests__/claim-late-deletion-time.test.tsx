@@ -161,6 +161,33 @@ describe("claim page rendered without a deletion time", () => {
     ]);
   });
 
+  it("leaves the button disabled when the time comes after a click", async () => {
+    let resolve!: (response: Response) => void;
+    fetchMock.mockImplementation((url) =>
+      url === "/api/auth/url"
+        ? new Promise(() => {})
+        : new Promise((r) => (resolve = r))
+    );
+    render(<ClaimContent />);
+    await wait(0);
+    const button = screen.getByRole("button", { name: "Claim database" });
+    fireEvent.click(button);
+
+    await act(async () => resolve(answer()));
+    expect(notice()).toBe(EXACT);
+    expect(button).toBeDisabled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not ask again when the back button restores the page", async () => {
+    render(<ClaimContent />);
+    await wait(0);
+    fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
+    await wait(10_000);
+    expect(notice()).toBe(EXACT);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("does not announce the change", async () => {
     render(<ClaimContent />);
     await wait(0);
