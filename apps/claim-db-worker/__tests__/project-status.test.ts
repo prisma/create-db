@@ -93,6 +93,187 @@ describe("readProjectStatus", () => {
   });
 });
 
+// DR-9407: the time an unclaimed database is deleted, from the create-db
+// worker that scheduled the deletion.
+describe("deletion time of an unclaimed database", () => {
+  const getDeletionDate = vi.fn();
+  const DELETION_DATE = "2026-10-30T12:48:58Z";
+
+  beforeEach(() => {
+    getDeletionDate.mockReset();
+    getDeletionDate.mockResolvedValue(DELETION_DATE);
+    context.mockReturnValue({
+      env: {
+        CLAIM_DB_RATE_LIMITER: { limit },
+        CREATE_DB_WORKER: { getDeletionDate },
+      },
+    });
+    mockFetch.mockResolvedValue({ ok: true, status: 200 });
+  });
+
+  it("comes from the create-db worker, as it sent it", async () => {
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({
+      state: "unclaimed",
+      deletionDate: DELETION_DATE,
+    });
+    expect(getDeletionDate).toHaveBeenCalledTimes(1);
+    expect(getDeletionDate).toHaveBeenCalledWith("proj_a");
+  });
+
+  it("is asked for while the state is still being looked up", async () => {
+    let answer: (response: unknown) => void = () => {};
+    mockFetch.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+
+    const status = readProjectStatus("proj_a");
+    await Promise.resolve();
+    expect(getDeletionDate).toHaveBeenCalledTimes(1);
+
+    answer({ ok: true, status: 200 });
+    await expect(status).resolves.toEqual({
+      state: "unclaimed",
+      deletionDate: DELETION_DATE,
+    });
+  });
+
+  it.each([
+    ["has no record", () => Promise.resolve(null)],
+    ["answers with a word", () => Promise.resolve("soon")],
+    ["answers with a number", () => Promise.resolve(1793364538000)],
+    ["answers with a local time", () => Promise.resolve("2026-10-30T12:48:58")],
+    ["answers with a time that does not exist", () => Promise.resolve("2026-13-45T99:99:99Z")],
+    ["fails", () => Promise.reject(new Error("worker down"))],
+    ["throws", () => {
+      throw new Error("no such method");
+    }],
+  ])("is left out when the create-db worker %s", async (_, answer) => {
+    getDeletionDate.mockImplementation(answer);
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({
+      state: "unclaimed",
+    });
+  });
+
+  it("is left out when the create-db worker is older or not bound", async () => {
+    context.mockReturnValue({ env: { CREATE_DB_WORKER: {} } });
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({
+      state: "unclaimed",
+    });
+
+    context.mockReturnValue({ env: {} });
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({
+      state: "unclaimed",
+    });
+
+    context.mockImplementation(() => {
+      throw new Error("no request context");
+    });
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({
+      state: "unclaimed",
+    });
+  });
+
+  it("stops waiting for a slow answer after 250 ms, and keeps the state", async () => {
+    vi.useFakeTimers();
+    try {
+      getDeletionDate.mockReturnValue(new Promise(() => {}));
+      let settled: unknown;
+      const status = readProjectStatus("proj_a").then((value) => {
+        settled = value;
+        return value;
+      });
+
+      await vi.advanceTimersByTimeAsync(249);
+      expect(settled).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(status).resolves.toEqual({ state: "unclaimed" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["the time its caller has left, when that is less", 180, 180],
+    ["250 ms at most", 5000, 250],
+    ["no time at all when its caller has none left", -20, 0],
+  ])("waits for a slow answer for %s", async (_, timeLeft, waited) => {
+    vi.useFakeTimers();
+    try {
+      getDeletionDate.mockReturnValue(new Promise(() => {}));
+      let settled: unknown;
+      const status = readProjectStatus("proj_a", undefined, timeLeft).then(
+        (value) => {
+          settled = value;
+          return value;
+        }
+      );
+
+      if (waited > 0) {
+        await vi.advanceTimersByTimeAsync(waited - 1);
+        expect(settled).toBeUndefined();
+      }
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(status).resolves.toEqual({ state: "unclaimed" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is never reported, or waited for, when the database is not unclaimed", async () => {
+    // The record outlives a claim until the deletion time; the state decides.
+    mockFetch.mockResolvedValue({ ok: false, status: 404 });
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({
+      state: "claimed_or_deleted",
+    });
+
+    mockFetch.mockResolvedValue({ ok: false, status: 500 });
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({
+      state: "unknown",
+    });
+
+    getDeletionDate.mockReturnValue(new Promise(() => {}));
+    mockFetch.mockResolvedValue({ ok: false, status: 404 });
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({
+      state: "claimed_or_deleted",
+    });
+  });
+
+  it("is not asked for a value that isn't a project id", async () => {
+    await readProjectStatus("../workspaces");
+    expect(getDeletionDate).not.toHaveBeenCalled();
+  });
+
+  it("is part of GET /api/status for an unclaimed database only", async () => {
+    const unclaimed = await status("projectID=proj_a");
+    expect(unclaimed.status).toBe(200);
+    expect(unclaimed.headers.get("cache-control")).toBe("no-store");
+    await expect(unclaimed.json()).resolves.toEqual({
+      state: "unclaimed",
+      deletionDate: DELETION_DATE,
+    });
+
+    mockFetch.mockResolvedValue({ ok: false, status: 404 });
+    const gone = (await (await status("projectID=proj_a")).json()) as Record<
+      string,
+      unknown
+    >;
+    expect(Object.keys(gone)).toEqual(["state"]);
+
+    getDeletionDate.mockResolvedValue(null);
+    mockFetch.mockResolvedValue({ ok: true, status: 200 });
+    const older = (await (await status("projectID=proj_a")).json()) as Record<
+      string,
+      unknown
+    >;
+    expect(older).toEqual({ state: "unclaimed" });
+    expect(Object.keys(older)).toEqual(["state"]);
+  });
+});
+
 describe("GET /api/status", () => {
   it("answers a bare 404 as claimed_or_deleted, never as one of the two, with only the state and no caching", async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });

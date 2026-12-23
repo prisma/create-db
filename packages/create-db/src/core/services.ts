@@ -4,7 +4,8 @@ import { CliError, serviceUnreachableError } from "../cli/errors.js";
 import { exitWhenFlushed } from "../cli/output.js";
 import { sendAnalytics, flushAnalytics } from "../utils/analytics.js";
 import { isPlainOutput } from "../utils/agent-env.js";
-import { createDatabaseCore } from "./database.js";
+import { createDatabaseCore, type CreateDatabaseOptions } from "./database.js";
+import { MAX_WAIT_CAP_MS } from "./readiness.js";
 import { checkOnline, getRegions, validateRegion } from "./regions.js";
 
 dotenv.config({ quiet: true });
@@ -90,6 +91,19 @@ export async function validateRegionId(region: string) {
 }
 
 /**
+ * `CREATE_DB_WAIT_MS`: the longest the wait for a new database may take, in
+ * milliseconds. `0` skips the wait, like `--no-wait`. A value above 300000
+ * (5 minutes) is treated as 300000. Anything that is not a whole number of
+ * milliseconds is ignored.
+ * @returns The limit, or undefined for the default
+ */
+export function waitCapFromEnv(env: NodeJS.ProcessEnv = process.env): number | undefined {
+  const value = env.CREATE_DB_WAIT_MS?.trim();
+  if (!value || !/^\d{1,9}$/.test(value)) return undefined;
+  return Math.min(Number(value), MAX_WAIT_CAP_MS);
+}
+
+/**
  * Create a new Prisma Postgres database.
  * @param region - AWS region for the database
  * @param userAgent - Optional custom user agent string
@@ -97,6 +111,7 @@ export async function validateRegionId(region: string) {
  * @param source - Whether called from CLI or programmatic API
  * @param ttlMs - Optional database lifetime in milliseconds
  * @param createdEventProperties - Extra properties for the `create_db:database_created` event
+ * @param options - `wait: false` returns without waiting for the database to accept a connection; `signal` stops a wait that has started
  * @returns A promise resolving to the database creation result
  */
 export function createDatabase(
@@ -105,8 +120,10 @@ export function createDatabase(
   cliRunId?: string,
   source?: "programmatic" | "cli",
   ttlMs?: number,
-  createdEventProperties?: Record<string, unknown>
+  createdEventProperties?: Record<string, unknown>,
+  options: Pick<CreateDatabaseOptions, "wait" | "signal" | "onWaitStart" | "onWaitEnd"> = {}
 ) {
+  const waitCapMs = waitCapFromEnv();
   return createDatabaseCore(
     region,
     CREATE_DB_WORKER_URL,
@@ -115,6 +132,12 @@ export function createDatabase(
     cliRunId,
     source,
     ttlMs,
-    createdEventProperties
+    createdEventProperties,
+    {
+      ...options,
+      // On unless the caller or the environment turns it off.
+      wait: options.wait !== false && waitCapMs !== 0,
+      ...(waitCapMs === undefined ? {} : { waitCapMs }),
+    }
   );
 }

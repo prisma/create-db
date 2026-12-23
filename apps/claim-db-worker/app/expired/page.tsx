@@ -55,7 +55,7 @@ function ExpiredContent() {
       </h1>
 
       <p className="mt-6 max-w-2xl text-pretty text-lg text-muted-foreground sm:text-xl">
-        It was deleted because it wasn&apos;t claimed within 72 hours. Get a new
+        It was deleted because it wasn&apos;t claimed in time. Get a new
         database in <span className="font-mono text-foreground">{region}</span>,
         already claimed to your account.
       </p>
