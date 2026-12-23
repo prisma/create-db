@@ -26,12 +26,20 @@
 				"name": "FREEBUFF_CLICK",
 				"class_name": "FreebuffClick",
 			},
+			{
+				"name": "PROJECT_EXPIRY",
+				"class_name": "ProjectExpiry",
+			},
 		],
 	},
 	"migrations": [
 		{
 			"tag": "v1",
 			"new_sqlite_classes": ["FreebuffClick"],
+		},
+		{
+			"tag": "v2",
+			"new_sqlite_classes": ["ProjectExpiry"],
 		},
 	],
 	"triggers": {

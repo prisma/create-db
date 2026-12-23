@@ -34,6 +34,8 @@ export default async function ClaimPage({
       <ClaimContent
         analytics={{ key: env.POSTHOG_API_KEY, host: env.POSTHOG_PROXY_HOST }}
         state={status?.state}
+        deletionDate={status?.deletionDate}
+        renderedAt={status?.readAt}
       />
     </Suspense>
   );
@@ -43,7 +45,12 @@ export default async function ClaimPage({
 // one shared deadline so a slow dependency cannot hold up sign-in.
 const PAGE_STATUS_TIMEOUT_MS = 350;
 
+// The deletion time is an extra. Its lookup has to give up this long before
+// the deadline, so that a slow answer cannot cost the page its state.
+const DELETION_DATE_MARGIN_MS = 50;
+
 async function claimPageStatus(projectID: string) {
+  const startedAt = Date.now();
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<undefined>((resolve) => {
@@ -55,10 +62,19 @@ async function claimPageStatus(projectID: string) {
   try {
     const lookup = mayLookUp().then((allowed) =>
       allowed && !controller.signal.aborted
-        ? readProjectStatus(projectID, controller.signal)
+        ? readProjectStatus(
+            projectID,
+            controller.signal,
+            PAGE_STATUS_TIMEOUT_MS -
+              DELETION_DATE_MARGIN_MS -
+              (Date.now() - startedAt)
+          )
         : undefined
     );
-    return await Promise.race([lookup, deadline]);
+    const status = await Promise.race([lookup, deadline]);
+    // This worker's clock, read once per request: the page counts the time
+    // left from it, on the server and in the browser alike.
+    return status && { ...status, readAt: Date.now() };
   } finally {
     clearTimeout(timer);
   }
