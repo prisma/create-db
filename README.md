@@ -45,7 +45,8 @@ npx create-db --json
 
 # The command returns once the database accepts a connection (30 s at most).
 # If it has not by then, the result is still printed, with a warning on stderr
-# and "ready": false in the JSON output. Skip the wait:
+# and "ready": false in the JSON output ("pooledReady": false when only the
+# pooled connection string has not answered). Skip the wait:
 npx create-db --no-wait
 
 # Show help

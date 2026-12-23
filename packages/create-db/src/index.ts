@@ -109,7 +109,8 @@ export function createDbCli() {
  * @returns A promise resolving to either a DatabaseResult or DatabaseError
  * @example
  * ```typescript
- * // Resolves once the database accepts a connection. Pass `wait: false` to skip that.
+ * // Resolves once the database accepts a connection, or after 30 s at the latest:
+ * // `result.ready` (and `result.pooledReady`) says which. Pass `wait: false` to skip the wait.
  * const result = await create({ region: "us-east-1" });
  * if (result.success) {
  *   // Keep the connection private. Share the claim details only with the owner.

@@ -478,6 +478,24 @@ describe("readinessWarning", () => {
     });
   });
 
+  it("does not say the direct connection string answered when it was not checked", () => {
+    const notReady = readinessWarning(
+      wait(target("unsupported", "not_postgres_url"), target("timeout", "timeout")),
+      hosts
+    );
+    expect(notReady?.code).toBe("database_not_ready");
+    expect(notReady?.message).toMatch(/^The pooled connection string did not accept a connection within 30 s\./);
+    expect(notReady?.message).not.toMatch(/direct/);
+
+    const unreachable = readinessWarning(
+      wait(target("unsupported", "not_postgres_url"), target("unreachable", "ENOTFOUND")),
+      hosts
+    );
+    expect(unreachable?.code).toBe("database_unreachable");
+    expect(unreachable?.message).toContain("so the pooled connection string was not checked.");
+    expect(unreachable?.message).not.toMatch(/direct|answered/);
+  });
+
   it("is one line", () => {
     for (const result of [
       wait(target("timeout"), target("timeout")),

@@ -178,6 +178,8 @@ export function readinessWarning(
   const unreachable = (host: string | undefined, code: string | undefined, rest: string) =>
     `Could not reach ${host ?? "the database host"} from this machine${code ? ` (${code})` : ""}, ${rest}`;
   const cap = formatWaitCap(wait.capMs);
+  // Only say the direct connection string answered when it was checked and did.
+  const directAnswered = wait.direct.outcome === "ready";
 
   if (wait.direct.outcome === "timeout") {
     return {
@@ -198,7 +200,9 @@ export function readinessWarning(
   if (wait.pooled?.outcome === "timeout") {
     return {
       code: "database_not_ready",
-      message: `The pooled connection string did not accept a connection within ${cap}; the direct one did. Retry it in a few seconds, or use the direct connection string until then.`,
+      message: directAnswered
+        ? `The pooled connection string did not accept a connection within ${cap}; the direct one did. Retry it in a few seconds, or use the direct connection string until then.`
+        : `The pooled connection string did not accept a connection within ${cap}. It may need a few more seconds: retry the connection instead of creating another database.`,
     };
   }
   if (wait.pooled?.outcome === "unreachable") {
@@ -207,7 +211,9 @@ export function readinessWarning(
       message: unreachable(
         hosts.pooled,
         wait.pooled.lastFailure,
-        "so the pooled connection string was not checked. The direct one answered."
+        directAnswered
+          ? "so the pooled connection string was not checked. The direct one answered."
+          : "so the pooled connection string was not checked. The database was created: if this network blocks that port, connect from one that allows it."
       ),
     };
   }
