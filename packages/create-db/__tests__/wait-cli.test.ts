@@ -1040,7 +1040,7 @@ describe("create() from the built package", () => {
     fs.writeFileSync(
       script,
       `
-      import { create } from ${JSON.stringify(path.resolve(__dirname, "../dist/index.mjs"))};
+      import { create } from ${JSON.stringify(new URL("../dist/index.mjs", import.meta.url).href)};
       ${
         body ??
         `const result = await create({ region: "us-east-1" });
@@ -1092,14 +1092,17 @@ describe("create() from the built package", () => {
     directBehavior = () => "hang";
     const started = performance.now();
 
-    const result = await runCreate(
+    // Stopped once the wait has made its first connection, not after a fixed
+    // time: on a slow machine the create may take longer than any timer.
+    const child = runCreate(
       {},
       `const controller = new AbortController();
       let listeners = 0;
-      setTimeout(() => {
+      process.stdin.once("data", () => {
+        process.stdin.destroy();
         listeners = process.listenerCount("SIGINT") + process.listenerCount("SIGTERM");
         controller.abort();
-      }, 400);
+      });
       const result = await create({ region: "us-east-1", signal: controller.signal });
       console.log(JSON.stringify({
         success: result.success,
@@ -1108,6 +1111,9 @@ describe("create() from the built package", () => {
         listeners,
       }));`
     );
+    await vi.waitFor(() => expect(direct.connections).toBe(1), { timeout: 10_000, interval: 10 });
+    child.stdin.write("stop\n");
+    const result = await child;
 
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
