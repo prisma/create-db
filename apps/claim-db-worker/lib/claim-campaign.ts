@@ -3,8 +3,9 @@
  *
  * The CLI tags the claim URL with the command that made the database
  * (`utm_source=create-db`, `create-pg` or `create-postgres`), `utm_medium=cli`
- * and the output mode (`utm_content`). Passing those on to sign-in lets a
- * signup be credited to the command instead of the generic claim button.
+ * and the output mode (`utm_content`). The link that `create-db status` prints
+ * as a reminder has `utm_content=reminder` instead. Passing those on to sign-in
+ * lets a signup be credited to the command instead of the generic claim button.
  *
  * The CLI's `utm_source` can also be a free-text value: the hidden
  * `--user-agent` flag, or `PRISMA_ACTOR_NAME/PRISMA_ACTOR_PROJECT` from the
@@ -27,7 +28,7 @@ const KNOWN_SOURCES = new Set([
   "create_db_web",
 ]);
 const KNOWN_MEDIUMS = new Set(["cli", "claim_button"]);
-const KNOWN_CONTENT = new Set(["default", "json", "env", "quiet"]);
+const KNOWN_CONTENT = new Set(["default", "json", "env", "quiet", "reminder"]);
 
 /** The tags the claim button used before it passed the CLI's on. */
 export const DEFAULT_CLAIM_CAMPAIGN: ClaimCampaign = {
