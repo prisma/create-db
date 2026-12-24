@@ -571,8 +571,15 @@ describe('POST /create with an Idempotency-Key', () => {
 	it('shares one new credential between repeats at the same moment', async () => {
 		const key = crypto.randomUUID();
 		await send(key);
-		const answers = await Promise.all([1, 2, 3].map(() => worker.fetch(request(key), testEnv as any, createExecutionContext())));
-		const bodies = await Promise.all(answers.map((res) => res.json<Body>()));
+		// An instant answer could end the first repeat before the others arrive,
+		// and then each of them rightly gets a credential of its own.
+		const { held, release } = hold();
+		answerConnection = () => held.then(newConnection);
+		const answers = [1, 2, 3].map(() => worker.fetch(request(key), testEnv as any, createExecutionContext()));
+		await vi.waitFor(() => expect(connectionCalls()).toHaveLength(1));
+		await scheduler.wait(50);
+		release();
+		const bodies = await Promise.all((await Promise.all(answers)).map((res) => res.json<Body>()));
 		expect(bodies.every(({ reused }) => reused)).toBe(true);
 		expect(connectionCalls()).toHaveLength(1);
 	});
