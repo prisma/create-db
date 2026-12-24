@@ -12,8 +12,15 @@ function steps() {
 
 // workerd only constructs a WorkflowEntrypoint itself, so run the method on a stand-in `this`
 function runWorkflow(payload: Record<string, unknown>, step = steps()) {
-	return DeleteDbWorkflow.prototype.run.call({ env: { INTEGRATION_TOKEN: 'test-token' } } as any, { payload } as any, step as any);
+	return DeleteDbWorkflow.prototype.run.call(
+		{ env: { INTEGRATION_TOKEN: 'test-token', PROJECT_EXPIRY: expiry } } as any,
+		{ payload } as any,
+		step as any,
+	);
 }
+
+const storeOutcome = vi.fn();
+const expiry = { idFromName: (name: string) => name, get: (id: string) => ({ storeOutcome: (outcome: string) => storeOutcome(id, outcome) }) };
 
 describe('DeleteDbWorkflow', () => {
 	let fetchMock: ReturnType<typeof vi.fn>;
@@ -21,6 +28,7 @@ describe('DeleteDbWorkflow', () => {
 	const deletions = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([url]) => String(url));
 
 	beforeEach(() => {
+		storeOutcome.mockReset().mockResolvedValue(undefined);
 		fetchMock = vi.fn().mockImplementation(async () => new Response(null, { status: 200 }));
 		vi.spyOn(globalThis, 'fetch').mockImplementation(fetchMock as any);
 	});
@@ -95,5 +103,22 @@ describe('DeleteDbWorkflow', () => {
 		await expect(runWorkflow({ projectID: 'proj_1', deleteAt: Date.now() + HOUR_MS })).rejects.toThrow('Failed to delete project');
 
 		await expect(runWorkflow({ deleteAt: Date.now() + HOUR_MS })).rejects.toThrow('No projectID provided.');
+	});
+
+	it('records a deletion only once the project is deleted', async () => {
+		await runWorkflow({ projectID: 'proj_1', deleteAt: Date.now() + HOUR_MS });
+		expect(storeOutcome.mock.calls).toEqual([['proj_1', 'deleted']]);
+
+		storeOutcome.mockClear();
+		fetchMock.mockImplementation(async () => new Response(null, { status: 404, statusText: 'Not Found' }));
+		await expect(runWorkflow({ projectID: 'proj_2', deleteAt: Date.now() + HOUR_MS })).rejects.toThrow('Failed to delete project');
+		expect(storeOutcome).not.toHaveBeenCalled();
+	});
+
+	it('finishes when the deletion cannot be recorded, so the project is not deleted twice', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		storeOutcome.mockRejectedValue(new Error('storage down'));
+		await expect(runWorkflow({ projectID: 'proj_1', deleteAt: Date.now() + HOUR_MS })).resolves.toBeUndefined();
+		expect(deletions()).toHaveLength(1);
 	});
 });

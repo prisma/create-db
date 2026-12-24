@@ -493,7 +493,7 @@ npx create-db claim proj_abc123 --open    # open it in your browser
 
 For an unclaimed database, both commands also give the deletion time when the service knows it: a line such as `Deleted at: 2026-10-30T12:48:58Z (in 1 h 59 min) unless claimed`, and `deletionDate` with `--json`. The UTC time is the service's, and the hint is counted on the service's clock (the `Date` header of its answer), so a wrong clock on your machine does not change either. The hint is left out when the time has passed. A database created before the service kept this time has no such line and no `deletionDate`.
 
-`unclaimed` means the database is available to claim. `claimed_or_deleted` means the service could not find it among unclaimed databases. It may already be claimed, expired, or the project ID may be incorrect. Use `claim` to get the link and sign in to check. If the status service is unavailable, `claim` still gives you the link.
+`unclaimed` means the database is available to claim. `claimed_or_deleted` means the service could not find it among unclaimed databases. It may already be claimed, expired, or the project ID may be incorrect. When the service has a record of what happened, `status` and `claim` say it, and `--json` has `outcome`: `claimed` (open it in the Prisma Console) or `deleted` (create a new database). Without a record there is no `outcome`. Use `claim` to get the link and sign in to check. If the status service is unavailable, `claim` still gives you the link.
 
 | Command | Exit code |
 |---|---|

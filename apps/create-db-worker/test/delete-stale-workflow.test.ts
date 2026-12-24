@@ -18,6 +18,9 @@ function page(data: { id: string; createdAt: string }[], nextCursor: string | nu
 	);
 }
 
+const storeOutcome = vi.fn().mockResolvedValue(undefined);
+const expiry = { idFromName: (name: string) => name, get: (id: string) => ({ storeOutcome: (outcome: string) => storeOutcome(id, outcome) }) };
+
 async function runWorkflow() {
 	const stepNames: string[] = [];
 	const step = {
@@ -28,7 +31,7 @@ async function runWorkflow() {
 	};
 	// workerd only constructs a WorkflowEntrypoint itself, so run the method on a stand-in `this`
 	await DeleteStaleProjectsWorkflow.prototype.run.call(
-		{ env: { INTEGRATION_TOKEN: 'test-token' } } as any,
+		{ env: { INTEGRATION_TOKEN: 'test-token', PROJECT_EXPIRY: expiry } } as any,
 		{} as any,
 		step as any,
 	);
@@ -72,6 +75,11 @@ describe('DeleteStaleProjectsWorkflow', () => {
 		expect(requestsTo('DELETE').map((url) => url.pathname)).toEqual([
 			'/v1/projects/stale-1',
 			'/v1/projects/stale-2',
+		]);
+
+		expect(storeOutcome.mock.calls).toEqual([
+			['stale-1', 'deleted'],
+			['stale-2', 'deleted'],
 		]);
 
 		expect(new Set(stepNames).size).toBe(stepNames.length);
