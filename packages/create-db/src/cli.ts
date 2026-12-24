@@ -9,14 +9,21 @@ import {
   type CliJsonError,
 } from "./cli/errors.js";
 
+const NO_WAIT_HELP =
+  "Return as soon as the database is created, without waiting until it accepts a connection";
+
 type OptionLike = {
   flags?: string;
   long?: string;
+  description?: string;
+  hidden?: boolean;
 };
 
 type CommandLike = {
   name(): string;
   addHelpText(position: "after", text: string): void;
+  helpInformation(): string;
+  removeAllListeners(event: "afterHelp"): void;
   options?: OptionLike[];
   commands?: CommandLike[];
 };
@@ -26,6 +33,10 @@ function simplifyHelpFlags(command: CommandLike) {
     if (!option.flags) {
       continue;
     }
+
+    // The wait is on by default, so the help lists only the flag that turns it off.
+    if (option.long === "--wait") option.hidden = true;
+    if (option.long === "--no-wait") option.description = NO_WAIT_HELP;
 
     option.flags = option.flags
       .replace(" [boolean]", "")
@@ -107,12 +118,25 @@ const connectionHelp =
   "  pooled (pooledConnectionString, DATABASE_URL_POOLED): for your app at runtime\n" +
   "  direct (connectionString, DATABASE_URL): for migrations and Prisma Studio\n" +
   "  If the service returns no direct one, connectionString is the pooled one.";
+const waitHelp =
+  "Waiting for the database:\n" +
+  "  The command returns once the database accepts a connection, after 30 s at most.\n" +
+  "  If it has not by then, the result is still printed, with a warning on stderr\n" +
+  "  and \"ready\": false in --json. Skip the wait with --no-wait or CREATE_DB_WAIT_MS=0.\n" +
+  "  CREATE_DB_WAIT_MS=<milliseconds> sets another limit, 300000 (5 minutes) at most.\n" +
+  "  Ctrl+C or SIGTERM during the wait prints the result first, with a warning,\n" +
+  "  then exits with 130 or 143.";
 const agentHelp =
   "For agents: use --json. Give the user claimUrl and the exact deletionDate.\n" +
   "Create one database per task. Pass --user-agent <agent>/<version>.";
-const afterHelp = `${connectionHelp}\n\n${agentHelp}`;
+const afterHelp = `${connectionHelp}\n\n${waitHelp}\n\n${agentHelp}`;
+const createCommand = program.commands?.find((command) => command.name() === "create");
+if (createCommand) {
+  // trpc-cli copied the create command's help into the root help before the
+  // flags were simplified above. Copy it again, so both list the same flags.
+  program.removeAllListeners("afterHelp");
+  program.addHelpText("after", createCommand.helpInformation());
+}
 program.addHelpText("after", afterHelp);
-program.commands
-  ?.find((command) => command.name() === "create")
-  ?.addHelpText("after", afterHelp);
+createCommand?.addHelpText("after", afterHelp);
 void cli.run(runParams, program as never);

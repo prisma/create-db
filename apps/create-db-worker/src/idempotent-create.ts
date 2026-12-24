@@ -246,7 +246,7 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 		} else {
 			if (body) {
 				this.ctx.waitUntil(
-					recordUpstreamCall(this.env, created, request.analytics).catch(() => console.error('Error recording the upstream call')),
+					recordUpstreamCall(this.env, created, request).catch(() => console.error('Error recording the upstream call')),
 				);
 			}
 			// Nothing was made: the next call may create at once. Any other answer

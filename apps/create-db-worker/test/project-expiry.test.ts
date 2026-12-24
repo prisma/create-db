@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { env, createExecutionContext, waitOnExecutionContext, runInDurableObject, runDurableObjectAlarm } from 'cloudflare:test';
 import CreateDbWorker, { handler as worker } from '../src/index';
-import { ProjectExpiry, toDeletionDate, withDeletionDate } from '../src/project-expiry';
+import { OUTCOME_RETENTION_MS, ProjectExpiry, recordDeletion, toDeletionDate, withDeletionDate } from '../src/project-expiry';
 
 const HOUR_MS = 60 * 60 * 1000;
 const namespace = (env as unknown as { PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry> }).PROJECT_EXPIRY;
@@ -142,5 +142,60 @@ describe('getDeletionDate', () => {
 		expect(await runDurableObjectAlarm(stub)).toBe(true);
 		expect(await stored(projectID)).toEqual({});
 		expect(await createDbWorker().getDeletionDate(projectID)).toBeNull();
+	});
+});
+
+describe('getProjectOutcome', () => {
+	const stubFor = (projectID: string) => namespace.get(namespace.idFromName(projectID));
+
+	it('is null until the project was claimed or deleted', async () => {
+		const projectID = newProject();
+		expect(await createDbWorker().getProjectOutcome(projectID)).toBeNull();
+		await stubFor(projectID).store(Math.ceil(Date.now() / 1000) * 1000 + HOUR_MS);
+		expect(await createDbWorker().getProjectOutcome(projectID)).toBeNull();
+		expect(await createDbWorker().getProjectOutcome('')).toBeNull();
+	});
+
+	it('replaces the deletion time of a claimed project, and outlives it', async () => {
+		const projectID = newProject();
+		const stub = stubFor(projectID);
+		const deleteAt = Math.ceil(Date.now() / 1000) * 1000 + HOUR_MS;
+		await stub.store(deleteAt);
+
+		const before = Date.now();
+		await createDbWorker().recordClaim(projectID);
+
+		expect(await createDbWorker().getProjectOutcome(projectID)).toBe('claimed');
+		expect(await createDbWorker().getDeletionDate(projectID)).toBeNull();
+		expect(await stored(projectID)).toEqual({ outcome: 'claimed' });
+		// The alarm at the deletion time is replaced, so it cannot erase the outcome.
+		const alarm = await runInDurableObject(stub, (_, state) => state.storage.getAlarm());
+		expect(alarm).toBeGreaterThanOrEqual(before + OUTCOME_RETENTION_MS);
+		expect(alarm).toBeGreaterThan(deleteAt);
+
+		expect(await runDurableObjectAlarm(stub)).toBe(true);
+		expect(await stored(projectID)).toEqual({});
+		expect(await createDbWorker().getProjectOutcome(projectID)).toBeNull();
+	});
+
+	it('records a claim for a project without a deletion time, and nothing without a project', async () => {
+		const projectID = newProject();
+		await createDbWorker().recordClaim(projectID);
+		expect(await createDbWorker().getProjectOutcome(projectID)).toBe('claimed');
+		await expect(createDbWorker().recordClaim('')).resolves.toBeUndefined();
+	});
+
+	it('is deleted after a deletion, also once the deletion time alarm has run', async () => {
+		const projectID = newProject();
+		await stubFor(projectID).store(Math.ceil(Date.now() / 1000) * 1000 + HOUR_MS);
+		await runDurableObjectAlarm(stubFor(projectID));
+		await recordDeletion(namespace, projectID);
+		expect(await createDbWorker().getProjectOutcome(projectID)).toBe('deleted');
+	});
+
+	it('never fails a deletion that could not be recorded', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		await expect(recordDeletion(undefined as any, 'proj_1')).resolves.toBeUndefined();
+		expect(error).toHaveBeenCalledWith('Error recording a deletion');
 	});
 });

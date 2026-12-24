@@ -24,6 +24,7 @@ const { default: ClaimPage } = await import("../app/claim/page");
 
 type ContentProps = {
   state?: string;
+  outcome?: string;
   deletionDate?: string;
   renderedAt?: number;
 };
@@ -56,6 +57,17 @@ describe("claim page state lookup", () => {
       key: "GET:203.0.113.9:/claim:status",
     });
     expect(readProjectStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands over whether the database was claimed or deleted, when known", async () => {
+    readProjectStatus.mockResolvedValue({
+      state: "claimed_or_deleted",
+      outcome: "deleted",
+    });
+    await expect(renderedProps({ projectID: "proj_a" })).resolves.toMatchObject({
+      state: "claimed_or_deleted",
+      outcome: "deleted",
+    });
   });
 
   it("stops waiting for a slow lookup and cancels the request", async () => {

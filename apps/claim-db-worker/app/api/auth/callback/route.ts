@@ -22,6 +22,7 @@ import {
   getBaseUrl,
 } from "@/lib/response-utils";
 import { transferProject } from "@/lib/project-transfer";
+import { recordClaim } from "@/lib/claim-record";
 import { linkFreebuffWorkspace, reportFreebuffClaim } from "@/lib/freebuff";
 import { buildRateLimitKey } from "@/lib/server/ratelimit";
 import { type ClaimFailureStep, readOAuthErrorCode } from "@/lib/claim-funnel";
@@ -161,8 +162,9 @@ export async function GET(request: NextRequest) {
       if (projectGone) {
         // Claimed already, into this account: show that, not "expired".
         if (claimed) {
-          // Repairs a link that the first claim could not store.
+          // Repairs what the first claim could not store.
           linkFreebuffWorkspace(projectID, claimed.workspaceId);
+          recordClaim(projectID);
           track("create_db:claim_already_owned", {
             "project-id": projectID,
             "workspace-id": claimed.workspaceId,
@@ -203,9 +205,10 @@ export async function GET(request: NextRequest) {
       tokenData.access_token
     );
     if (transferResult.success) {
-      // The claim is done here. Report it before the lookups below, so a
-      // failed lookup or slow analytics cannot lose the report.
+      // The claim is done here. Report it before the lookups below, so
+      // slow lookups or analytics cannot lose the report.
       reportFreebuffClaim(projectID);
+      recordClaim(projectID);
 
       // Read the workspace and database ids with the user's token
       const { workspaceId, databaseId } = await readClaimedProject(
@@ -307,13 +310,12 @@ async function recoverExpiredDatabase(
     );
   }
 
-  // The new database is claimed at this point: a failed lookup must not lose
-  // the event or show an error. The success page links to the Console's
-  // start page without the ids.
+  recordClaim(newProjectID);
+
   const { workspaceId, databaseId } = await readClaimedProject(
     newProjectID,
     accessToken
-  ).catch(() => ({ workspaceId: "", databaseId: "" }));
+  );
 
   track("create_db:claim_expired_recovered", {
     "project-id": newProjectID,

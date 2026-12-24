@@ -14,8 +14,13 @@ function ClaimPage(props: React.ComponentProps<typeof ClaimContent>) {
 // It mocks the fetch API and window.location to simulate the claim flow,
 // so long as the Management API is functioning properly, this should be as well.
 
+// The page's own question for a late deletion time is answered apart from the
+// claim flow's requests; claim-late-deletion-time.test.tsx covers it.
 const mockFetch = vi.fn();
-global.fetch = mockFetch;
+global.fetch = ((url: string, init?: RequestInit) =>
+  url.startsWith("/api/status")
+    ? Promise.reject(new Error("no late deletion time"))
+    : mockFetch(url, init)) as typeof fetch;
 
 const mockAssign = vi.fn();
 Object.defineProperty(window, "location", {
@@ -172,6 +177,67 @@ describe("claim page", () => {
         )
       );
       expect(mockAssign).toHaveBeenCalled();
+    });
+
+    it("sends the visitor of a claimed database to the Console, without a sign-in here", () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      render(<ClaimPage state="claimed_or_deleted" outcome="claimed" />);
+
+      expect(screen.getByRole("heading")).toHaveTextContent("Already claimed");
+      expect(
+        screen.getByText("Open it in the Console").closest("a")
+      ).toHaveAttribute("href", "https://console.prisma.io/");
+      expect(screen.queryByRole("button")).not.toBeInTheDocument();
+      expect(document.body.textContent).not.toContain("may already be claimed");
+    });
+
+    it("offers a new database in place of a deleted one", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      mockSearchParams.set("region", "eu-central-1");
+      render(<ClaimPage state="claimed_or_deleted" outcome="deleted" />);
+
+      expect(screen.getByRole("heading")).toHaveTextContent("This database was deleted");
+      expect(screen.getByText("npx create-db@latest")).toBeInTheDocument();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Create and claim a new database" })
+      );
+      await waitFor(() => expect(mockAssign).toHaveBeenCalled());
+      const { redirectUri } = JSON.parse(
+        (mockFetch.mock.calls[0]![1] as { body: string }).body
+      ) as { redirectUri: string };
+      expect(redirectUri).toBe(
+        "http://localhost:3000/api/auth/callback?projectID=test-project-123&region=eu-central-1&recover=1"
+      );
+      mockSearchParams.delete("region");
+    });
+
+    it("ignores an outcome while the database is still unclaimed", () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      render(<ClaimPage state="unclaimed" outcome="deleted" />);
+      expect(screen.getByText("Claim your database")).toBeInTheDocument();
+    });
+
+    it("adds a known outcome to the view event", async () => {
+      mockSearchParams.set("projectID", "proj_y");
+      render(
+        <ClaimPage
+          state="claimed_or_deleted"
+          outcome="claimed"
+          analytics={{ key: "phc_outcome_test", host: "https://proxyhog.example.com" }}
+        />
+      );
+      await waitFor(() =>
+        expect(posthogMock.capture).toHaveBeenCalledWith(
+          "create_db:claim_page_viewed_client",
+          {
+            "project-id": "proj_y",
+            "claim-message-variant": "final",
+            "claim-state": "claimed_or_deleted",
+            "claim-outcome": "claimed",
+          }
+        )
+      );
     });
 
     it("tags the view event with the state, so these views stay out of page → claimed", async () => {

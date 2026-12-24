@@ -77,15 +77,26 @@ async function storeDeletionTime(env: CreateEnv, projectID: unknown, deleteAt: n
 	}
 }
 
-/** Writes the duration and the status of the upstream call to the data point and the PostHog event. */
+/**
+ * The region of a create request for the data point. It is the caller's own
+ * text, so anything that does not look like a region is stored as `other`.
+ */
+function regionLabel(region: unknown): string {
+	return typeof region === 'string' && /^[a-z]{2}-[a-z]{4,10}-\d$/.test(region) ? region : 'other';
+}
+
+/**
+ * Writes the duration and the status of the upstream call to the data point and
+ * the PostHog event, and the requested region to the data point.
+ */
 export async function recordUpstreamCall(
 	env: CreateEnv,
 	{ status, upstreamDurationMs }: CreatedProject,
-	event: AnalyticsEvent | undefined,
+	{ region, analytics: event }: { region: string; analytics?: AnalyticsEvent },
 ): Promise<void> {
 	const analyticsPromise = env.CREATE_DB_DATASET.writeDataPoint({
-		blobs: ['database_created'],
-		// Queries read these by position (double1, double2): only append.
+		// Queries read these by position (blob1, double1, ...): only append.
+		blobs: ['database_created', regionLabel(region)],
 		doubles: [upstreamDurationMs, status],
 		indexes: ['create_db'],
 	});
@@ -111,7 +122,7 @@ export async function recordUpstreamCall(
 export async function finishCreate(
 	env: CreateEnv,
 	created: CreatedProject,
-	{ ttlMs, analytics }: { ttlMs?: number; analytics?: AnalyticsEvent },
+	{ region, ttlMs, analytics }: { region: string; ttlMs?: number; analytics?: AnalyticsEvent },
 ): Promise<void> {
 	const { ok, text, deleteAt } = created;
 	try {
@@ -124,7 +135,7 @@ export async function finishCreate(
 
 		const expiryPromise = ok ? storeDeletionTime(env, projectID, deleteAt) : Promise.resolve();
 
-		await Promise.all([workflowPromise, expiryPromise, recordUpstreamCall(env, created, analytics)]);
+		await Promise.all([workflowPromise, expiryPromise, recordUpstreamCall(env, created, { region, analytics })]);
 	} catch (e) {
 		console.error('Error in background tasks:', e);
 	}

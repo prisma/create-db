@@ -48,6 +48,7 @@ npx create-postgres regions
 | `--copy` | `-c` | Copy connection string to clipboard |
 | `--quiet` | `-q` | Output only the connection string (the claim URL goes to stderr) |
 | `--open` | `-o` | Open claim URL in browser |
+| `--no-wait` | | Return as soon as the database is created, without waiting until it accepts a connection |
 | `--help` | `-h` | Show help message |
 | `--version` | | Show version |
 

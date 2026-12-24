@@ -1,10 +1,12 @@
 import { WorkflowEntrypoint, WorkflowEvent, WorkflowStep } from 'cloudflare:workers';
 import { MAX_TTL_MS } from './ttl';
+import { recordDeletion, type ProjectExpiry } from './project-expiry';
 
 type Params = Record<string, never>;
 
 type Env = {
 	INTEGRATION_TOKEN: string;
+	PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry>;
 };
 
 type Project = {
@@ -92,6 +94,7 @@ export class DeleteStaleProjectsWorkflow extends WorkflowEntrypoint<Env, Params>
 					throw new Error(`Failed to delete project ${project.id}: ${deleteRes.statusText}`);
 				}
 
+				await recordDeletion(this.env.PROJECT_EXPIRY, project.id);
 				console.log(`Deleted stale project: ${project.id} (${project.name})`);
 			});
 		}

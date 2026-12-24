@@ -12,13 +12,21 @@ import { getCommandName } from "./database.js";
  *
  * - `unclaimed`: still create-db's; it can be claimed.
  * - `claimed_or_deleted`: the project was not found. It may have been
- *   claimed or deleted, or the ID may be incorrect.
+ *   claimed or deleted, or the ID may be incorrect. `outcome` says which of
+ *   the first two it was, when the worker knows.
  */
 export type ProjectState = "unclaimed" | "claimed_or_deleted";
+
+export type ProjectOutcome = "claimed" | "deleted";
 
 export type ProjectStatus = {
   projectId: string;
   state: ProjectState;
+  /**
+   * What happened to a `claimed_or_deleted` database. Absent when the worker
+   * sends none: an older worker, no record of the database, or a wrong ID.
+   */
+  outcome?: ProjectOutcome;
   /**
    * When an `unclaimed` database is deleted, ISO 8601 UTC such as
    * `2026-10-30T12:48:58Z`. Absent when the worker sends none: an older
@@ -170,7 +178,7 @@ export async function lookupProjectStatus(
   url.searchParams.set("projectID", projectId);
 
   let response: Response;
-  let body: { state?: unknown; deletionDate?: unknown } | undefined;
+  let body: { state?: unknown; deletionDate?: unknown; outcome?: unknown } | undefined;
   try {
     response = await fetchImpl(url, {
       headers: { Accept: "application/json" },
@@ -215,6 +223,10 @@ export async function lookupProjectStatus(
       status: {
         projectId,
         state: body.state,
+        ...(body.state === "claimed_or_deleted" &&
+        (body.outcome === "claimed" || body.outcome === "deleted")
+          ? { outcome: body.outcome }
+          : {}),
         ...(deletionTime === undefined ? {} : { deletionDate: toDeletionDate(deletionTime) }),
         ...(deletionTime === undefined || !Number.isFinite(answeredAt)
           ? {}

@@ -38,6 +38,7 @@ const STATUS_ANSWERS: Record<string, { status: number; body: unknown }> = {
   proj_fresh: { status: 200, body: { state: "unclaimed" } },
   proj_far: { status: 200, body: { state: "unclaimed", deletionDate: FAR_TIME } },
   proj_gone: { status: 200, body: { state: "claimed_or_deleted" } },
+  proj_claimed: { status: 200, body: { state: "claimed_or_deleted", outcome: "claimed" } },
   proj_broken: { status: 503, body: { state: "unknown" } },
   proj_busy: { status: 429, body: { error: "rate_limited" } },
 };
@@ -274,6 +275,19 @@ describe("create-db status without a project id", () => {
     });
     expectNoSecret(result);
     expectNoSecret(json);
+  });
+
+  it("says the database of the file was claimed when the claim service knows it", async () => {
+    writeEnv("proj_claimed", PAST_TIME);
+    expect((await runCli(["status"])).stdout).toBe(
+      "proj_claimed is already claimed. Open it in the Prisma Console: https://console.prisma.io"
+    );
+    expect(JSON.parse((await runCli(["status", "--json"])).stdout)).toEqual({
+      success: true,
+      projectId: "proj_claimed",
+      state: "claimed_or_deleted",
+      outcome: "claimed",
+    });
   });
 
   it.each([

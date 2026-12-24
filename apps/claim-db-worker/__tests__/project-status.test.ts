@@ -274,6 +274,71 @@ describe("deletion time of an unclaimed database", () => {
   });
 });
 
+// What happened to a database that create-db no longer has.
+describe("outcome of a claimed or deleted database", () => {
+  const getProjectOutcome = vi.fn();
+
+  beforeEach(() => {
+    getProjectOutcome.mockReset();
+    context.mockReturnValue({
+      env: {
+        CLAIM_DB_RATE_LIMITER: { limit },
+        CREATE_DB_WORKER: { getProjectOutcome },
+      },
+    });
+    mockFetch.mockResolvedValue({ ok: false, status: 404 });
+  });
+
+  it.each(["claimed", "deleted"])("is %s when the create-db worker says so", async (outcome) => {
+    getProjectOutcome.mockResolvedValue(outcome);
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({
+      state: "claimed_or_deleted",
+      outcome,
+    });
+    expect(getProjectOutcome).toHaveBeenCalledWith("proj_a");
+
+    const response = await status("projectID=proj_a");
+    expect(response.status).toBe(200);
+    // `state` keeps the value released CLIs know.
+    await expect(response.json()).resolves.toEqual({
+      state: "claimed_or_deleted",
+      outcome,
+    });
+  });
+
+  it.each([
+    ["has no record", () => Promise.resolve(null)],
+    ["answers with another word", () => Promise.resolve("moved")],
+    ["fails", () => Promise.reject(new Error("worker down"))],
+  ])("is left out when the create-db worker %s", async (_, answer) => {
+    getProjectOutcome.mockImplementation(answer);
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({
+      state: "claimed_or_deleted",
+    });
+  });
+
+  it("is never reported for a database that is still unclaimed, or in an unknown state", async () => {
+    getProjectOutcome.mockResolvedValue("claimed");
+    mockFetch.mockResolvedValue({ ok: true, status: 200 });
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({ state: "unclaimed" });
+    mockFetch.mockResolvedValue({ ok: false, status: 500 });
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({ state: "unknown" });
+  });
+
+  it("stops waiting for a slow answer after 250 ms, and keeps the state", async () => {
+    vi.useFakeTimers();
+    try {
+      getProjectOutcome.mockReturnValue(new Promise(() => {}));
+      const result = readProjectStatus("proj_a");
+      await vi.advanceTimersByTimeAsync(250);
+      await expect(result).resolves.toEqual({ state: "claimed_or_deleted" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("GET /api/status", () => {
   it("answers a bare 404 as claimed_or_deleted, never as one of the two, with only the state and no caching", async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });

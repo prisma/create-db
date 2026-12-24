@@ -27,6 +27,9 @@ vi.mock("@/lib/freebuff", () => ({
   linkFreebuffWorkspace: vi.fn(),
 }));
 
+const recordClaim = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/claim-record", () => ({ recordClaim }));
+
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
 
@@ -78,6 +81,20 @@ beforeEach(() => {
 });
 
 describe("after a claim", () => {
+  it("records no claim when the transfer fails", async () => {
+    vi.mocked(validateProject).mockResolvedValue(undefined);
+    vi.mocked(transferProject).mockResolvedValue({
+      success: false,
+      status: 500,
+      error: "no",
+      transferResponse: null,
+    });
+    accountHas({});
+
+    expect((await landsOn("projectID=proj_a")).pathname).toBe("/error");
+    expect(recordClaim).not.toHaveBeenCalled();
+  });
+
   it("a first claim lands on the success page with the database's Console ids, and creates nothing", async () => {
     vi.mocked(validateProject).mockResolvedValue(undefined);
     vi.mocked(transferProject).mockResolvedValue({
@@ -104,6 +121,7 @@ describe("after a claim", () => {
       databaseId: "db1",
     });
     expect(createTemporaryDatabase).not.toHaveBeenCalled();
+    expect(recordClaim.mock.calls).toEqual([["proj_a"]]);
   });
 
   it("reopening the claim link after the claim lands on the same database, with no second transfer or project", async () => {
@@ -115,6 +133,8 @@ describe("after a claim", () => {
     expect(url.pathname).toBe("/success");
     expect(url.searchParams.get("workspaceId")).toBe("ws1");
     expect(url.searchParams.has("recovered")).toBe(false);
+    // The database is in this account, so an earlier claim is certain.
+    expect(recordClaim.mock.calls).toEqual([["proj_a"]]);
     expect(transferProject).not.toHaveBeenCalled();
     expect(createTemporaryDatabase).not.toHaveBeenCalled();
   });
@@ -150,6 +170,8 @@ describe("after a claim", () => {
 
     const url = await landsOn("projectID=proj_a&region=eu-central-1");
 
+    // Claimed elsewhere or deleted: not certain, so nothing is recorded.
+    expect(recordClaim).not.toHaveBeenCalled();
     // The token covers one workspace, so the lookup can't see the other one.
     // A replacement is only made after the person clicks on /expired.
     expect(url.pathname).toBe("/expired");
@@ -176,6 +198,7 @@ describe("after a claim", () => {
     expect(url.searchParams.get("recovered")).toBe("1");
     expect(url.searchParams.get("projectID")).toBe("new");
     expect(createTemporaryDatabase).toHaveBeenCalledTimes(1);
+    expect(recordClaim.mock.calls).toEqual([["proj_new"]]);
   });
 
   it("refreshing the recovery callback makes no second database", async () => {

@@ -254,6 +254,7 @@ describe("CreateFlags schema", () => {
           quiet: false,
           open: true,
           userAgent: "test/2.0.0",
+          wait: true,
         });
       }
     });
@@ -271,7 +272,25 @@ describe("CreateFlags schema", () => {
         expect(result.data.quiet).toBe(false);
         expect(result.data.open).toBe(false);
         expect(result.data.userAgent).toBeUndefined();
+        expect(result.data.wait).toBe(true);
       }
+    });
+  });
+
+  describe("wait field", () => {
+    it("is on by default", () => {
+      const result = CreateFlags.safeParse({});
+      expect(result.success && result.data.wait).toBe(true);
+    });
+
+    it("accepts false, as --no-wait sets it", () => {
+      const result = CreateFlags.safeParse({ wait: false });
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.wait).toBe(false);
+    });
+
+    it("rejects a value that is not a boolean", () => {
+      expect(CreateFlags.safeParse({ wait: "later" }).success).toBe(false);
     });
   });
 

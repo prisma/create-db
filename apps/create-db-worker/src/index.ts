@@ -4,7 +4,7 @@ import DeleteStaleProjectsWorkflow from './delete-stale-workflow';
 import { PosthogEventCapture } from './analytics';
 import { parseTtlMsInput, isTtlMsInRange } from './ttl';
 import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
-import { ProjectExpiry, toDeletionDate, withDeletionDate } from './project-expiry';
+import { ProjectExpiry, type ProjectOutcome, toDeletionDate, withDeletionDate } from './project-expiry';
 import { type AnalyticsEvent, createProject, finishCreate, storeFreebuffClick } from './create-project';
 import { type Answer, IdempotentCreate, errorAnswer, idempotencyObjectName, parseIdempotencyKey } from './idempotent-create';
 
@@ -269,7 +269,7 @@ export const handler = {
 			}
 
 			const created = await createProject(env, { region, name, userAgent, ttlMs: parsedTtlMs });
-			ctx.waitUntil(finishCreate(env, created, { ttlMs: parsedTtlMs, analytics: analyticsData }));
+			ctx.waitUntil(finishCreate(env, created, { region, ttlMs: parsedTtlMs, analytics: analyticsData }));
 
 			// Before answering, so that a claim always finds the click id.
 			if (freebuffClickId) {
@@ -366,5 +366,32 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 		const expiry = this.env.PROJECT_EXPIRY;
 		const deleteAt = await expiry.get(expiry.idFromName(projectID)).read();
 		return deleteAt === null || deleteAt <= Date.now() ? null : toDeletionDate(deleteAt);
+	}
+
+	/**
+	 * Remembers that a project was claimed, so its claim link can say so. The
+	 * claim worker calls this once the transfer has worked, or when it finds the
+	 * project in the signed-in user's account.
+	 */
+	async recordClaim(projectID: string): Promise<void> {
+		if (typeof projectID !== 'string' || !projectID) {
+			return;
+		}
+		const expiry = this.env.PROJECT_EXPIRY;
+		await expiry.get(expiry.idFromName(projectID)).storeOutcome('claimed');
+	}
+
+	/**
+	 * Whether a project was claimed or deleted. Null when neither is recorded:
+	 * it is still unclaimed, it left create-db before outcomes were kept or more
+	 * than 90 days ago, or the id is wrong. Like `getDeletionDate`, only the
+	 * claim worker can call this.
+	 */
+	async getProjectOutcome(projectID: string): Promise<ProjectOutcome | null> {
+		if (typeof projectID !== 'string' || !projectID) {
+			return null;
+		}
+		const expiry = this.env.PROJECT_EXPIRY;
+		return expiry.get(expiry.idFromName(projectID)).readOutcome();
 	}
 }
