@@ -126,14 +126,26 @@ describe('upstream create duration', () => {
 		expect(writeDataPoint).not.toHaveBeenCalled();
 	});
 
-	it('keeps the existing positions of the data point and adds only numbers', async () => {
+	it('keeps the existing positions of the data point', async () => {
 		const { writeDataPoint } = await create(() => upstreamAnswer(CREATED, 201));
 
 		expect(writeDataPoint.mock.calls[0]?.[0]).toEqual({
-			blobs: ['database_created'],
+			blobs: ['database_created', 'us-east-1'],
 			doubles: [HEADERS_MS + BODY_MS, 201],
 			indexes: ['create_db'],
 		});
+	});
+
+	it.each([
+		['eu-central-1', 'eu-central-1'],
+		['ap-southeast-1', 'ap-southeast-1'],
+		['not a region', 'other'],
+		['x'.repeat(20_000), 'other'],
+		[42, 'other'],
+	])('records the region of the request (%#)', async (region, label) => {
+		const { writeDataPoint } = await create(() => upstreamAnswer(FAILED, 400), { region });
+
+		expect(writeDataPoint.mock.calls[0]?.[0].blobs).toEqual(['database_created', label]);
 	});
 
 	it('adds nothing but the duration and the status to the event', async () => {

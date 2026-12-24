@@ -26,6 +26,14 @@ interface Env {
 export { DeleteDbWorkflow, DeleteStaleProjectsWorkflow, FreebuffClick, ProjectExpiry };
 
 /**
+ * The region of a create request for the data point. It is the caller's own
+ * text, so anything that does not look like a region is stored as `other`.
+ */
+function regionLabel(region: unknown): string {
+	return typeof region === 'string' && /^[a-z]{2}-[a-z]{4,10}-\d$/.test(region) ? region : 'other';
+}
+
+/**
  * Keeps a project's deletion time for the claim page. Never throws: a failure
  * costs that page the exact time and nothing else.
  */
@@ -279,8 +287,8 @@ export const handler = {
 					const expiryPromise = prismaResponse.ok ? storeDeletionTime(env, projectID, deleteAt) : Promise.resolve();
 
 					const analyticsPromise = env.CREATE_DB_DATASET.writeDataPoint({
-						blobs: ['database_created'],
-						// Queries read these by position (double1, double2): only append.
+						// Queries read these by position (blob1, double1, ...): only append.
+						blobs: ['database_created', regionLabel(region)],
 						doubles: [upstreamDurationMs, prismaResponse.status],
 						indexes: ['create_db'],
 					});
