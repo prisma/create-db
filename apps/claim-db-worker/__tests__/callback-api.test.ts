@@ -136,38 +136,88 @@ describe("auth callback API", () => {
       );
     });
 
-    it("reports the claim even when the lookups after it fail", async () => {
-      const { exchangeCodeForToken, validateProject } = await import(
-        "@/lib/auth-utils"
-      );
-      const { transferProject } = await import("@/lib/project-transfer");
+    it.each([
+      { lookup: "project", failingPath: /test-project-123$/, workspaceId: "" },
+      {
+        lookup: "database",
+        failingPath: /\/databases$/,
+        workspaceId: "test-workspace-123",
+      },
+    ])(
+      "still completes the claim when the $lookup lookup after it fails",
+      async ({ failingPath, workspaceId }) => {
+        const { exchangeCodeForToken, validateProject } = await import(
+          "@/lib/auth-utils"
+        );
+        const { redirectToError, redirectToSuccess } = await import(
+          "@/lib/response-utils"
+        );
+        const { transferProject } = await import("@/lib/project-transfer");
+        const { linkFreebuffWorkspace, reportFreebuffClaim } = await import(
+          "@/lib/freebuff"
+        );
 
-      vi.mocked(exchangeCodeForToken).mockResolvedValue({
-        access_token: "test-token",
-      });
-      vi.mocked(validateProject).mockResolvedValue(undefined);
-      vi.mocked(transferProject).mockResolvedValue({
-        success: true,
-        status: 200,
-        transferResponse: {},
-      });
-
-      mockFetch
-        .mockRejectedValueOnce(new Error("project request failed"))
-        .mockResolvedValue({
-          ok: true,
-          json: async () => ({}),
+        vi.mocked(exchangeCodeForToken).mockResolvedValue({
+          access_token: "test-token",
+        });
+        vi.mocked(validateProject).mockResolvedValue(undefined);
+        vi.mocked(transferProject).mockResolvedValue({
+          success: true,
+          status: 200,
+          transferResponse: {},
+        });
+        mockFetch.mockReset();
+        mockFetch.mockImplementation(async (url: string) => {
+          if (failingPath.test(String(url))) {
+            throw new Error("network down");
+          }
+          return {
+            ok: true,
+            json: async () => ({
+              data: { workspace: { id: "wksp_test-workspace-123" } },
+            }),
+          };
         });
 
-      await GET(
-        new NextRequest(
+        const request = new NextRequest(
           "http://localhost:3000/api/auth/callback?code=test-code&state=test-state&projectID=test-project-123"
-        )
-      );
+        );
+        await GET(request);
 
-      const { reportFreebuffClaim } = await import("@/lib/freebuff");
-      expect(reportFreebuffClaim).toHaveBeenCalledWith("test-project-123");
-    });
+        expect(redirectToError).not.toHaveBeenCalled();
+        expect(redirectToSuccess).toHaveBeenCalledWith(
+          request,
+          "test-project-123",
+          workspaceId,
+          ""
+        );
+        expect(reportFreebuffClaim).toHaveBeenCalledWith("test-project-123");
+        // Reported before the lookups, so a slow one cannot lose the report.
+        const projectLookup = mockFetch.mock.calls.findIndex(([url]) =>
+          String(url).endsWith("/test-project-123")
+        );
+        expect(
+          vi.mocked(reportFreebuffClaim).mock.invocationCallOrder[0]
+        ).toBeLessThan(mockFetch.mock.invocationCallOrder[projectLookup]!);
+        // The create-db worker ignores an empty workspace id.
+        expect(linkFreebuffWorkspace).toHaveBeenCalledWith(
+          "test-project-123",
+          workspaceId
+        );
+
+        await drainWorkerTasks();
+        const claimed = mockFetch.mock.calls
+          .filter(([url]) => String(url).includes("proxyhog"))
+          .map(([, init]) => JSON.parse((init as { body: string }).body))
+          .filter(({ event }) => event === "create_db:claim_successful");
+        expect(claimed).toHaveLength(1);
+        // An id that is not known is left out, not sent as an empty string.
+        expect(claimed[0].properties["workspace-id"]).toBe(
+          workspaceId || undefined
+        );
+        expect(claimed[0].properties).not.toHaveProperty("database-id");
+      }
+    );
   });
 
   describe("error handling", () => {

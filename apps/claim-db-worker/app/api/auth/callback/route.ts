@@ -203,8 +203,8 @@ export async function GET(request: NextRequest) {
       tokenData.access_token
     );
     if (transferResult.success) {
-      // The claim is done here. Report it before the lookups below, so a
-      // failed lookup or slow analytics cannot lose the report.
+      // The claim is done here. Report it before the lookups below, so
+      // slow lookups or analytics cannot lose the report.
       reportFreebuffClaim(projectID);
 
       // Read the workspace and database ids with the user's token
@@ -307,13 +307,10 @@ async function recoverExpiredDatabase(
     );
   }
 
-  // The new database is claimed at this point: a failed lookup must not lose
-  // the event or show an error. The success page links to the Console's
-  // start page without the ids.
   const { workspaceId, databaseId } = await readClaimedProject(
     newProjectID,
     accessToken
-  ).catch(() => ({ workspaceId: "", databaseId: "" }));
+  );
 
   track("create_db:claim_expired_recovered", {
     "project-id": newProjectID,

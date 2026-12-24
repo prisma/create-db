@@ -46,25 +46,34 @@ async function readDatabaseId(
 
 /**
  * Reads the workspace and database ids of a project that was just claimed,
- * with the signed-in user's token.
+ * with the signed-in user's token. Never throws: the claim is done, so a
+ * failed lookup must not lose its event or show an error. An id that could
+ * not be read is empty, and the success page then links to the Console's
+ * start page.
  */
 export async function readClaimedProject(
   projectID: string,
   accessToken: string
 ): Promise<ClaimedProject> {
-  const projectDetailsRes = await getProjectWithUserToken(
-    projectID,
-    "",
-    accessToken
-  );
-  const projectDetails = (await projectDetailsRes.json()) as {
-    data?: { workspace?: { id?: string } };
-  };
-  const workspaceId = (projectDetails.data?.workspace?.id ?? "").replace(
-    /^wksp_/,
-    ""
-  );
-  const databaseId = await readDatabaseId(projectID, accessToken);
+  let workspaceId = "";
+  let databaseId = "";
+  try {
+    const projectDetailsRes = await getProjectWithUserToken(
+      projectID,
+      "",
+      accessToken
+    );
+    const projectDetails = (await projectDetailsRes.json()) as {
+      data?: { workspace?: { id?: string } };
+    };
+    workspaceId = (projectDetails.data?.workspace?.id ?? "").replace(
+      /^wksp_/,
+      ""
+    );
+    databaseId = await readDatabaseId(projectID, accessToken);
+  } catch {
+    console.error("Failed to read the ids of a claimed project");
+  }
 
   return { workspaceId, databaseId };
 }
