@@ -1,5 +1,6 @@
 import { WorkflowEntrypoint, WorkflowEvent, WorkflowStep } from 'cloudflare:workers';
 import { parseTtlMsInput, clampTtlMs } from './ttl';
+import { recordDeletion, type ProjectExpiry } from './project-expiry';
 
 type Params = {
 	projectID: string;
@@ -13,6 +14,7 @@ const CLOCK_TOLERANCE_MS = 1000;
 
 type Env = {
 	INTEGRATION_TOKEN: string;
+	PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry>;
 };
 
 export class DeleteDbWorkflow extends WorkflowEntrypoint<Env, Params> {
@@ -57,6 +59,7 @@ export class DeleteDbWorkflow extends WorkflowEntrypoint<Env, Params> {
 			throw new Error(`Failed to delete project: ${res.statusText}`);
 		}
 
+		await recordDeletion(this.env.PROJECT_EXPIRY, projectID);
 	}
 }
 

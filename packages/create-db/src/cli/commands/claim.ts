@@ -76,6 +76,7 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
       projectId,
       claimUrl,
       ...(state ? { state } : {}),
+      ...(status?.outcome ? { outcome: status.outcome } : {}),
       ...(deletionDate ? { deletionDate } : {}),
       ...(input.open ? { opened } : {}),
     });
@@ -84,7 +85,11 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
 
   if (state === "claimed_or_deleted") {
     console.log(
-      `${projectId} may already be claimed or expired. Sign in to check.`
+      status?.outcome === "claimed"
+        ? `${projectId} is already claimed. Open it in the Prisma Console: https://console.prisma.io`
+        : status?.outcome === "deleted"
+          ? `${projectId} was deleted. The claim page offers a new database.`
+          : `${projectId} may already be claimed or expired. Sign in to check.`
     );
   }
   if (opened) {

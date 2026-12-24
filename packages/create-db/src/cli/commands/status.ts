@@ -14,6 +14,7 @@ import {
   lookupProjectStatus,
   readSavedDatabase,
   reminderClaimUrl,
+  type ProjectStatus,
 } from "../../core/status.js";
 import type { CliJsonError, CliWarning } from "../errors.js";
 import {
@@ -62,7 +63,17 @@ export async function failLookup(
   return exitWhenFlushed(1);
 }
 
-function printClaimedOrDeleted(projectId: string) {
+function printClaimedOrDeleted({ projectId, outcome }: ProjectStatus) {
+  if (outcome === "claimed") {
+    console.log(
+      `${projectId} is already claimed. Open it in the Prisma Console: https://console.prisma.io`
+    );
+    return;
+  }
+  if (outcome === "deleted") {
+    console.log(`${projectId} was deleted. To get a new database, run: npx create-db@latest`);
+    return;
+  }
   console.log(
     `${projectId} may already be claimed or expired. If you claimed it, it is in your Prisma Console: https://console.prisma.io`
   );
@@ -95,9 +106,14 @@ async function handleSavedStatus(input: StatusFlagsInput): Promise<void> {
 
   if (status?.state === "claimed_or_deleted") {
     if (input.json) {
-      printJson({ success: true, projectId, state: status.state });
+      printJson({
+        success: true,
+        projectId,
+        state: status.state,
+        ...(status.outcome ? { outcome: status.outcome } : {}),
+      });
     } else {
-      printClaimedOrDeleted(projectId);
+      printClaimedOrDeleted(status);
     }
     return exitWhenFlushed(0);
   }
@@ -176,7 +192,7 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
     return failLookup(lookup, input.json);
   }
 
-  const { state, deletionDate, remainingMs } = lookup.status;
+  const { state, outcome, deletionDate, remainingMs } = lookup.status;
   const claimUrl =
     state === "unclaimed" ? projectClaimUrl(claimWorkerUrl, projectId) : undefined;
 
@@ -185,6 +201,7 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
       success: true,
       projectId,
       state,
+      ...(outcome ? { outcome } : {}),
       ...(claimUrl ? { claimUrl } : {}),
       ...(deletionDate ? { deletionDate } : {}),
     });
@@ -193,7 +210,7 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
     console.log(`Claim it for free, no card: ${claimUrl}`);
     if (deletionDate) console.log(formatDeletionLine(deletionDate, remainingMs));
   } else {
-    printClaimedOrDeleted(projectId);
+    printClaimedOrDeleted(lookup.status);
   }
   return exitWhenFlushed(0);
 }

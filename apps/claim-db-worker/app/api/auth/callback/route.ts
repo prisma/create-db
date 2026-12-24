@@ -22,6 +22,7 @@ import {
   getBaseUrl,
 } from "@/lib/response-utils";
 import { transferProject } from "@/lib/project-transfer";
+import { recordClaim } from "@/lib/claim-record";
 import { linkFreebuffWorkspace, reportFreebuffClaim } from "@/lib/freebuff";
 import { buildRateLimitKey } from "@/lib/server/ratelimit";
 import { type ClaimFailureStep, readOAuthErrorCode } from "@/lib/claim-funnel";
@@ -161,8 +162,9 @@ export async function GET(request: NextRequest) {
       if (projectGone) {
         // Claimed already, into this account: show that, not "expired".
         if (claimed) {
-          // Repairs a link that the first claim could not store.
+          // Repairs what the first claim could not store.
           linkFreebuffWorkspace(projectID, claimed.workspaceId);
+          recordClaim(projectID);
           track("create_db:claim_already_owned", {
             "project-id": projectID,
             "workspace-id": claimed.workspaceId,
@@ -206,6 +208,7 @@ export async function GET(request: NextRequest) {
       // The claim is done here. Report it before the lookups below, so
       // slow lookups or analytics cannot lose the report.
       reportFreebuffClaim(projectID);
+      recordClaim(projectID);
 
       // Read the workspace and database ids with the user's token
       const { workspaceId, databaseId } = await readClaimedProject(
@@ -306,6 +309,8 @@ async function recoverExpiredDatabase(
       `Status: ${transferResult.status}\nResponse: ${transferResult.error}`
     );
   }
+
+  recordClaim(newProjectID);
 
   const { workspaceId, databaseId } = await readClaimedProject(
     newProjectID,

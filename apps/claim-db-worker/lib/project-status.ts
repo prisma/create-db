@@ -9,14 +9,22 @@ import { getEnv } from "@/lib/env";
  * - `unclaimed`: the project is still create-db's; the claim page can claim it.
  * - `claimed_or_deleted`: create-db no longer has the project. It was either
  *   claimed into someone's workspace or deleted at the end of its lifetime.
- *   Without a stored claim record the Management API answers both with the
- *   same 404, so they are one state until such a record exists.
+ *   The Management API answers both with the same 404. `outcome` says which,
+ *   when the create-db worker recorded it.
  * - `unknown`: the lookup failed; callers fall back to today's behaviour.
  */
 export type ProjectState = "unclaimed" | "claimed_or_deleted" | "unknown";
 
+export type ProjectOutcome = "claimed" | "deleted";
+
 export type ProjectStatus = {
   state: ProjectState;
+  /**
+   * Which of the two a `claimed_or_deleted` database was. Absent when there
+   * is no record of it (it left create-db before records were kept, or the id
+   * is wrong), or when the create-db worker could not be asked in time.
+   */
+  outcome?: ProjectOutcome;
   /**
    * When an `unclaimed` database is deleted: the time its delete workflow is
    * scheduled for, ISO 8601 UTC such as `2026-10-30T12:48:58Z` (DR-9407).
@@ -29,9 +37,9 @@ export type ProjectStatus = {
 // The status API can wait longer than the sign-in page.
 const LOOKUP_TIMEOUT_MS = 1500;
 
-// The deletion time is an extra: the longest an unclaimed state waits for it.
-// A caller with a deadline of its own passes the time it has left instead.
-const DELETION_DATE_TIMEOUT_MS = 250;
+// The deletion time and the outcome are extras: the longest a state waits for
+// one. A caller with a deadline of its own passes the time it has left instead.
+const DETAIL_TIMEOUT_MS = 250;
 
 // Prisma project ids, such as `proj_...` or a bare cuid.
 const PROJECT_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
@@ -43,24 +51,28 @@ export function isProjectId(value: unknown): value is string {
 /**
  * Looks the project up with create-db's own token. Never throws, never
  * returns the API's response text and defaults to a 1.5 s timeout (`unknown`).
- * An unclaimed database also gets its deletion time, when the create-db
- * worker has it within `deletionDateTimeoutMs` of this call (250 ms at most).
+ * An unclaimed database also gets its deletion time, and one that is gone its
+ * outcome, when the create-db worker has it within `detailTimeoutMs` of this
+ * call (250 ms at most).
  */
 export async function readProjectStatus(
   projectID: string,
   signal?: AbortSignal,
-  deletionDateTimeoutMs: number = DELETION_DATE_TIMEOUT_MS
+  detailTimeoutMs: number = DETAIL_TIMEOUT_MS
 ): Promise<ProjectStatus> {
   if (!isProjectId(projectID)) {
     return { state: "unknown" };
   }
 
-  // Asked at the same time as the state, so it adds no wait of its own.
-  const deletionDateLookup = readDeletionDate(
-    projectID,
-    Math.max(0, Math.min(deletionDateTimeoutMs, DELETION_DATE_TIMEOUT_MS))
-  );
+  // Asked at the same time as the state, so they add no wait of their own.
+  const timeoutMs = Math.max(0, Math.min(detailTimeoutMs, DETAIL_TIMEOUT_MS));
+  const deletionDateLookup = readDeletionDate(projectID, timeoutMs);
+  const outcomeLookup = readOutcome(projectID, timeoutMs);
   const state = await readProjectState(projectID, signal);
+  if (state === "claimed_or_deleted") {
+    const outcome = await outcomeLookup;
+    return outcome ? { state, outcome } : { state };
+  }
   if (state !== "unclaimed") {
     return { state };
   }
@@ -86,8 +98,8 @@ async function readProjectState(
       }
     );
 
-    // A bare 404 is the same for a claimed and a deleted project, so it is
-    // never reported as one of the two.
+    // A bare 404 is the same for a claimed and a deleted project, so this
+    // state never names one of the two.
     if (response.status === 404) {
       return "claimed_or_deleted";
     }
@@ -98,24 +110,51 @@ async function readProjectState(
 }
 
 /** The create-db worker, as this lookup calls it through its service binding. */
-type DeletionDateSource = {
+type CreateDbWorker = {
   getDeletionDate(projectID: string): Promise<string | null>;
+  getProjectOutcome(projectID: string): Promise<string | null>;
 };
 
-/**
- * Asks the create-db worker when it deletes the project. Never throws and
- * never waits long: no binding, a create-db worker that does not have the
- * method yet, a slow or failed call and a value that is not a time all give
- * undefined.
- */
+/** When the create-db worker deletes the project; undefined for a value that is not a time. */
 async function readDeletionDate(
   projectID: string,
   timeoutMs: number
 ): Promise<string | undefined> {
+  const deletionDate = await askCreateDbWorker(
+    (worker) => worker.getDeletionDate(projectID),
+    timeoutMs
+  );
+  return typeof deletionDate === "string" &&
+    parseDeletionDate(deletionDate) !== undefined
+    ? deletionDate
+    : undefined;
+}
+
+/** Whether the project was claimed or deleted, as the create-db worker recorded it. */
+async function readOutcome(
+  projectID: string,
+  timeoutMs: number
+): Promise<ProjectOutcome | undefined> {
+  const outcome = await askCreateDbWorker(
+    (worker) => worker.getProjectOutcome(projectID),
+    timeoutMs
+  );
+  return outcome === "claimed" || outcome === "deleted" ? outcome : undefined;
+}
+
+/**
+ * Asks the create-db worker something. Never throws and never waits long: no
+ * binding, a create-db worker that does not have the method yet, and a slow
+ * or failed call all give undefined.
+ */
+async function askCreateDbWorker<T>(
+  ask: (worker: CreateDbWorker) => Promise<T>,
+  timeoutMs: number
+): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const { env } = getCloudflareContext();
-    const createDbWorker = (env as { CREATE_DB_WORKER?: DeletionDateSource })
+    const createDbWorker = (env as { CREATE_DB_WORKER?: CreateDbWorker })
       .CREATE_DB_WORKER;
     if (!createDbWorker) {
       return undefined;
@@ -123,14 +162,7 @@ async function readDeletionDate(
     const timeout = new Promise<undefined>((resolve) => {
       timer = setTimeout(() => resolve(undefined), timeoutMs);
     });
-    const deletionDate = await Promise.race([
-      createDbWorker.getDeletionDate(projectID),
-      timeout,
-    ]);
-    return typeof deletionDate === "string" &&
-      parseDeletionDate(deletionDate) !== undefined
-      ? deletionDate
-      : undefined;
+    return await Promise.race([ask(createDbWorker), timeout]);
   } catch {
     return undefined;
   } finally {

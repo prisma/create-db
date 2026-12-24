@@ -87,9 +87,16 @@ export function claimAnalyticsProperties(
     }
     case "create_db:claim_page_viewed_client": {
       const state = input["claim-state"];
-      return state === "unclaimed" || state === "claimed_or_deleted" || state === "unknown"
-        ? { ...base, "claim-state": state }
-        : base;
+      const outcome = input["claim-outcome"];
+      return {
+        ...base,
+        ...((state === "unclaimed" || state === "claimed_or_deleted" || state === "unknown") && {
+          "claim-state": state,
+        }),
+        ...((outcome === "claimed" || outcome === "deleted") && {
+          "claim-outcome": outcome,
+        }),
+      };
     }
     case "create_db:claim_button_clicked":
     case "create_db:claim_success_page_viewed":

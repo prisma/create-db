@@ -34,6 +34,7 @@ export default async function ClaimPage({
       <ClaimContent
         analytics={{ key: env.POSTHOG_API_KEY, host: env.POSTHOG_PROXY_HOST }}
         state={status?.state}
+        outcome={status?.outcome}
         deletionDate={status?.deletionDate}
         renderedAt={status?.readAt}
       />
@@ -45,9 +46,10 @@ export default async function ClaimPage({
 // one shared deadline so a slow dependency cannot hold up sign-in.
 const PAGE_STATUS_TIMEOUT_MS = 350;
 
-// The deletion time is an extra. Its lookup has to give up this long before
-// the deadline, so that a slow answer cannot cost the page its state.
-const DELETION_DATE_MARGIN_MS = 50;
+// The deletion time and the outcome are extras. Their lookups have to give up
+// this long before the deadline, so that a slow answer cannot cost the page
+// its state.
+const DETAIL_MARGIN_MS = 50;
 
 async function claimPageStatus(projectID: string) {
   const startedAt = Date.now();
@@ -66,7 +68,7 @@ async function claimPageStatus(projectID: string) {
             projectID,
             controller.signal,
             PAGE_STATUS_TIMEOUT_MS -
-              DELETION_DATE_MARGIN_MS -
+              DETAIL_MARGIN_MS -
               (Date.now() - startedAt)
           )
         : undefined

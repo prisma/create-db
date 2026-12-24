@@ -42,6 +42,22 @@ const ANSWERS: Record<string, { status: number; body: string; date?: string | nu
     body: JSON.stringify({ state: "claimed_or_deleted", deletionDate: FAR_TIME }),
   },
   proj_gone: { status: 200, body: JSON.stringify({ state: "claimed_or_deleted" }) },
+  proj_claimed: {
+    status: 200,
+    body: JSON.stringify({ state: "claimed_or_deleted", outcome: "claimed" }),
+  },
+  proj_deleted: {
+    status: 200,
+    body: JSON.stringify({ state: "claimed_or_deleted", outcome: "deleted" }),
+  },
+  proj_odd_outcome: {
+    status: 200,
+    body: JSON.stringify({ state: "claimed_or_deleted", outcome: "https://example.com" }),
+  },
+  proj_unclaimed_outcome: {
+    status: 200,
+    body: JSON.stringify({ state: "unclaimed", outcome: "claimed" }),
+  },
   proj_broken: { status: 503, body: JSON.stringify({ state: "unknown" }) },
   proj_busy: { status: 429, body: JSON.stringify({ error: "rate_limited" }) },
   // What production answers before the worker route is deployed.
@@ -175,6 +191,38 @@ describe("create-db status", () => {
       projectId: "proj_gone",
       state: "claimed_or_deleted",
     });
+  });
+
+  it.each([
+    [
+      "claimed",
+      "proj_claimed is already claimed. Open it in the Prisma Console: https://console.prisma.io",
+    ],
+    ["deleted", "proj_deleted was deleted. To get a new database, run: npx create-db@latest"],
+  ])("says a database was %s when the claim service knows it", async (outcome, line) => {
+    const text = await runCli(["status", `proj_${outcome}`]);
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout).toBe(line);
+
+    const json = await runCli(["status", `proj_${outcome}`, "--json"]);
+    expect(json.exitCode).toBe(0);
+    expect(JSON.parse(json.stdout)).toEqual({
+      success: true,
+      projectId: `proj_${outcome}`,
+      state: "claimed_or_deleted",
+      outcome,
+    });
+  });
+
+  it("leaves out an outcome it does not know, or one of an unclaimed database", async () => {
+    const odd = await runCli(["status", "proj_odd_outcome", "--json"]);
+    expect(JSON.parse(odd.stdout)).toEqual({
+      success: true,
+      projectId: "proj_odd_outcome",
+      state: "claimed_or_deleted",
+    });
+    const unclaimed = await runCli(["status", "proj_unclaimed_outcome", "--json"]);
+    expect(JSON.parse(unclaimed.stdout)).not.toHaveProperty("outcome");
   });
 
   it("adds the deletion time when the claim service knows it", async () => {
@@ -388,6 +436,28 @@ describe("create-db claim", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({
       success: true,
       state: "claimed_or_deleted",
+    });
+  });
+
+  it.each([
+    [
+      "claimed",
+      "proj_claimed is already claimed. Open it in the Prisma Console: https://console.prisma.io",
+    ],
+    ["deleted", "proj_deleted was deleted. The claim page offers a new database."],
+  ])("says a database was %s, and still gives the link", async (outcome, line) => {
+    const text = await runCli(["claim", `proj_${outcome}`]);
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout.split("\n")).toEqual([
+      line,
+      `Claim URL: ${workerUrl}/claim?projectID=proj_${outcome}&utm_source=create-db&utm_medium=cli`,
+    ]);
+
+    const json = await runCli(["claim", `proj_${outcome}`, "--json"]);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      success: true,
+      state: "claimed_or_deleted",
+      outcome,
     });
   });
 
