@@ -1,10 +1,12 @@
 "use client";
 
 import { PrismaPostgresLogo } from "@/components/PrismaPostgresLogo";
-import { PrismButton } from "@/components/brand/PrismButton";
+import { GoogleIcon } from "@/components/GoogleIcon";
+import { PrismButton, PrismButtonOutline } from "@/components/brand/PrismButton";
+import { Github } from "@/components/brand/FormaIcons";
 import { Mascot } from "@/components/brand/Brand";
 import { StatePanel } from "@/components/brand/StatePanel";
-import { ArrowRight, ArrowUpRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Mail } from "lucide-react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
@@ -15,6 +17,8 @@ import {
   captureClientEvent,
 } from "@/lib/analytics-browser";
 import { parseRegion } from "@/lib/claim-callback";
+import type { ClaimPageVariant } from "@/lib/claim-page-variant";
+import type { SignInMethod } from "@/lib/sign-in-method";
 import { startClaimSignIn } from "@/lib/start-sign-in";
 import { describeDeletion } from "@/lib/deletion-time";
 import { useLateDeletion } from "@/lib/use-late-deletion";
@@ -26,6 +30,7 @@ export function ClaimContent({
   outcome,
   deletionDate,
   renderedAt,
+  variant,
 }: {
   analytics?: BrowserAnalyticsConfig;
   /** The database's state before sign-in; see `readProjectStatus`. */
@@ -36,6 +41,8 @@ export function ClaimContent({
   deletionDate?: string;
   /** The server's clock when it rendered the page, in epoch milliseconds. */
   renderedAt?: number;
+  /** The page's A/B test variant; see `claimPageVariant`. */
+  variant?: ClaimPageVariant;
 }) {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -49,7 +56,10 @@ export function ClaimContent({
     }
   }, [pathname, projectID, router]);
 
-  useClaimPageView(analytics, CLAIM_PAGE_VIEWED_CLIENT_EVENT, projectID, state, outcome);
+  // A claimed or deleted database has its own page, outside the test.
+  const testedVariant = state === "claimed_or_deleted" ? undefined : variant;
+
+  useClaimPageView(analytics, CLAIM_PAGE_VIEWED_CLIENT_EVENT, projectID, state, outcome, testedVariant);
 
   // Asked for only when the server rendered the page without a time. The
   // answer changes the notice alone: a database that turns out to be claimed
@@ -78,7 +88,7 @@ export function ClaimContent({
     return null;
   }
 
-  const handleClaimClick = async () => {
+  const startSignIn = async (method?: SignInMethod) => {
     try {
       if (!projectID) {
         throw new Error("Missing project ID");
@@ -109,13 +119,16 @@ export function ClaimContent({
           utm_source: searchParams.get("utm_source") ?? undefined,
           utm_medium: searchParams.get("utm_medium") ?? undefined,
           utm_content: searchParams.get("utm_content") ?? undefined,
-        }
+        },
+        { method, variant: testedVariant }
       );
     } catch (error) {
       console.error("Error:", error);
       setIsLoading(false);
     }
   };
+
+  const handleClaimClick = () => startSignIn();
 
   // Built from the props, never from the browser's clock or locale: the
   // server's HTML and the first render in the browser must be the same. A
@@ -192,6 +205,83 @@ export function ClaimContent({
         <p className="mt-10 max-w-[48ch] text-pretty text-muted-foreground">
           Or create a new database with{" "}
           <code className="font-mono text-foreground">npx create-db@latest</code>
+        </p>
+      </StatePanel>
+    );
+  }
+
+  if (variant === "sign-up-options") {
+    return (
+      <StatePanel>
+        <Mascot expression="salute" alt="Prismo, the Prisma mascot, saluting" className="mb-8 w-28 sm:w-32" />
+        <PrismaPostgresLogo />
+
+        <h1 className="text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06]">
+          Sign up to keep your database
+        </h1>
+
+        {/* Tall enough for the longest notice, so a late time moves nothing below it. */}
+        <p className="mt-6 min-h-[2lh] max-w-[48ch] text-pretty text-muted-foreground max-[359px]:min-h-[3lh]">
+          {deletion ? (
+            <>
+              Deleted on{" "}
+              <time
+                dateTime={deletion.dateTime}
+                className="font-semibold text-foreground"
+              >
+                {deletion.utc}
+              </time>{" "}
+              {`(in ${deletion.left}) unless you sign up or log in here.`}
+            </>
+          ) : (
+            <>
+              Deleted{" "}
+              <strong className="font-semibold text-foreground">
+                within 72 hours of creation
+              </strong>{" "}
+              unless you sign up or log in here.
+            </>
+          )}
+        </p>
+
+        <div className="mt-8 flex w-full max-w-sm flex-col gap-3">
+          <PrismButtonOutline onClick={() => startSignIn("google")} disabled={isLoading} fullWidth>
+            <GoogleIcon className="h-5 w-5" />
+            Continue with Google
+          </PrismButtonOutline>
+          <PrismButtonOutline onClick={() => startSignIn("github")} disabled={isLoading} fullWidth>
+            <Github className="h-5 w-5" aria-hidden />
+            Continue with GitHub
+          </PrismButtonOutline>
+          <PrismButtonOutline onClick={() => startSignIn("email")} disabled={isLoading} fullWidth>
+            <Mail className="h-5 w-5" aria-hidden />
+            Sign up with email
+          </PrismButtonOutline>
+        </div>
+
+        <p className="mt-6 text-muted-foreground">
+          Already have an account?{" "}
+          <button
+            type="button"
+            onClick={() => startSignIn("login")}
+            disabled={isLoading}
+            className="cursor-pointer font-semibold text-foreground underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Log in
+          </button>
+        </p>
+
+        {/* Google and GitHub skip the login page, which shows these terms. */}
+        <p className="mt-8 max-w-[52ch] text-pretty text-sm text-muted-foreground">
+          By continuing, you agree to Prisma&apos;s{" "}
+          <a href="https://www.pris.ly/terms" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
+            Terms of Service
+          </a>{" "}
+          and{" "}
+          <a href="https://www.pris.ly/privacy" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
+            Privacy Policy
+          </a>
+          , and to receive periodic emails with updates; you can opt out anytime.
         </p>
       </StatePanel>
     );

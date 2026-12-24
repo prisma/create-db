@@ -2,11 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { buildAuthUrl } from "@/lib/auth-url";
 import { createClaimEventQueue } from "@/lib/analytics";
 import { signInStartedProperties } from "@/lib/claim-funnel";
+import { parseClaimPageVariant } from "@/lib/claim-page-variant";
+import { parseSignInMethod } from "@/lib/sign-in-method";
 
 export async function POST(request: NextRequest) {
-  const body: { redirectUri: string; utm?: unknown; source?: unknown } =
-    await request.json();
+  const body: {
+    redirectUri: string;
+    utm?: unknown;
+    source?: unknown;
+    method?: unknown;
+    variant?: unknown;
+  } = await request.json();
   const redirectUri = body.redirectUri;
+  const method = parseSignInMethod(body.method);
   const clientId = process.env.CLIENT_ID;
 
   if (!clientId) {
@@ -22,7 +30,8 @@ export async function POST(request: NextRequest) {
     clientId,
     redirectUri.toString(),
     body.utm,
-    body.source
+    body.source,
+    { method, variant: parseClaimPageVariant(body.variant) }
   );
 
   // Step 3 of the claim funnel: the browser is sent to sign in. Only for a
@@ -33,7 +42,10 @@ export async function POST(request: NextRequest) {
   );
   if (properties) {
     const track = createClaimEventQueue();
-    track("create_db:claim_sign_in_started", properties);
+    track("create_db:claim_sign_in_started", {
+      ...properties,
+      ...(method && { "sign-in-method": method }),
+    });
   }
 
   return NextResponse.json({ authUrl });

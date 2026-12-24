@@ -1,5 +1,7 @@
 import { readAcqSource } from "@/lib/acq-source";
 import { type ClaimCallback, claimCallbackUrl } from "@/lib/claim-callback";
+import type { ClaimPageVariant } from "@/lib/claim-page-variant";
+import type { SignInMethod } from "@/lib/sign-in-method";
 
 /**
  * Sends the browser to sign in for a claim, in this tab. The sign-in callback
@@ -7,7 +9,8 @@ import { type ClaimCallback, claimCallbackUrl } from "@/lib/claim-callback";
  */
 export async function startClaimSignIn(
   callback: ClaimCallback,
-  utm?: Record<string, string | undefined>
+  utm?: Record<string, string | undefined>,
+  { method, variant }: { method?: SignInMethod; variant?: ClaimPageVariant } = {}
 ): Promise<void> {
   const redirectUri = claimCallbackUrl(window.location.origin, callback);
 
@@ -23,6 +26,10 @@ export async function startClaimSignIn(
       // Where the visitor came from before prisma.io, if a prisma.io link
       // brought them here; the server keeps known values only.
       source: readAcqSource(),
+      // The way to sign in the visitor picked, if the page offered a choice.
+      method,
+      // The page they saw, so a sign-up can be credited to it.
+      variant,
     }),
   });
 
