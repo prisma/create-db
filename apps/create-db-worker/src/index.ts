@@ -2,9 +2,11 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import DeleteDbWorkflow from './delete-workflow';
 import DeleteStaleProjectsWorkflow from './delete-stale-workflow';
 import { PosthogEventCapture } from './analytics';
-import { parseTtlMsInput, isTtlMsInRange, clampTtlMs } from './ttl';
+import { parseTtlMsInput, isTtlMsInRange } from './ttl';
 import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
 import { ProjectExpiry, type ProjectOutcome, toDeletionDate, withDeletionDate } from './project-expiry';
+import { type AnalyticsEvent, createProject, finishCreate, storeFreebuffClick } from './create-project';
+import { type Answer, IdempotentCreate, errorAnswer, idempotencyObjectName, parseIdempotencyKey } from './idempotent-create';
 
 /** A workspace id without its `wksp_` prefix. */
 const WORKSPACE_PATH_PATTERN = /^\/freebuff\/workspaces\/([a-z0-9]{1,64})$/;
@@ -18,34 +20,49 @@ interface Env {
 	CREATE_DB_DATASET: AnalyticsEngineDataset;
 	FREEBUFF_CLICK: DurableObjectNamespace<FreebuffClick>;
 	PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry>;
+	IDEMPOTENT_CREATE: DurableObjectNamespace<IdempotentCreate>;
 	FREEBUFF_CONVERSION_API_KEY?: string;
 	POSTHOG_API_KEY?: string;
 	POSTHOG_API_HOST?: string;
 }
 
-export { DeleteDbWorkflow, DeleteStaleProjectsWorkflow, FreebuffClick, ProjectExpiry };
+export { DeleteDbWorkflow, DeleteStaleProjectsWorkflow, FreebuffClick, ProjectExpiry, IdempotentCreate };
 
-/**
- * The region of a create request for the data point. It is the caller's own
- * text, so anything that does not look like a region is stored as `other`.
- */
-function regionLabel(region: unknown): string {
-	return typeof region === 'string' && /^[a-z]{2}-[a-z]{4,10}-\d$/.test(region) ? region : 'other';
+/** Applies the stricter limit for databases created from code. Returns the refusal, or null when the create may go on. */
+async function limitProgrammaticCreate(env: Env, clientIP: string): Promise<Answer | null> {
+	try {
+		const res = await env.PROGRAMMATIC_RATE_LIMITER.limit({
+			key: `programmatic:${clientIP}`,
+		});
+
+		if (res.success) {
+			return null;
+		}
+		return {
+			status: 429,
+			headers: {
+				'Content-Type': 'application/json',
+				'Retry-After': '60',
+			},
+			body: JSON.stringify({
+				error: 'RATE_LIMIT_EXCEEDED',
+				message: 'Rate limit exceeded for programmatic database creation. You can create up to 1 database per minute. Please try again later.',
+				rateLimitInfo: {
+					retryAfterMs: 60000, // Approximate - Cloudflare doesn't expose exact timing
+					currentCount: 1,
+					maxRequests: 1,
+				},
+			}),
+		};
+	} catch (e) {
+		console.error('Programmatic rate limiter error:', e);
+		// Fail closed for programmatic requests
+		return errorAnswer(503, 'rate_limiter_error', 'Rate limiter temporarily unavailable. Please try again later.');
+	}
 }
 
-/**
- * Keeps a project's deletion time for the claim page. Never throws: a failure
- * costs that page the exact time and nothing else.
- */
-async function storeDeletionTime(env: Env, projectID: unknown, deleteAt: number): Promise<void> {
-	if (typeof projectID !== 'string' || !projectID) {
-		return;
-	}
-	try {
-		await env.PROJECT_EXPIRY.get(env.PROJECT_EXPIRY.idFromName(projectID)).store(deleteAt);
-	} catch {
-		console.error('Error storing the deletion time');
-	}
+function toResponse({ status, headers, body }: Answer): Response {
+	return new Response(body, { status, headers });
 }
 
 export const handler = {
@@ -174,7 +191,7 @@ export const handler = {
 			type CreateDbBody = {
 				region?: string;
 				name?: string;
-				analytics?: { eventName?: string; properties?: Record<string, unknown> };
+				analytics?: AnalyticsEvent;
 				userAgent?: string;
 				source?: 'programmatic' | 'cli';
 				ttlMs?: unknown;
@@ -202,139 +219,67 @@ export const handler = {
 				return new Response('Invalid ttlMs in request body', { status: 400 });
 			}
 
-			// Apply stricter rate limiting for programmatic requests
-			if (source === 'programmatic') {
-				const programmaticKey = `programmatic:${clientIP}`;
-				try {
-					const res = await env.PROGRAMMATIC_RATE_LIMITER.limit({
-						key: programmaticKey,
-					});
+			const limitCreate = async () => (source === 'programmatic' ? limitProgrammaticCreate(env, clientIP) : null);
 
-					if (!res.success) {
-						return new Response(
-							JSON.stringify({
-								error: 'RATE_LIMIT_EXCEEDED',
-								message: 'Rate limit exceeded for programmatic database creation. You can create up to 1 database per minute. Please try again later.',
-								rateLimitInfo: {
-									retryAfterMs: 60000, // Approximate - Cloudflare doesn't expose exact timing
-									currentCount: 1,
-									maxRequests: 1,
-								},
-							}),
-							{
-								status: 429,
-								headers: {
-									'Content-Type': 'application/json',
-									'Retry-After': '60',
-								},
-							},
-						);
-					}
-				} catch (e) {
-					console.error('Programmatic rate limiter error:', e);
-					// Fail closed for programmatic requests
-					return new Response(
-						JSON.stringify({
-							error: 'rate_limiter_error',
-							message: 'Rate limiter temporarily unavailable. Please try again later.',
-						}),
-						{
-							status: 503,
-							headers: { 'Content-Type': 'application/json' },
-						},
+			// A client that may repeat this request sends a key with it, so that the
+			// repeat gets the same database.
+			const keyHeader = request.headers.get('Idempotency-Key');
+			if (keyHeader !== null) {
+				const key = parseIdempotencyKey(keyHeader);
+				if (!key) {
+					return toResponse(
+						errorAnswer(
+							400,
+							'invalid_idempotency_key',
+							'Idempotency-Key must be a random version 4 UUID, for example the output of uuidgen. UUIDs copied from documentation are refused.',
+						),
 					);
 				}
+				if (!region || !name) {
+					return new Response('Missing region or name in request body', { status: 400 });
+				}
+
+				try {
+					const creates = env.IDEMPOTENT_CREATE;
+					// The object decides whether this call creates a database, so it asks
+					// back for the limit: a repeat does not count, a new key always does.
+					// The limit is counted here because it is kept per Cloudflare location.
+					const answer = creates
+						.get(creates.idFromName(await idempotencyObjectName(key)))
+						.create({ region, name, userAgent, ttlMs: parsedTtlMs, analytics: analyticsData, freebuffClickId }, limitCreate);
+					// The create goes on when the client disconnects.
+					ctx.waitUntil(answer.catch(() => {}));
+					return toResponse(await answer);
+				} catch {
+					// Creating without the object could make a second database.
+					console.error('Error reaching the idempotent create');
+					return toResponse(
+						errorAnswer(503, 'idempotency_unavailable', 'The request could not be completed. Repeat it with the same Idempotency-Key.', 2),
+					);
+				}
+			}
+
+			// Apply stricter rate limiting for programmatic requests
+			const refusal = await limitCreate();
+			if (refusal) {
+				return toResponse(refusal);
 			}
 			if (!region || !name) {
 				return new Response('Missing region or name in request body', { status: 400 });
 			}
 
-			// Workers only move the clock on I/O, so the two readings are the time
-			// spent waiting for the Management API, from the request to the end of
-			// its answer.
-			const upstreamStartedAt = performance.now();
-			const prismaResponse = await fetch('https://api.prisma.io/v1/projects', {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json',
-					Authorization: `Bearer ${env.INTEGRATION_TOKEN}`,
-					'User-Agent': userAgent || '',
-				},
-				body: JSON.stringify({
-					region,
-					name,
-				}),
-			});
+			const created = await createProject(env, { region, name, userAgent, ttlMs: parsedTtlMs });
+			ctx.waitUntil(finishCreate(env, created, { region, ttlMs: parsedTtlMs, analytics: analyticsData }));
 
-			const prismaText = await prismaResponse.text();
-			const upstreamDurationMs = Math.round(performance.now() - upstreamStartedAt);
-
-			// The one deletion time of this database, on this worker's clock: the
-			// delete workflow sleeps until it, the response returns it and the claim
-			// page reads it. Rounded up to a whole second, so never before the
-			// lifetime that was asked for is over.
-			const deleteAt = Math.ceil((Date.now() + clampTtlMs(parsedTtlMs)) / 1000) * 1000;
-
-			const backgroundTasks = async () => {
-				try {
-					const response = JSON.parse(prismaText);
-					const projectID = response.data ? response.data.id : response.id;
-
-					const workflowPromise = env.DELETE_DB_WORKFLOW.create({
-						params: { projectID, ttlMs: parsedTtlMs, deleteAt },
-					});
-
-					const expiryPromise = prismaResponse.ok ? storeDeletionTime(env, projectID, deleteAt) : Promise.resolve();
-
-					const analyticsPromise = env.CREATE_DB_DATASET.writeDataPoint({
-						// Queries read these by position (blob1, double1, ...): only append.
-						blobs: ['database_created', regionLabel(region)],
-						doubles: [upstreamDurationMs, prismaResponse.status],
-						indexes: ['create_db'],
-					});
-
-					const posthogPromise = analyticsData?.eventName
-						? analytics
-								.capture(analyticsData.eventName, {
-									...analyticsData.properties,
-									'upstream-duration-ms': upstreamDurationMs,
-									'upstream-status-code': prismaResponse.status,
-								})
-								.catch((e) => console.error('Error sending PostHog analytics:', e))
-						: Promise.resolve();
-
-					await Promise.all([workflowPromise, expiryPromise, analyticsPromise, posthogPromise]);
-				} catch (e) {
-					console.error('Error in background tasks:', e);
-				}
-			};
-
-			ctx.waitUntil(backgroundTasks());
-
-			// Only for a database created from a Freebuff ad: store the click id
-			// before answering, so a claim always finds it, and the project under
-			// the click id, so Freebuff's claim button does. A failure here must not
-			// fail the creation.
+			// Before answering, so that a claim always finds the click id.
 			if (freebuffClickId) {
-				try {
-					const created = JSON.parse(prismaText);
-					const projectID = created.data ? created.data.id : created.id;
-					if (projectID) {
-						const clicks = env.FREEBUFF_CLICK;
-						await Promise.all([
-							clicks.get(clicks.idFromName(projectID)).store(freebuffClickId, deleteAt),
-							clicks.get(clicks.idFromName(clickObjectName(freebuffClickId))).linkProject(projectID, deleteAt),
-						]);
-					}
-				} catch {
-					console.error('Error storing the Freebuff click id');
-				}
+				await storeFreebuffClick(env, freebuffClickId, created);
 			}
 
 			// Clients that do not know `deletionDate` ignore it; nothing else in the
 			// Management API's answer changes.
-			return new Response(prismaResponse.ok ? withDeletionDate(prismaText, deleteAt) : prismaText, {
-				status: prismaResponse.status,
+			return new Response(created.ok ? withDeletionDate(created.text, created.deleteAt) : created.text, {
+				status: created.status,
 				headers: { 'Content-Type': 'application/json' },
 			});
 		}

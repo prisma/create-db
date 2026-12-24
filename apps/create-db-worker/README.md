@@ -7,11 +7,33 @@ Cloudflare Worker that creates Prisma database projects via the Prisma API.
 - `POST /create` - Create a new database project
 - `GET /regions` - List available regions
 
+## Safe Retries
+
+A client can send an `Idempotency-Key` header with `POST /create`. If it loses the answer, it sends the same request with the same key again and gets the same database. Without the header, every request creates a new database.
+
+- **The key is a password.** Anyone who has it can get a connection string for the database. Use a new random version 4 UUID for each database, for example the output of `uuidgen`. Do not put it in a URL or a log. Other formats and UUIDs from documentation are refused.
+- **A repeat returns** the same project, name, region and `deletionDate`, a new connection string and `reused: true`. The first connection string keeps working. A request that arrives while the first one is still running waits for it.
+- **A key is remembered** until the deletion time of its database. The worker keeps the SHA-256 of the key, the ids, names, region and lifetime. It never keeps the key or a connection string.
+- **Rate limits:** a repeat counts against the general limit, but not against the stricter one for databases created from code. A new key counts against both.
+
+| Status | `error` | Meaning |
+|---|---|---|
+| 400 | `invalid_idempotency_key` | The key is not a random version 4 UUID |
+| 403 | `no_more_credentials` | The key already got 5 new connection strings. Use a new key for another database |
+| 409 | `create_in_progress` | The result of an earlier create is not known. Repeat after the seconds in `Retry-After`, at most 60 |
+| 410 | `database_gone` | The database was claimed or deleted. Use a new key for another database |
+| 422 | `idempotency_key_mismatch` | The key was used with another `region` or `ttlMs` |
+| 502 | `upstream_unavailable` | The Prisma API gave no complete answer. Repeat with the same key after `Retry-After` |
+| 503 | `idempotency_unavailable` | The worker could not look up the key or finish the request, and does not create a database without it. Repeat with the same key after `Retry-After` |
+
+An error from the Prisma API is passed on as it is. If it means that no database was made, the next request with the same key can create one at once.
+
 ## Key Files
 
 - **Main Logic:** [`src/index.ts`](src/index.ts) - Handles routing, project creation, and rate limiting
 - **Delete Workflow:** [`src/delete-workflow.ts`](src/delete-workflow.ts) - Deletes an unclaimed database at its deletion time (72 hours after creation by default, sooner with a shorter `ttlMs`)
 - **Deletion Time:** [`src/project-expiry.ts`](src/project-expiry.ts) - `POST /create` returns the deletion time as `deletionDate` (ISO 8601 UTC) and keeps it per project for the claim page. After a claim or a deletion it keeps only which of the two it was, for 90 days
+- **Safe Retries:** [`src/idempotent-create.ts`](src/idempotent-create.ts) - Keeps the database of each `Idempotency-Key`
 - **Rate Limiter:** [`src/rate-limiter.ts`](src/rate-limiter.ts) - 100 requests/minute limit
 - **Configuration:** [`wrangler.jsonc`](wrangler.jsonc) - KV namespace and deployment settings
 

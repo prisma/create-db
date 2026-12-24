@@ -30,6 +30,10 @@
 				"name": "PROJECT_EXPIRY",
 				"class_name": "ProjectExpiry",
 			},
+			{
+				"name": "IDEMPOTENT_CREATE",
+				"class_name": "IdempotentCreate",
+			},
 		],
 	},
 	"migrations": [
@@ -40,6 +44,10 @@
 		{
 			"tag": "v2",
 			"new_sqlite_classes": ["ProjectExpiry"],
+		},
+		{
+			"tag": "v3",
+			"new_sqlite_classes": ["IdempotentCreate"],
 		},
 	],
 	"triggers": {
