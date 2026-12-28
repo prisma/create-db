@@ -293,7 +293,7 @@ export function formatUserMessage(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
  */
 export function formatFinalStep(result: DatabaseResult) {
   if (agentQuestionVariant(result.projectId) === "question") {
-    return `When your task is done, end your private final message with the question and the claim URL below. Do not paste the connection string or password into chat. Include both lines exactly. Ask once per task, and not again after a no. If the user says yes and you run on their computer, run npx create-db@latest claim ${result.projectId} --open to open the claim page in their browser. If it does not open, or you run somewhere else, ask them to open the claim URL. The user signs up and approves on that page; never do that for them. When they say they are done, check with npx create-db@latest status ${result.projectId} --json.\nDo you want to keep this database? It needs a free Prisma account, no card. Claim it before ${result.deletionDate} or it will be deleted.\n${result.claimUrl}`;
+    return `When your task is done, end your private final message with the question and the claim URL below. Do not paste the connection string or password into chat. Include both lines exactly. Ask once per task, and not again after a no. If the user says yes and you run on their computer, run npx create-db@latest claim ${result.projectId} --open to open the claim page in their browser, and give them the claim URL again in case it did not open. If you run somewhere else, ask them to open the claim URL. The user signs up and approves on that page; never do that for them. When they say they are done, check with npx create-db@latest status ${result.projectId} --json.\nDo you want to keep this database? It needs a free Prisma account, no card. Claim it before ${result.deletionDate} or it will be deleted.\n${result.claimUrl}`;
   }
   return `When your task is done, repeat the claim URL and exact UTC deletion time in your private final message. Do not paste the connection string or password into chat. Include both lines exactly.\nClaim this database for free with a Prisma account before ${result.deletionDate} or it will be deleted.\n${result.claimUrl}`;
 }
@@ -598,7 +598,8 @@ export function openUrlInBrowser(url: string): OperationResult {
       ? { command: "open", args: [url] }
       : process.platform === "win32"
         ? // Not `cmd /c start`: cmd ends the URL at its first `&` and runs the
-          // rest as commands, which then fail.
+          // rest as commands, which then fail. rundll32 reports success even
+          // when no browser opens, so always show the URL too.
           { command: "rundll32", args: ["url.dll,FileProtocolHandler", url] }
         : { command: "xdg-open", args: [url] };
 
