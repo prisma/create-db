@@ -118,6 +118,17 @@ describe("the sign-up options page", () => {
     expect(screen.queryByText("Continue with Google")).not.toBeInTheDocument();
   });
 
+  it.each(["button", "sign-up-options"] as const)("says that the claim is not finished on the %s page, only after such a sign-in", (variant) => {
+    const { unmount } = render(<ClaimContent variant={variant} />);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    unmount();
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("projectID=proj_abc&unfinished=1") as unknown as ReturnType<typeof useSearchParams>
+    );
+    render(<ClaimContent variant={variant} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Sign in once more here to finish.");
+  });
+
   it("leaves the other half with the one button", () => {
     render(<ClaimContent variant="button" />);
     expect(screen.getAllByRole("button")).toHaveLength(1);

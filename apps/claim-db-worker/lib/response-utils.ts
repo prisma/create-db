@@ -76,13 +76,16 @@ export function redirectToExpired(
   return NextResponse.redirect(`${baseUrl}/expired?${params.toString()}`);
 }
 
-/** The claim page of a database, to start signing in again with a click. */
+/**
+ * The claim page of a database, to start signing in again with a click. The
+ * marker makes the page say that the claim is not finished.
+ */
 export function redirectToClaim(
   request: NextRequest,
   projectID: string,
   region?: string
 ): Response {
-  const params = new URLSearchParams({ projectID });
+  const params = new URLSearchParams({ projectID, unfinished: "1" });
   if (region) {
     params.set("region", region);
   }
