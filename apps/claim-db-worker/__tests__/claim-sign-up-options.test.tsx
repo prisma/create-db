@@ -134,7 +134,7 @@ describe("buildAuthUrl with a method", () => {
     ["github", "/login/github"],
     ["email", "/sign-up"],
   ] as const)("%s opens %s and returns to the same authorize request", (method, path) => {
-    const url = new URL(buildAuthUrl("client-1", redirectUri, utm, { last: "chatgpt" }, { method, variant: "sign-up-options" }));
+    const url = new URL(buildAuthUrl("client-1", redirectUri, "state-1", utm, { last: "chatgpt" }, { method, variant: "sign-up-options" }));
     expect(url.origin + url.pathname).toBe(`https://auth.prisma.io${path}`);
     expect([...url.searchParams.keys()]).toEqual(["returnTo"]);
     const returnTo = url.searchParams.get("returnTo") ?? "";
@@ -151,7 +151,7 @@ describe("buildAuthUrl with a method", () => {
   });
 
   it.each([undefined, "login"] as const)("%s keeps the authorize URL", (method) => {
-    const url = new URL(buildAuthUrl("client-1", redirectUri, utm, undefined, { method, variant: "button" }));
+    const url = new URL(buildAuthUrl("client-1", redirectUri, "state-1", utm, undefined, { method, variant: "button" }));
     expect(url.pathname).toBe("/authorize");
     expect(url.searchParams.get("exp_claim-page")).toBe("button");
     expect(url.searchParams.get("redirect_uri")).toBe(redirectUri);

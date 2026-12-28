@@ -16,6 +16,7 @@ import {
 import { createTemporaryDatabase } from "@/lib/create-database";
 import { createClaimEventQueue } from "@/lib/analytics";
 import {
+  redirectToClaim,
   redirectToError,
   redirectToExpired,
   redirectToSuccess,
@@ -26,6 +27,11 @@ import { recordClaim } from "@/lib/claim-record";
 import { linkFreebuffWorkspace, reportFreebuffClaim } from "@/lib/freebuff";
 import { buildRateLimitKey } from "@/lib/server/ratelimit";
 import { type ClaimFailureStep, readOAuthErrorCode } from "@/lib/claim-funnel";
+import {
+  generateState,
+  isKnownState,
+  rememberState,
+} from "@/lib/sign-in-state";
 
 export async function GET(request: NextRequest) {
   try {
@@ -96,6 +102,14 @@ export async function GET(request: NextRequest) {
       ...retryProperties,
     });
 
+    // Not a sign-in this browser started, or its cookie is gone: the email was
+    // confirmed in another browser, for example. Back to the claim page, where
+    // a click starts a new one.
+    if (!isKnownState(request, state)) {
+      failed("state-check");
+      return redirectToClaim(request, projectID, callback.region);
+    }
+
     let tokenData;
     try {
       tokenData = await exchangeCodeForToken(code!, redirectUri.toString());
@@ -111,9 +125,12 @@ export async function GET(request: NextRequest) {
           ...callback,
           retry: true,
         });
-        return NextResponse.redirect(
-          buildAuthUrl(env.CLIENT_ID, retryUri.toString())
+        const retryState = generateState();
+        const response = NextResponse.redirect(
+          buildAuthUrl(env.CLIENT_ID, retryUri.toString(), retryState)
         );
+        rememberState(request, response, retryState);
+        return response;
       }
 
       const errorMessage =
