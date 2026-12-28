@@ -103,11 +103,14 @@ export async function GET(request: NextRequest) {
     });
 
     // Not a sign-in this browser started, or its cookie is gone: the email was
-    // confirmed in another browser, for example. Back to the claim page, where
-    // a click starts a new one.
+    // confirmed in another browser, for example. Back to the page the sign-in
+    // belongs to, where a click starts a new one: the expired page for a
+    // replacement database, else the claim page.
     if (!isKnownState(request, state)) {
       failed("state-check");
-      return redirectToClaim(request, projectID, callback.region);
+      return callback.recover
+        ? redirectToExpired(request, projectID, callback.region)
+        : redirectToClaim(request, projectID, callback.region);
     }
 
     let tokenData;

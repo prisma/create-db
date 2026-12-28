@@ -126,9 +126,13 @@ describe("sign-in state", () => {
     ]);
   });
 
-  it.each(["recover=1", "retry=1", "recover=1&retry=1"])("checks a callback with %s too", async (marker) => {
-    const response = await comeBack("a".repeat(32), undefined, `projectID=proj_a&${marker}`);
-    expect(pathOf(response)).toBe("/claim?projectID=proj_a&unfinished=1");
+  it.each([
+    ["retry=1", "/claim?projectID=proj_a&unfinished=1&region=eu-central-1"],
+    ["recover=1", "/expired?projectID=proj_a&region=eu-central-1"],
+    ["recover=1&retry=1", "/expired?projectID=proj_a&region=eu-central-1"],
+  ])("checks a callback with %s too, and goes back to its page", async (marker, page) => {
+    const response = await comeBack("a".repeat(32), undefined, `projectID=proj_a&region=eu-central-1&${marker}`);
+    expect(pathOf(response)).toBe(page);
     expect(exchangeCodeForToken).not.toHaveBeenCalled();
     expect(createTemporaryDatabase).not.toHaveBeenCalled();
   });
