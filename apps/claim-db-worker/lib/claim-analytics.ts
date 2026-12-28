@@ -1,12 +1,14 @@
 import { acqSourceProperties, parseAcqSource } from "./acq-source";
 import { parseRegion } from "./claim-callback";
 import { claimCampaign } from "./claim-campaign";
+import { parseClaimPageVariant } from "./claim-page-variant";
 import {
   analyticsId,
   analyticsProjectId,
   FAILURE_STEPS,
   oauthErrorCode,
 } from "./claim-funnel";
+import { parseSignInMethod } from "./sign-in-method";
 
 type Properties = Record<string, unknown>;
 
@@ -88,6 +90,7 @@ export function claimAnalyticsProperties(
     case "create_db:claim_page_viewed_client": {
       const state = input["claim-state"];
       const outcome = input["claim-outcome"];
+      const variant = parseClaimPageVariant(input["claim-page-variant"]);
       return {
         ...base,
         ...((state === "unclaimed" || state === "claimed_or_deleted" || state === "unknown") && {
@@ -96,12 +99,21 @@ export function claimAnalyticsProperties(
         ...((outcome === "claimed" || outcome === "deleted") && {
           "claim-outcome": outcome,
         }),
+        ...(variant && { "claim-page-variant": variant }),
       };
     }
     case "create_db:claim_button_clicked":
     case "create_db:claim_success_page_viewed":
       return base;
-    case "create_db:claim_sign_in_started":
+    case "create_db:claim_sign_in_started": {
+      const method = parseSignInMethod(input["sign-in-method"]);
+      return {
+        ...base,
+        ...recover,
+        ...retry,
+        ...(method && { "sign-in-method": method }),
+      };
+    }
     case "create_db:claim_sign_in_retried":
       return { ...base, ...recover, ...retry };
     case "create_db:claim_callback_received":
