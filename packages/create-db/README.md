@@ -219,7 +219,7 @@ When using `--json` with `create`, the output includes:
 | `agentGuidance` | Optional Prisma skills and app hosting on Prisma Compute. Claim the database before deploying. |
 | `userMessage` | A sentence to show the user as is, with the claim URL and the deletion time. |
 | `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. With a `pooledConnectionString`, which connection string to use for what. |
-| `finalStep` | Include the full claim URL and exact UTC deletion time in the private final reply. |
+| `finalStep` | Include the full claim URL and exact UTC deletion time in the private final reply. For half of the databases it also asks whether to keep the database, and says how to open the claim page on a yes. |
 
 The JSON contains the database password in `connectionString` and `pooledConnectionString` when a connection is available. Keep the JSON out of logs and public files. Only share the claim URL with the person who requested the database.
 

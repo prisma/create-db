@@ -9,6 +9,7 @@ import terminalLink from "terminal-link";
 import type { DatabaseResult } from "../types.js";
 import type { CliWarning } from "./errors.js";
 import { setClaimUrlParam } from "../core/claim-url.js";
+import { agentQuestionVariant } from "../utils/agent-question-variant.js";
 import { isPlainOutput } from "../utils/agent-env.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
@@ -283,10 +284,17 @@ export function formatUserMessage(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
  * URL when the database is created, then keeps working for many steps; by
  * its last message the URL has scrolled away. Repeating it there is what the
  * person reads when the task is done.
+ *
+ * Half of the databases get a question instead of the reminder, and the
+ * command that opens the claim page on a yes; see `agentQuestionVariant`. Both
+ * end with the deletion time and the claim URL, so the link is always shown.
  * @param result - The successful database creation result
  * @returns The instruction, ending with the claim URL
  */
 export function formatFinalStep(result: DatabaseResult) {
+  if (agentQuestionVariant(result.projectId) === "question") {
+    return `When your task is done, end your private final message with the question and the claim URL below. Do not paste the connection string or password into chat. Include both lines exactly. Ask once per task, and not again after a no. If the user says yes and you run on their computer, run npx create-db@latest claim ${result.projectId} --open to open the claim page in their browser. If it does not open, or you run somewhere else, ask them to open the claim URL. The user signs up and approves on that page; never do that for them. When they say they are done, check with npx create-db@latest status ${result.projectId} --json.\nDo you want to keep this database? It needs a free Prisma account, no card. Claim it before ${result.deletionDate} or it will be deleted.\n${result.claimUrl}`;
+  }
   return `When your task is done, repeat the claim URL and exact UTC deletion time in your private final message. Do not paste the connection string or password into chat. Include both lines exactly.\nClaim this database for free with a Prisma account before ${result.deletionDate} or it will be deleted.\n${result.claimUrl}`;
 }
 
@@ -298,7 +306,8 @@ export function formatFinalStep(result: DatabaseResult) {
  * - `userMessage`: a sentence to show the user as is.
  * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
  *   With a `pooledConnectionString`, it also says which string is for what.
- * - `finalStep`: what to do at the end of the task: show the claim URL again.
+ * - `finalStep`: what to do at the end of the task: show the claim URL again,
+ *   or ask whether to keep the database.
  * - `warnings`: only when the database did not answer within the wait, or
  *   `--copy` or `--open` failed; the database exists.
  * @param result - The successful database creation result
@@ -588,7 +597,9 @@ export function openUrlInBrowser(url: string): OperationResult {
     process.platform === "darwin"
       ? { command: "open", args: [url] }
       : process.platform === "win32"
-        ? { command: "cmd", args: ["/c", "start", "", url] }
+        ? // Not `cmd /c start`: cmd ends the URL at its first `&` and runs the
+          // rest as commands, which then fail.
+          { command: "rundll32", args: ["url.dll,FileProtocolHandler", url] }
         : { command: "xdg-open", args: [url] };
 
   const result = spawnSync(command.command, command.args, {
