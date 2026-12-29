@@ -1,5 +1,6 @@
-import { invalidRequest, serviceUnreachable, type FailedCreate } from './contract';
-import { availableRegions, createDatabase, type AgentApiContext, type CreateInput } from './create';
+import { readRequestBody } from '@modelcontextprotocol/server';
+import { invalidRequest, rateLimited, serviceUnreachable, type FailedCreate } from './contract';
+import { availableRegions, callerKey, createDatabase, RATE_LIMIT_PERIOD_SECONDS, type AgentApiContext, type CreateInput } from './create';
 import { handleMcp } from './mcp';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -40,10 +41,11 @@ function methodNotAllowed(allow: string): Response {
 
 /** An empty body means all defaults. */
 async function readInput(request: Request): Promise<{ input: CreateInput } | { error: string }> {
-	const body = await request.text();
-	if (body.length > MAX_BODY_BYTES) {
+	const read = await readRequestBody(request, MAX_BODY_BYTES);
+	if (read.tooLarge) {
 		return { error: 'The request body is too large.' };
 	}
+	const body = read.text;
 	if (!body.trim()) {
 		return { input: {} };
 	}
@@ -83,6 +85,20 @@ async function handleRegions(request: Request, context: AgentApiContext): Promis
 }
 
 /**
+ * A limit on requests of any kind, well above the ones on creates: a session
+ * of an MCP client takes several, and many users can share one address. As
+ * for the worker's other routes, a limiter that does not answer blocks nobody.
+ */
+async function isRequestAllowed({ env, clientIP }: AgentApiContext): Promise<boolean> {
+	try {
+		return (await env.AGENT_API_RATE_LIMITER.limit({ key: callerKey(clientIP) })).success;
+	} catch {
+		console.error('Agent API request limiter error');
+		return true;
+	}
+}
+
+/**
  * The routes for agents that cannot run `npx create-db`: an MCP endpoint and a
  * versioned HTTP API. Null when the request is for another route, or while
  * `AGENT_API` is not `on`: the worker then answers as if they did not exist.
@@ -92,9 +108,16 @@ export async function handleAgentApi(request: Request, context: AgentApiContext)
 	if (!isAgentApiOpen(context.env, path)) {
 		return null;
 	}
+	if (!(await isRequestAllowed(context))) {
+		return failure(rateLimited(RATE_LIMIT_PERIOD_SECONDS, 'Too many requests from this address. Please try again later.'));
+	}
 	switch (path) {
-		case '/mcp':
-			return handleMcp(request, context);
+		case '/mcp': {
+			const answer = await handleMcp(request, context);
+			const headers = new Headers(answer.headers);
+			headers.set('Cache-Control', HEADERS['Cache-Control']);
+			return new Response(answer.body, { status: answer.status, headers });
+		}
 		case '/v1/databases':
 			return handleDatabases(request, context);
 		case '/v1/regions':

@@ -1,6 +1,6 @@
-import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
+import { createMcpHandler, McpServer, readRequestBody } from '@modelcontextprotocol/server';
 import * as z from 'zod';
-import { rateLimited, REGION_IDS, serviceUnreachable, TTL_VALUES_TEXT } from './contract';
+import { REGION_IDS, serviceUnreachable, TTL_VALUES_TEXT } from './contract';
 import { availableRegions, createDatabase, type AgentApiContext } from './create';
 
 /** Two short arguments fit many times over. */
@@ -28,11 +28,6 @@ function buildServer(context: AgentApiContext): McpServer {
 		},
 	);
 
-	// Clients of the 2025-03-26 protocol can put many calls in one request. The
-	// limiter counts requests that arrive together only roughly, so each request
-	// gets one create.
-	let created = false;
-
 	// The arguments are checked in createDatabase, not by this schema: a wrong
 	// region then comes back with the same error code and hint as in the CLI.
 	server.registerTool(
@@ -51,10 +46,6 @@ function buildServer(context: AgentApiContext): McpServer {
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
 		},
 		async (input) => {
-			if (created) {
-				return toolResult(rateLimited(1), true);
-			}
-			created = true;
 			const result = await createDatabase(context, 'mcp', input);
 			return toolResult(result, !result.success);
 		},
@@ -77,6 +68,19 @@ function buildServer(context: AgentApiContext): McpServer {
 	return server;
 }
 
+function refuse(status: number, message: string): Response {
+	return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32600, message } }, { status });
+}
+
+function isBatch(body: string): boolean {
+	try {
+		return Array.isArray(JSON.parse(body));
+	} catch {
+		// The SDK answers this one.
+		return false;
+	}
+}
+
 /**
  * One MCP request over Streamable HTTP, without sign-in and without sessions:
  * every request gets its own server, so any instance of this worker can answer
@@ -84,8 +88,11 @@ function buildServer(context: AgentApiContext): McpServer {
  *
  * There are no CORS headers, and the SDK refuses a body that is not
  * `application/json`, so a web page cannot make its visitors create databases.
+ *
+ * Only the 2025-03-26 protocol had batches, and one batch could hold a hundred
+ * calls, so a limit per request would not mean much. They are refused.
  */
-export function handleMcp(request: Request, context: AgentApiContext): Promise<Response> {
+export async function handleMcp(request: Request, context: AgentApiContext): Promise<Response> {
 	const handler = createMcpHandler(() => buildServer(context), {
 		maxRequestBodySize: MAX_BODY_BYTES,
 		// The tools never change, so there is nothing to hold a stream open for.
@@ -93,5 +100,15 @@ export function handleMcp(request: Request, context: AgentApiContext): Promise<R
 		// The message can repeat what the client sent, so only the kind is logged.
 		onerror: (error) => console.warn(`MCP request refused: ${error.name}`),
 	});
-	return handler.fetch(request);
+	if (request.method !== 'POST') {
+		return handler.fetch(request);
+	}
+	const read = await readRequestBody(request, MAX_BODY_BYTES);
+	if (read.tooLarge) {
+		return refuse(413, 'The request body is too large.');
+	}
+	if (isBatch(read.text)) {
+		return refuse(400, 'Send one message per request. Batches are not supported.');
+	}
+	return handler.fetch(new Request(request.url, { method: 'POST', headers: request.headers, body: read.text }));
 }

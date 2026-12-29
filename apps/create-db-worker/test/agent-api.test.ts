@@ -22,6 +22,7 @@ function makeEnv(overrides: Record<string, unknown> = {}) {
 		CREATE_DB_RATE_LIMITER: limiter(),
 		PROGRAMMATIC_RATE_LIMITER: limiter(),
 		MCP_RATE_LIMITER: limiter(),
+		AGENT_API_RATE_LIMITER: limiter(),
 		CREATE_DB_DATASET: { writeDataPoint: vi.fn() },
 		DELETE_DB_WORKFLOW: { create: vi.fn().mockResolvedValue(undefined) },
 		POSTHOG_API_KEY: 'key',
@@ -87,17 +88,19 @@ const created = () => sent.filter(({ url }) => url === PROJECTS_URL);
 const events = () => sent.filter(({ url }) => new URL(url).host === 'posthog.example.com').map(({ body }) => body);
 
 /** A real MCP client, connected to the worker without a network. */
-async function connect(testEnv: Record<string, unknown> = makeEnv(), versionNegotiation?: { mode: 'auto' | 'legacy' }) {
+async function connect(testEnv: Record<string, unknown> = makeEnv(), versionNegotiation?: { mode: 'auto' | 'legacy' }, answers: Response[] = []) {
 	const client = new Client({ name: 'test-client', version: '1.0.0' }, versionNegotiation && { versionNegotiation });
 	await client.connect(
 		new StreamableHTTPClientTransport(new URL('https://worker.example.com/mcp'), {
 			fetch: async (input, init) => {
 				const request = new Request(input as string, init as RequestInit);
-				return send(
+				const answer = await send(
 					new URL(request.url).pathname,
 					{ method: request.method, headers: request.headers, body: request.body && (await request.text()) },
 					testEnv,
 				);
+				answers.push(answer);
+				return answer;
 			},
 		}),
 	);
@@ -188,21 +191,34 @@ describe('MCP endpoint', () => {
 		expect(testEnv.PROGRAMMATIC_RATE_LIMITER.limit).not.toHaveBeenCalled();
 	});
 
-	it('gives one create to a request that holds a batch of calls', async () => {
-		const testEnv = makeEnv();
-		const batch = Array.from({ length: 5 }, (_, id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: TOOL, arguments: {} } }));
-		const response = await send(
-			'/mcp',
-			{
+	it('refuses a batch of calls', async () => {
+		const call = (id: number, name: string) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } });
+		for (const batch of [
+			[1, 2, 3].map((id) => call(id, TOOL)),
+			[1, 2, 3].map((id) => call(id, 'list_regions')),
+			[call(1, TOOL), { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } }],
+		]) {
+			const response = await send('/mcp', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
 				body: JSON.stringify(batch),
-			},
-			testEnv,
-		);
-		const answer = await response.text();
-		expect(answer.match(/rate_limited/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
-		expect(created()).toHaveLength(1);
+			});
+			expect(response.status).toBe(400);
+			expect(await response.json()).toMatchObject({ jsonrpc: '2.0', error: { code: -32600 } });
+		}
+		expect(sent).toEqual([]);
+	});
+
+	it('refuses a large body', async () => {
+		expect((await post('/mcp', 'x'.repeat(64 * 1024 + 1))).status).toBe(413);
+	});
+
+	it.each(['auto', 'legacy'] as const)('lets nothing cache an answer (%s protocol)', async (mode) => {
+		const answers: Response[] = [];
+		const client = await connect(makeEnv(), { mode }, answers);
+		await client.callTool({ name: TOOL, arguments: {} });
+		expect(answers.length).toBeGreaterThan(1);
+		for (const answer of answers) expect(answer.headers.get('cache-control')).toBe('no-store');
 	});
 
 	it('answers rate_limited when that limit is reached', async () => {
@@ -244,8 +260,8 @@ describe('MCP endpoint', () => {
 	it.each([
 		['an error of the Prisma API', () => Response.json({ error: { message: 'Try later' } }, { status: 503 }), 503, true, 'Try later'],
 		['a refusal of the Prisma API', () => Response.json({ error: { message: 'No' } }, { status: 422 }), 422, false, 'No'],
-		['an answer that is not JSON', () => new Response('<html>', { status: 200 }), 502, true, undefined],
-		['an answer without a project', () => Response.json({ data: {} }), 502, true, undefined],
+		['an answer that is not JSON', () => new Response('<html>', { status: 200 }), 200, false, undefined],
+		['an answer without a project', () => Response.json({ data: {} }, { status: 201 }), 201, false, undefined],
 	])('reports %s as api_error', async (_name, answer, status, retryable, message) => {
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		upstream.projects = answer;
@@ -341,6 +357,32 @@ describe('through the claim worker', () => {
 			expect((await call(path, 'on')).response).toBeNull();
 		}
 		expect(sent).toEqual([]);
+	});
+});
+
+describe('the limit on requests of any kind', () => {
+	it('answers in the documented shape, before anything else happens', async () => {
+		for (const path of ['/mcp', '/v1/databases']) {
+			const testEnv = makeEnv({ AGENT_API_RATE_LIMITER: limiter(false) });
+			const response = await post(path, {}, testEnv);
+			expect(response.status).toBe(429);
+			expect(response.headers.get('retry-after')).toBe('60');
+			expect(await response.json()).toMatchObject({ success: false, error: 'rate_limited', retryable: true, retryAfterSeconds: 60 });
+			expect(testEnv.AGENT_API_RATE_LIMITER.limit.mock.calls).toEqual([[{ key: '203.0.113.7' }]]);
+		}
+		expect(sent).toEqual([]);
+	});
+
+	it('replaces the general one, so clients behind one address do not use that up', async () => {
+		const testEnv = makeEnv({ CREATE_DB_RATE_LIMITER: limiter(false) });
+		expect((await (await connect(testEnv)).listTools()).tools).toHaveLength(2);
+		expect(testEnv.CREATE_DB_RATE_LIMITER.limit).not.toHaveBeenCalled();
+	});
+
+	it('blocks nobody when it does not answer', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const broken = { limit: vi.fn().mockRejectedValue(new Error('down')) };
+		expect((await send('/v1/regions', {}, makeEnv({ AGENT_API_RATE_LIMITER: broken }))).status).toBe(200);
 	});
 });
 

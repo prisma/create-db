@@ -12,6 +12,7 @@ import {
 	rateLimited,
 	REGION_IDS,
 	serviceUnreachable,
+	unclearAnswer,
 	withGuidance,
 	type FailedCreate,
 } from './contract';
@@ -22,6 +23,8 @@ export type Channel = 'mcp' | 'api';
 export type AgentApiEnv = {
 	/** The MCP endpoint and `/v1` answer only while this is `on`. */
 	AGENT_API?: string;
+	/** Requests of any kind. The two below count creates. */
+	AGENT_API_RATE_LIMITER: RateLimit;
 	MCP_RATE_LIMITER: RateLimit;
 	PROGRAMMATIC_RATE_LIMITER: RateLimit;
 	POSTHOG_API_KEY?: string;
@@ -58,7 +61,7 @@ type Project = {
 type CreateAnswer = Project & { data?: Project; error?: { message?: unknown } | string; message?: unknown; deletionDate?: unknown };
 
 const CLAIM_PAGE = 'https://create-db.prisma.io/claim';
-const RATE_LIMIT_PERIOD_SECONDS = 60;
+export const RATE_LIMIT_PERIOD_SECONDS = 60;
 const MAX_NAME_LENGTH = 100;
 
 function text(value: unknown): string | undefined {
@@ -176,10 +179,11 @@ export async function createDatabase(
 
 	const project = body?.data ?? body;
 	const projectId = text(project?.id);
-	if (!response.ok || !projectId) {
-		// A 2xx without a project is the service's fault, not the caller's.
-		const status = response.ok ? 502 : response.status;
-		return fail(apiError(serviceMessage(body, status), status), 'api_error');
+	if (!response.ok) {
+		return fail(apiError(serviceMessage(body, response.status), response.status), 'api_error');
+	}
+	if (!projectId) {
+		return fail(unclearAnswer(response.status), 'api_error');
 	}
 
 	const lifetimeMs = clampTtlMs(ttlMs);

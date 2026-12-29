@@ -114,11 +114,14 @@ export function invalidTtl(): FailedCreate {
 	};
 }
 
-export function rateLimited(retryAfterSeconds: number): FailedCreate {
+export function rateLimited(
+	retryAfterSeconds: number,
+	message = 'Too many databases were created from this address. Please try again later.',
+): FailedCreate {
 	return {
 		success: false,
 		error: 'rate_limited',
-		message: 'Too many databases were created from this address. Please try again later.',
+		message,
 		retryable: true,
 		hint: 'Wait and retry. Reuse a database you already created if you can.',
 		status: 429,
@@ -146,6 +149,18 @@ export function apiError(message: string, status: number): FailedCreate {
 		hint: retryable
 			? 'Retry in a few seconds.'
 			: 'Sending the same request again will fail the same way. Check the message, or report it at https://github.com/prisma/create-db/issues.',
+		status,
+	};
+}
+
+/** A success of the service that does not say what it created. Not retryable, for the same reason as below. */
+export function unclearAnswer(status: number): FailedCreate {
+	return {
+		success: false,
+		error: 'api_error',
+		message: `Unexpected response from create service (HTTP ${status}).`,
+		retryable: false,
+		hint: 'A database may have been created without its connection string. It is deleted by itself. Another request creates another database.',
 		status,
 	};
 }

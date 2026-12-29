@@ -33,7 +33,7 @@ function forwardedHeaders(request: Request): Record<string, string> {
   );
 }
 
-/** The body as text, or null when it is over the limit. Stops reading there. */
+/** The body as text, or null when it is over the limit. */
 async function readBody(request: Request): Promise<string | null> {
   const reader = request.body?.getReader();
   if (!reader) return "";

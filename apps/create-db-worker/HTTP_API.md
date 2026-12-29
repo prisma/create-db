@@ -54,7 +54,7 @@ A failed request returns `success: false` with `error`, `message`, `retryable` a
 | 400 | `invalid_region` | `false` | Unknown region |
 | 400 | `invalid_ttl` | `false` | `ttl` is not one of the allowed values |
 | 405, 415 | `invalid_request` | `false` | Wrong method, or no `Content-Type: application/json` |
-| 429 | `rate_limited` | `true` | Too many databases from this IP address: 5 a minute, and an IPv6 /64 network counts as one address. Wait `retryAfterSeconds`, also sent as `Retry-After` |
+| 429 | `rate_limited` | `true` | Too many databases from this IP address (5 a minute) or too many requests of any kind (300 a minute). An IPv6 /64 network counts as one address. Wait `retryAfterSeconds`, also sent as `Retry-After` |
 | 502 | `api_error` | depends | The Prisma API refused or failed. `status` is the status it answered with |
 | 502 | `no_connection_string` | `false` | The database exists, but without a connection string. `claimUrl`, `deletionDate` and `projectId` are included |
 | 503 | `service_unreachable` | `true` | Creates or regions are not available right now |

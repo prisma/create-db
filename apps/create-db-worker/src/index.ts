@@ -21,6 +21,7 @@ interface Env {
 	CREATE_DB_RATE_LIMITER: RateLimit;
 	PROGRAMMATIC_RATE_LIMITER: RateLimit;
 	MCP_RATE_LIMITER: RateLimit;
+	AGENT_API_RATE_LIMITER: RateLimit;
 	CREATE_DB_DATASET: AnalyticsEngineDataset;
 	FREEBUFF_CLICK: DurableObjectNamespace<FreebuffClick>;
 	PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry>;
@@ -70,6 +71,32 @@ export const handler = {
 			request.headers.get('x-real-ip') ||
 			'unknown-ip';
 
+		// --- MCP endpoint and versioned HTTP API, for agents that can't run npx ---
+		// They have limits of their own, so they come before the general one.
+		// Both create and list through the routes below, as the same caller.
+		const callRoute = (path: string, body?: Record<string, unknown>) =>
+			handler.fetch(
+				new Request(new URL(path, url), {
+					method: body ? 'POST' : 'GET',
+					headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': clientIP },
+					body: body && JSON.stringify(body),
+				}),
+				env,
+				ctx,
+			);
+		const agentResponse = await handleAgentApi(request, {
+			env,
+			ctx,
+			clientIP,
+			location: request.cf as IncomingRequestCfProperties | undefined,
+			userAgent: request.headers.get('user-agent'),
+			createProject: (body) => callRoute('/create', body),
+			listRegions: () => callRoute('/regions'),
+		});
+		if (agentResponse) {
+			return agentResponse;
+		}
+
 		// Key by IP + route so /health doesn't burn the same budget as /create
 		let success = true;
 
@@ -100,31 +127,6 @@ export const handler = {
 					},
 				},
 			);
-		}
-
-		// --- MCP endpoint and versioned HTTP API, for agents that can't run npx ---
-		// Both create and list through the routes below, as the same caller.
-		const callRoute = (path: string, body?: Record<string, unknown>) =>
-			handler.fetch(
-				new Request(new URL(path, url), {
-					method: body ? 'POST' : 'GET',
-					headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': clientIP },
-					body: body && JSON.stringify(body),
-				}),
-				env,
-				ctx,
-			);
-		const agentResponse = await handleAgentApi(request, {
-			env,
-			ctx,
-			clientIP,
-			location: request.cf as IncomingRequestCfProperties | undefined,
-			userAgent: request.headers.get('user-agent'),
-			createProject: (body) => callRoute('/create', body),
-			listRegions: () => callRoute('/regions'),
-		});
-		if (agentResponse) {
-			return agentResponse;
 		}
 
 		// --- Test endpoint for rate limit testing ---
