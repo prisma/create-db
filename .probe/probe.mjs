@@ -1,10 +1,15 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 const win = process.platform === "win32";
 const ID = "proj_ye1b134dj0bksfrcn4ldvd1m";
-const tgz = "./" + fs.readdirSync(".").find((f) => f.endsWith(".tgz"));
+const file = fs.readdirSync(".").find((f) => f.endsWith(".tgz"));
+const box = fs.mkdtempSync(path.join(os.tmpdir(), "probe-"));
+fs.copyFileSync(file, path.join(box, file));
+fs.writeFileSync(path.join(box, "package.json"), "{}");
+const tgz = "./" + file;
 const hits = [];
 const server = http.createServer((q, r) => {
   if (!q.url.includes("favicon")) hits.push({ url: q.url, ua: q.headers["user-agent"] });
@@ -29,7 +34,7 @@ function run(cmd, args, opts = {}) {
     p.on("exit", (code) => { clearTimeout(kill); setTimeout(() => ok({ code, out, ms: Date.now() - t }), 200); });
   });
 }
-const waitClaim = async (n, ms = 40000) => {
+const waitClaim = async (n, ms = 25000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) { const h = hits.slice(n).find((x) => x.url.startsWith("/claim")); if (h) return h; await sleep(200); }
   return null;
@@ -44,7 +49,7 @@ const shells = win
   : { bash: ["bash", ["-c", line()]], zsh: ["zsh", ["-c", line()]] };
 for (const [name, [c, a, o]] of Object.entries(shells)) {
   const n = hits.length;
-  const r = await run(c, a, { ...o, env: { CLAIM_DB_WORKER_URL: base } });
+  const r = await run(c, a, { ...o, cwd: box, env: { CLAIM_DB_WORKER_URL: base } });
   const h = await waitClaim(n);
   show(`REAL BROWSER via ${name}`, r, `browser asked for: ${h ? h.url + "\n  UA " + h.ua : "NOTHING"}\nfull link: ${h?.url === `/claim?projectID=${ID}&utm_source=create-db&utm_medium=cli`}`);
 }
