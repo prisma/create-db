@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import { useSearchParams } from "next/navigation";
 import { SuccessContent } from "../app/success/SuccessContent";
+import SuccessPage from "../app/success/page";
 
 const posthogMock = vi.hoisted(() => ({ init: vi.fn(), capture: vi.fn() }));
 vi.mock("posthog-js", () => ({ default: posthogMock }));
@@ -12,11 +13,21 @@ vi.mock("next/navigation", () => ({
   useSearchParams: vi.fn(),
 }));
 
+const cookieJar = vi.hoisted(() => new Map<string, string>());
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) =>
+      cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined,
+  }),
+}));
+vi.mock("@/lib/env", () => ({ getEnv: () => ({}) }));
+
 describe("success page", () => {
   const mockSearchParams = new URLSearchParams();
 
   beforeEach(() => {
     vi.clearAllMocks();
+    cookieJar.clear();
     for (const key of [...mockSearchParams.keys()]) mockSearchParams.delete(key);
     vi.mocked(useSearchParams).mockReturnValue(
       mockSearchParams as unknown as ReturnType<typeof useSearchParams>
@@ -81,6 +92,16 @@ describe("success page", () => {
         <SuccessContent confirmation="projectID=another" workspaceName="Acme" />
       );
       expect(screen.queryByText(/workspace|Acme/)).toBeNull();
+    });
+
+    it("reads the claim and its workspace from the callback's cookies", async () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      cookieJar.set("claim-result", mockSearchParams.toString());
+      cookieJar.set("claim-workspace", "Acme");
+      render(await SuccessPage());
+
+      expect(screen.getByText("Your database is saved")).toBeInTheDocument();
+      expect(screen.getByText("Acme")).toBeInTheDocument();
     });
 
     it("offers the Console as one optional link, no setup step", () => {
