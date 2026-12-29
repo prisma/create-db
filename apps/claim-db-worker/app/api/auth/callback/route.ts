@@ -16,16 +16,23 @@ import {
 import { createTemporaryDatabase } from "@/lib/create-database";
 import { createClaimEventQueue } from "@/lib/analytics";
 import {
+  redirectToClaim,
   redirectToError,
   redirectToExpired,
   redirectToSuccess,
   getBaseUrl,
 } from "@/lib/response-utils";
+import { isProjectId } from "@/lib/project-status";
 import { transferProject } from "@/lib/project-transfer";
 import { recordClaim } from "@/lib/claim-record";
 import { linkFreebuffWorkspace, reportFreebuffClaim } from "@/lib/freebuff";
 import { buildRateLimitKey } from "@/lib/server/ratelimit";
 import { type ClaimFailureStep, readOAuthErrorCode } from "@/lib/claim-funnel";
+import {
+  generateState,
+  isKnownState,
+  rememberState,
+} from "@/lib/sign-in-state";
 
 export async function GET(request: NextRequest) {
   try {
@@ -57,16 +64,15 @@ export async function GET(request: NextRequest) {
       return redirectToError(
         request,
         "Missing State Parameter",
-        "Please try again.",
-        "The state parameter is required for security purposes."
+        "Please try again."
       );
     }
-    if (!projectID) {
+    // The same check as `/api/status`.
+    if (!isProjectId(projectID)) {
       return redirectToError(
         request,
         "Missing Project ID",
-        "Please ensure you are accessing this page with a valid project ID.",
-        "The project ID parameter is required to claim your database."
+        "Please ensure you are accessing this page with a valid project ID."
       );
     }
 
@@ -96,6 +102,17 @@ export async function GET(request: NextRequest) {
       ...retryProperties,
     });
 
+    // Not a sign-in this browser started, or its cookie is gone: the email was
+    // confirmed in another browser, for example. Back to the page the sign-in
+    // belongs to, where a click starts a new one: the expired page for a
+    // replacement database, else the claim page.
+    if (!isKnownState(request, state)) {
+      failed("state-check");
+      return callback.recover
+        ? redirectToExpired(request, projectID, callback.region)
+        : redirectToClaim(request, projectID, callback.region);
+    }
+
     let tokenData;
     try {
       tokenData = await exchangeCodeForToken(code!, redirectUri.toString());
@@ -111,9 +128,12 @@ export async function GET(request: NextRequest) {
           ...callback,
           retry: true,
         });
-        return NextResponse.redirect(
-          buildAuthUrl(env.CLIENT_ID, retryUri.toString())
+        const retryState = generateState();
+        const response = NextResponse.redirect(
+          buildAuthUrl(env.CLIENT_ID, retryUri.toString(), retryState)
         );
+        rememberState(request, response, retryState);
+        return response;
       }
 
       const errorMessage =
@@ -241,7 +261,6 @@ export async function GET(request: NextRequest) {
       );
     }
   } catch (error) {
-    console.error("Claim callback failed");
     return redirectToError(
       request,
       "Unexpected Error",

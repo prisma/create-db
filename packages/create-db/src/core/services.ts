@@ -6,14 +6,27 @@ import { sendAnalytics, flushAnalytics } from "../utils/analytics.js";
 import { isPlainOutput } from "../utils/agent-env.js";
 import { createDatabaseCore, type CreateDatabaseOptions } from "./database.js";
 import { MAX_WAIT_CAP_MS } from "./readiness.js";
-import { checkOnline, getRegions, validateRegion } from "./regions.js";
+import { checkOnline, getClosestRegion, getRegions, validateRegion } from "./regions.js";
 
-dotenv.config({ quiet: true });
-
+// Which services to talk to comes only from the environment of the process,
+// so it is read before the .env file of the current folder is loaded.
 const CREATE_DB_WORKER_URL =
   process.env.CREATE_DB_WORKER_URL || "https://create-db-temp.prisma.io";
 const CLAIM_DB_WORKER_URL =
   process.env.CLAIM_DB_WORKER_URL || "https://create-db.prisma.io";
+const urlsFromEnvironment = {
+  CREATE_DB_WORKER_URL: Boolean(process.env.CREATE_DB_WORKER_URL),
+  CLAIM_DB_WORKER_URL: Boolean(process.env.CLAIM_DB_WORKER_URL),
+};
+
+const envFile = dotenv.config({ quiet: true }).parsed ?? {};
+
+/** The service URLs that the .env file sets and that are not used, by name. */
+export function unusedEnvFileUrls(): string[] {
+  return (["CREATE_DB_WORKER_URL", "CLAIM_DB_WORKER_URL"] as const).filter(
+    (name) => envFile[name] && !urlsFromEnvironment[name]
+  );
+}
 
 export { flushAnalytics };
 
@@ -70,6 +83,11 @@ export async function ensureOnline(options: { json?: boolean } = {}) {
  */
 export function fetchRegions() {
   return getRegions(CREATE_DB_WORKER_URL);
+}
+
+/** The region closest to this machine, or null when the service can't tell. */
+export function fetchClosestRegion() {
+  return getClosestRegion(CREATE_DB_WORKER_URL);
 }
 
 /**

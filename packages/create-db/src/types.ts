@@ -11,25 +11,6 @@ export const RegionSchema = z.enum([
 
 export type RegionId = z.infer<typeof RegionSchema>;
 
-export interface UserLocation {
-  country: string;
-  continent: string;
-  city: string;
-  region: string;
-  latitude: number;
-  longitude: number;
-}
-
-export interface PartialUserLocation {
-  latitude?: number | string;
-  longitude?: number | string;
-}
-
-export interface RegionCoordinates {
-  lat: number;
-  lng: number;
-}
-
 export interface Region {
   id: string;
   name?: string;
@@ -152,15 +133,6 @@ export interface ApiResponse {
 export interface ApiErrorInfo {
   message?: string;
   status?: number;
-}
-
-export interface GeoLocationResponse {
-  country_code: string;
-  continent_code: string;
-  city: string;
-  region: string;
-  latitude: number;
-  longitude: number;
 }
 
 export interface RegionsApiResponse {

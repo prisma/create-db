@@ -402,12 +402,13 @@ describe('POST /create with an Idempotency-Key', () => {
 		expect(programmaticLimit).toHaveBeenCalledTimes(1);
 	});
 
-	it.each([400, 409, 429, 500, 503])('passes on an API error %i, and the next call creates', async (status) => {
+	it.each([400, 409, 422, 429])('passes on an API refusal %i, and the next call creates', async (status) => {
 		const key = crypto.randomUUID();
 		answerCreate = () => apiError(status);
 		const failed = await send(key, { analytics: { eventName: 'web:created' } });
 
 		expect(failed.status).toBe(status);
+		expect(failed.res.headers.get('Retry-After')).toBeNull();
 		expect(failed.text).toBe(await apiError(status).text());
 		expect(await stored(key)).toEqual({});
 		expect(await runInDurableObject(await stubFor(key), (_, state) => state.storage.getAlarm())).toBeNull();
@@ -416,7 +417,7 @@ describe('POST /create with an Idempotency-Key', () => {
 		expect(createWorkflow).not.toHaveBeenCalled();
 
 		answerCreate = newProject;
-		// The failed create made nothing, so another region is fine now.
+		// The refused create made nothing, so another region is fine now.
 		const next = await send(key, { region: 'eu-west-3' });
 		expect(next.status).toBe(201);
 		expect(createWorkflow).toHaveBeenCalledTimes(1);
@@ -425,11 +426,19 @@ describe('POST /create with an Idempotency-Key', () => {
 	it.each([
 		['no answer', loseAnswer, 502],
 		['a gateway timeout', () => apiError(504), 504],
+		['an internal error', () => apiError(500), 500],
+		['an unavailable API', () => apiError(503), 503],
 		['a success without a project', () => new Response('{"data":{}}', { status: 201 }), 201],
 	])('does not create again at once after %s', async (_, answer, status) => {
 		const key = crypto.randomUUID();
 		answerCreate = answer;
-		expect((await send(key)).status).toBe(status);
+		const unclear = await send(key);
+		expect(unclear.status).toBe(status);
+		if (status >= 500) {
+			const seconds = Number(unclear.res.headers.get('Retry-After'));
+			expect(seconds).toBeGreaterThan(50);
+			expect(seconds).toBeLessThanOrEqual(CREATE_WAIT_MS / 1000);
+		}
 
 		answerCreate = newProject;
 		expect((await send(key)).status).toBe(409);
@@ -556,15 +565,18 @@ describe('POST /create with an Idempotency-Key', () => {
 		const key = crypto.randomUUID();
 		await send(key);
 
-		answerConnection = () => apiError(500);
-		expect((await send(key)).status).toBe(500);
+		answerConnection = () => apiError(429);
+		expect((await send(key)).status).toBe(429);
 		expect((await stored(key)).record.credentials).toBe(0);
 
+		answerConnection = () => apiError(500);
+		expect((await send(key)).status).toBe(500);
+		expect((await stored(key)).record.credentials).toBe(1);
 		answerConnection = loseAnswer;
 		expect((await send(key)).status).toBe(502);
 		answerConnection = () => new Response('{}');
 		expect((await send(key)).status).toBe(502);
-		expect((await stored(key)).record.credentials).toBe(2);
+		expect((await stored(key)).record.credentials).toBe(3);
 		expect(projectCalls()).toHaveLength(1);
 	});
 
@@ -633,13 +645,13 @@ describe('POST /create with an Idempotency-Key', () => {
 
 		it('counts every create that a failed key starts', async () => {
 			programmaticLimit.mockImplementation(allow(2));
-			answerCreate = () => apiError(500);
+			answerCreate = () => apiError(409);
 			const key = crypto.randomUUID();
 			const statuses = [];
 			for (let i = 0; i < 3; i++) {
 				statuses.push((await send(key, { source: 'programmatic' })).status);
 			}
-			expect(statuses).toEqual([500, 500, 429]);
+			expect(statuses).toEqual([409, 409, 429]);
 		});
 
 		it('creates nothing when the limit cannot be checked', async () => {

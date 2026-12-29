@@ -77,7 +77,7 @@ export type Answer = { status: number; headers: Record<string, string>; body: st
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-export function errorAnswer(status: number, error: string, message: string, retryAfterSeconds?: number): Answer {
+export function errorAnswer(status: number, error: string, message: string, retryAfterSeconds?: number | string): Answer {
 	return {
 		status,
 		headers: retryAfterSeconds === undefined ? JSON_HEADERS : { ...JSON_HEADERS, 'Retry-After': String(retryAfterSeconds) },
@@ -104,8 +104,12 @@ export const CREATE_WAIT_MS = 60_000;
 /** Shorter than the wait, so this worker has given up on a create before the next one may start. */
 const CREATE_TIMEOUT_MS = 55_000;
 const CREDENTIAL_TIMEOUT_MS = 30_000;
-/** Answers from a gateway that gave up: the call behind it may still have worked. */
-const UNCLEAR_STATUSES = new Set([502, 504, 520, 524]);
+/**
+ * An answer that leaves open whether the call behind it worked. Any 5xx does:
+ * a gateway may have given up on a call that went on, and the Management API
+ * can fail after it made the project.
+ */
+const isUnclear = (status: number) => status >= 500;
 
 type RecordBase = {
 	region: string;
@@ -129,6 +133,9 @@ type CreatedRecord = RecordBase & {
 type StoredRecord = (RecordBase & { state: 'creating' }) | CreatedRecord;
 
 const RECORD_KEY = 'record';
+
+/** For `Retry-After`: whole seconds, at least 1. */
+const secondsUntil = (time: number) => String(Math.max(1, Math.ceil((time - Date.now()) / 1000)));
 
 const nonEmptyString = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
 
@@ -180,7 +187,7 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 				409,
 				'create_in_progress',
 				'An earlier request with this Idempotency-Key has no known result yet. Repeat it with the same key after the time in Retry-After.',
-				Math.ceil((record.endsAt - Date.now()) / 1000),
+				secondsUntil(record.endsAt),
 			);
 		}
 
@@ -214,7 +221,7 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 				502,
 				'upstream_unavailable',
 				'The result of the create is unknown. Repeat the request with the same Idempotency-Key after the time in Retry-After.',
-				Math.max(1, Math.ceil((endsAt - Date.now()) / 1000)),
+				secondsUntil(endsAt),
 			);
 		}
 
@@ -249,16 +256,17 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 					recordUpstreamCall(this.env, created, request).catch(() => console.error('Error recording the upstream call')),
 				);
 			}
-			// Nothing was made: the next call may create at once. Any other answer
-			// leaves that open, so the record stays.
-			if (!created.ok && !UNCLEAR_STATUSES.has(created.status)) {
+			// Refused, so nothing was made and the next call may create at once. Any
+			// other answer leaves that open, so the record stays and the next create
+			// waits.
+			if (!created.ok && !isUnclear(created.status)) {
 				await this.#clear();
 			}
 		}
 
 		return {
 			status: created.status,
-			headers: JSON_HEADERS,
+			headers: isUnclear(created.status) ? { ...JSON_HEADERS, 'Retry-After': secondsUntil(endsAt) } : JSON_HEADERS,
 			body: created.ok ? withDeletionDate(created.text, created.deleteAt) : created.text,
 		};
 	}
@@ -294,7 +302,7 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 			return noCredentialAnswer();
 		}
 
-		if (!response.ok && !UNCLEAR_STATUSES.has(response.status)) {
+		if (!response.ok && !isUnclear(response.status)) {
 			await this.#save(record);
 		}
 		// A claim moves the project out of this worker's reach, so it looks deleted.

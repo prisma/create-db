@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import DeleteDbWorkflow from './delete-workflow';
 import DeleteStaleProjectsWorkflow from './delete-stale-workflow';
 import { PosthogEventCapture } from './analytics';
+import { closestRegion } from './closest-region';
 import { parseTtlMsInput, isTtlMsInRange } from './ttl';
 import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
 import { ProjectExpiry, type ProjectOutcome, toDeletionDate, withDeletionDate } from './project-expiry';
@@ -10,6 +11,9 @@ import { type Answer, IdempotentCreate, errorAnswer, idempotencyObjectName, pars
 
 /** A workspace id without its `wksp_` prefix. */
 const WORKSPACE_PATH_PATTERN = /^\/freebuff\/workspaces\/([a-z0-9]{1,64})$/;
+
+/** The limit of `PROGRAMMATIC_RATE_LIMITER` in wrangler.jsonc, for the error message. */
+const PROGRAMMATIC_LIMIT_PER_MINUTE = 5;
 
 interface Env {
 	INTEGRATION_TOKEN: string;
@@ -46,11 +50,11 @@ async function limitProgrammaticCreate(env: Env, clientIP: string): Promise<Answ
 			},
 			body: JSON.stringify({
 				error: 'RATE_LIMIT_EXCEEDED',
-				message: 'Rate limit exceeded for programmatic database creation. You can create up to 1 database per minute. Please try again later.',
+				message: `Rate limit exceeded for programmatic database creation. You can create up to ${PROGRAMMATIC_LIMIT_PER_MINUTE} databases per minute. Please try again later.`,
 				rateLimitInfo: {
 					retryAfterMs: 60000, // Approximate - Cloudflare doesn't expose exact timing
-					currentCount: 1,
-					maxRequests: 1,
+					currentCount: PROGRAMMATIC_LIMIT_PER_MINUTE,
+					maxRequests: PROGRAMMATIC_LIMIT_PER_MINUTE,
 				},
 			}),
 		};
@@ -129,7 +133,9 @@ export const handler = {
 
 		// --- Health check route ---
 		if (url.pathname === '/health' && request.method === 'GET') {
-			return new Response(JSON.stringify({ status: 'ok', service: 'create-db', timestamp: Date.now() }), {
+			// The CLI sends an Idempotency-Key only when `idempotencyKeys` is true, so
+			// taking it out turns safe retries off without a CLI release.
+			return new Response(JSON.stringify({ status: 'ok', service: 'create-db', timestamp: Date.now(), idempotencyKeys: true }), {
 				status: 200,
 				headers: { 'Content-Type': 'application/json' },
 			});
@@ -145,6 +151,13 @@ export const handler = {
 				status: regionsResponse.status,
 				headers: { 'Content-Type': 'application/json' },
 			});
+		}
+
+		// --- The region closest to the caller ---
+		// The CLI asks this when no region is given. The place is the one
+		// Cloudflare puts on the request; it is not stored or sent anywhere.
+		if (url.pathname === '/regions/closest' && request.method === 'GET') {
+			return Response.json({ region: closestRegion(request.cf as IncomingRequestCfProperties | undefined) }, { headers: { 'Cache-Control': 'no-store' } });
 		}
 
 		// --- Whether a workspace claimed a database from a Freebuff ad ---

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { checkStatusLimit } from "@/lib/server/status-limit";
+import { claimPageVariant } from "@/lib/claim-page-variant";
 import { getEnv } from "@/lib/env";
 import { freebuffClaimTarget } from "@/lib/freebuff";
 import { readProjectStatus } from "@/lib/project-status";
@@ -37,6 +38,11 @@ export default async function ClaimPage({
         outcome={status?.outcome}
         deletionDate={status?.deletionDate}
         renderedAt={status?.readAt}
+        variant={
+          typeof projectID === "string" && projectID
+            ? claimPageVariant(projectID)
+            : undefined
+        }
       />
     </Suspense>
   );
