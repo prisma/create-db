@@ -120,7 +120,7 @@ describe("openUrlInBrowser on Windows", () => {
     expect(options?.env?.CREATE_DB_OPEN_URL).toBe(claimUrl);
   });
 
-  it("reports a failure when Windows has no browser for the URL", () => {
+  it("reports a failure when the default browser is missing", () => {
     const { opened, calls } = openWith(3);
     expect(opened).toEqual({ success: false, error: "Windows could not open it in a browser." });
     expect(calls).toHaveLength(1);
@@ -129,7 +129,8 @@ describe("openUrlInBrowser on Windows", () => {
   it.each([1, null])("opens the whole URL without PowerShell when it can't run (%s)", (status) => {
     const { opened, calls } = openWith(status, 0);
     expect(opened).toEqual({ success: true });
-    expect(calls[1]?.slice(0, 2)).toEqual(["rundll32", ["url.dll,FileProtocolHandler", claimUrl]]);
+    expect(calls[1]?.[0]).toMatch(/rundll32\.exe$/);
+    expect(calls[1]?.[1]).toEqual(["url.dll,FileProtocolHandler", claimUrl]);
     // rundll32 would pass it on, and the browser would open hidden.
     expect(calls[1]?.[2]).not.toHaveProperty("windowsHide");
   });

@@ -605,14 +605,17 @@ const WINDOWS_REFUSED = 3;
 
 /**
  * Unlike `rundll32`, `Start-Process` says when the default browser is missing.
+ * With no app set for web links at all, Windows asks the user to choose one
+ * and both report success. Any other error ends with 1 and means a fallback.
  * The URL is read from the environment, so no `&`, `%` or quote in it is ever
  * parsed as code.
  */
-const OPEN_ON_WINDOWS = `try { Start-Process -FilePath $env:CREATE_DB_OPEN_URL -ErrorAction Stop } catch { exit ${WINDOWS_REFUSED} }`;
+const OPEN_ON_WINDOWS = `try { Start-Process -FilePath $env:CREATE_DB_OPEN_URL -ErrorAction Stop } catch [InvalidOperationException] { exit ${WINDOWS_REFUSED} }`;
 
 /**
  * Open a URL on Windows. Not with `cmd /c start`: cmd ends the URL at its
- * first `&` and runs the rest as commands.
+ * first `&` and runs the rest as commands. If PowerShell takes the whole
+ * {@link HELPER_TIMEOUT_MS}, the fallback has that long again.
  * @param url - URL to open
  */
 function openUrlOnWindows(url: string): OperationResult {
@@ -637,7 +640,7 @@ function openUrlOnWindows(url: string): OperationResult {
   // PowerShell is blocked, missing or slow here. rundll32 opens the URL too,
   // but reports success even when no browser opens, so always show the URL.
   // Never with windowsHide: rundll32 passes that on and the browser stays hidden.
-  const result = spawnSync("rundll32", ["url.dll,FileProtocolHandler", url], options);
+  const result = spawnSync(`${windowsDir}\\System32\\rundll32.exe`, ["url.dll,FileProtocolHandler", url], options);
   return result.status === 0
     ? { success: true }
     : { success: false, error: result.error?.message ?? "Command failed: rundll32" };

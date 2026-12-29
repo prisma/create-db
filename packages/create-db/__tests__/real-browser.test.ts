@@ -64,16 +64,18 @@ describe.runIf(process.env.REAL_BROWSER_TEST)("--open with a real browser", () =
     const utmSource = "a b&c#d %PATH% $HOME 'e' *";
     const url = buildClaimUrl(workerUrl, { projectId: PROJECT_ID, utmSource });
     expect(openUrlInBrowser(url)).toEqual({ success: true });
-    await openedPage().toBeDefined();
-    const params = new URL(pages[0]!, workerUrl).searchParams;
-    expect(Object.fromEntries(params)).toEqual({
+    // The last page: a late reload of the first test's page may come before it.
+    await expect.poll(() => {
+      const page = pages.at(-1);
+      return page && Object.fromEntries(new URL(page, workerUrl).searchParams);
+    }, { timeout: 60_000, interval: 250 }).toEqual({
       projectID: PROJECT_ID,
       utm_source: utmSource,
       utm_medium: "cli",
     });
   });
 
-  it.runIf(process.platform === "win32")("says so when the default browser is missing", async () => {
+  it.runIf(process.platform === "win32")("says so when the default browser is missing", { timeout: 90_000 }, async () => {
     const reg = (...args: string[]) => {
       const { status, stdout, stderr } = spawnSync("reg", args, { encoding: "utf8" });
       expect(status, stderr).toBe(0);
