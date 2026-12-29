@@ -138,7 +138,7 @@ export async function createDatabase(
 		return invalidTtl();
 	}
 	const name = (input.name as string | undefined)?.trim() ?? new Date().toISOString();
-	if (!name || name.length > MAX_NAME_LENGTH || /\p{Cc}/u.test(name)) {
+	if (!name || name.length > MAX_NAME_LENGTH || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name)) {
 		return invalidRequest(`name must have 1 to ${MAX_NAME_LENGTH} characters, without line breaks or control characters.`);
 	}
 

@@ -81,7 +81,7 @@ async function handleRegions(request: Request, context: AgentApiContext): Promis
 		return methodNotAllowed('GET');
 	}
 	const regions = await availableRegions(context);
-	return regions ? Response.json({ regions }) : failure(serviceUnreachable());
+	return regions ? Response.json({ regions }, { headers: HEADERS }) : failure(serviceUnreachable());
 }
 
 /**
