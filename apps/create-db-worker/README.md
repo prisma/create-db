@@ -56,7 +56,7 @@ An unclaimed database lives for 72 hours at most. A user can also keep it withou
 
 - Both take and return JSON. [`src/keep/contract.ts`](src/keep/contract.ts) has every answer. An error looks like an error of `create-db --json`.
 - If the platform refuses a request, the earlier deletion time comes back. If it gives no clear answer, the later one stays, and the same request can be sent again.
-- For the page behind the button, the claim worker can call `readKeepLink`, `confirmKeepLink` and `declineKeepLink` through its service binding. After "This wasn't me", the database is deleted 72 hours later at most, unless somebody has asked with another address since. `getClaimLinkEnd` says when the public claim link stops working: at the first deletion time, also when the database lives longer.
+- For the page behind the button, the claim worker can call `readKeepLink`, `confirmKeepLink` and `declineKeepLink` through its service binding. After "This wasn't me", the database is deleted 72 hours later at most, unless somebody has asked with another address since. If that stops half-way, opening the link again finishes it. `getClaimLinkEnd` says when the public claim link stops working: at the first deletion time, also when the database lives longer.
 - `agentOffer` in the answer of `POST /create` says what an agent should offer the user when its task is done: `email`, or `link` for the claim link. Only requests from the `create-db` command get it.
 - The PostHog events are `create_db:keep_requested`, `create_db:keep_failed`, `create_db:keep_page_viewed`, `create_db:keep_declined` and `create_db:claim_successful`. There are none for a database that somebody asked to keep with telemetry off.
 

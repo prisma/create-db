@@ -175,10 +175,15 @@ export class ProjectExpiry extends DurableObject {
 		return ifAhead(await this.ctx.storage.get<number>('deleteAt'));
 	}
 
-	/** The deletion time as `read` gives it, the end of the claim link, and whether events about this project are off. */
-	async readDates(): Promise<{ deleteAt: number | null; claimLinkEndsAt: number | null; noEvents: boolean }> {
-		const { deleteAt, claimLinkEndsAt, noEvents } = await this.#load();
-		return { deleteAt: ifAhead(deleteAt), claimLinkEndsAt: claimLinkEndsAt ?? null, noEvents: noEvents === true };
+	/** The deletion time as `read` gives it, the end of the claim link, whether `decline` was here, and whether events are off. */
+	async readDates(): Promise<{ deleteAt: number | null; claimLinkEndsAt: number | null; declined: boolean; noEvents: boolean }> {
+		const { deleteAt, claimLinkEndsAt, declinedAt, noEvents } = await this.#load();
+		return {
+			deleteAt: ifAhead(deleteAt),
+			claimLinkEndsAt: claimLinkEndsAt ?? null,
+			declined: declinedAt !== undefined,
+			noEvents: noEvents === true,
+		};
 	}
 
 	/**

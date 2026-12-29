@@ -463,7 +463,7 @@ describe('a project that somebody asks to keep', () => {
 
 		await createDbWorker().recordClaim(id);
 		expect(await stored(id)).toEqual({ outcome: 'claimed', proofHashes: ['a'], noEvents: true });
-		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: null, noEvents: true });
+		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: null, declined: false, noEvents: true });
 	});
 
 	describe('and somebody who says "This wasn\'t me"', () => {
@@ -660,17 +660,17 @@ describe('a project that somebody asks to keep', () => {
 		const { id, clock, deleteAt, record, keepUntil } = await project();
 		const linkEnd = () => createDbWorker().getClaimLinkEnd(id);
 		expect(await linkEnd()).toBeNull();
-		expect(await record.readDates()).toEqual({ deleteAt, claimLinkEndsAt: deleteAt, noEvents: false });
+		expect(await record.readDates()).toEqual({ deleteAt, claimLinkEndsAt: deleteAt, declined: false, noEvents: false });
 
 		const requestId = await ask(record);
 		expect(await linkEnd()).toBe(toDeletionDate(deleteAt));
 		expect(await createDbWorker().getClaimLinkEnd(id.replace('proj_', ''))).toBe(toDeletionDate(deleteAt));
-		expect(await record.readDates()).toEqual({ deleteAt: keepUntil, claimLinkEndsAt: deleteAt, noEvents: false });
+		expect(await record.readDates()).toEqual({ deleteAt: keepUntil, claimLinkEndsAt: deleteAt, declined: false, noEvents: false });
 
 		// The later deletion time has come, but the project is still there.
 		clock.mockReturnValue(keepUntil + HOUR_MS);
 		expect(await linkEnd()).toBe(toDeletionDate(deleteAt));
-		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: deleteAt, noEvents: false });
+		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: deleteAt, declined: false, noEvents: false });
 
 		clock.mockReturnValue(deleteAt - DAY_MS);
 		await record.settleKeep(requestId, refused());
