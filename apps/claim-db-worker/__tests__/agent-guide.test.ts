@@ -41,6 +41,9 @@ describe.each([
     expect(text).toContain(
       "LISTEN/NOTIFY, session-level SET, or queries that can run longer than 10 minutes needs connectionString at runtime too"
     );
+    expect(text).toContain(
+      "If the connectionString host is pooled.db.prisma.io, no direct connection was returned"
+    );
   });
 
   it("says how to re-check the claim link, with and without a project ID", async () => {
