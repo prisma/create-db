@@ -172,6 +172,36 @@ describe("sign-in started", () => {
     expect(events[0]!.distinct_id).toBe("project:proj_abc");
   });
 
+  it.each([
+    [{ utm_source: "create-db", utm_medium: "cli", utm_content: "reminder" }, "reminder"],
+    [{ utm_source: "create-db", utm_medium: "cli", utm_content: "json" }, "json"],
+    // Not one of the tags the CLI sends: left out, never passed on.
+    [{ utm_source: "create-db", utm_medium: "cli", utm_content: "someone@example.test" }, undefined],
+    [{ utm_source: "create-db", utm_medium: "cli" }, undefined],
+    [undefined, undefined],
+  ])("carries the claim link's tag when it is a known one (%j)", async (utm, tag) => {
+    vi.stubEnv("CLIENT_ID", "client-1");
+    await POST(
+      new NextRequest("https://create-db.prisma.io/api/auth/url", {
+        method: "POST",
+        body: JSON.stringify({
+          redirectUri:
+            "https://create-db.prisma.io/api/auth/callback?projectID=proj_abc",
+          utm,
+        }),
+      })
+    );
+    await drainWorkerTasks();
+    const [event] = sentEvents();
+    expect(event!.event).toBe("create_db:claim_sign_in_started");
+    expect(event!.properties).toEqual({
+      "project-id": "proj_abc",
+      "claim-message-variant": "final",
+      $process_person_profile: false,
+      ...(tag && { utm_content: tag }),
+    });
+  });
+
   it("is not sent for a sign-in URL that is not a claim", async () => {
     vi.stubEnv("CLIENT_ID", "client-1");
     await POST(
