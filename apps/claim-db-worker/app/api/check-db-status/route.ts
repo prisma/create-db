@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isProjectId } from "@/lib/project-status";
 
 export async function POST(request: NextRequest) {
   try {
-    const { projectId } = (await request.json()) as { projectId: string };
+    const { projectId } = (await request.json()) as { projectId?: unknown };
+    if (!isProjectId(projectId)) {
+      return NextResponse.json({ error: true });
+    }
     const response = await fetch(
       `https://api.prisma.io/v1/projects/${projectId}`,
       {

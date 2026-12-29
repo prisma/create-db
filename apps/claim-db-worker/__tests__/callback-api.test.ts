@@ -242,8 +242,7 @@ describe("auth callback API", () => {
       expect(redirectToError).toHaveBeenCalledWith(
         request,
         "Missing State Parameter",
-        "Please try again.",
-        "The state parameter is required for security purposes."
+        "Please try again."
       );
     });
 
