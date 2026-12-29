@@ -82,10 +82,10 @@ describe("claim page", () => {
       const DELETION_DATE = "2026-10-30T12:48:58Z";
       const DELETE_AT = Date.UTC(2026, 9, 30, 12, 48, 58);
       const HOUR = 60 * 60 * 1000;
-      const GENERAL = "*Deleted within 72 hours of creation unless you claim it.";
+      const GENERAL = "*Deleted 72 hours after creation or sooner unless you claim it.";
 
       const generalNotice = () =>
-        screen.getByText("within 72 hours of creation").closest("p")?.textContent;
+        screen.getByText("72 hours after creation or sooner").closest("p")?.textContent;
 
       beforeEach(() => {
         mockSearchParams.set("projectID", "test-project-123");
@@ -136,14 +136,15 @@ describe("claim page", () => {
         expect(document.querySelector("time")).toBeNull();
       });
 
-      it("never says a fixed 72 hours after creation", () => {
+      it("never says that every database lives 72 hours", () => {
         const { unmount } = render(<ClaimPage />);
-        expect(document.body.textContent).not.toContain("72 hours after creation");
+        expect(document.body.textContent).toContain("72 hours after creation or sooner");
+        expect(document.body.textContent).not.toMatch(/72 hours after creation(?! or sooner)/);
         unmount();
         render(
           <ClaimPage deletionDate={DELETION_DATE} renderedAt={DELETE_AT - HOUR} />
         );
-        expect(document.body.textContent).not.toContain("72 hours after creation");
+        expect(document.body.textContent).not.toContain("72 hours");
       });
 
       it("shows no deletion time for a database that may be claimed or expired", () => {

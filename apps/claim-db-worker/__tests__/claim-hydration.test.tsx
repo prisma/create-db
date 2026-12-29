@@ -93,7 +93,7 @@ describe("claim page hydration", () => {
     expect(errors).toEqual([]);
     expect(consoleError).not.toHaveBeenCalled();
     expect(container.textContent).toContain(
-      "*Deleted within 72 hours of creation unless you claim it."
+      "*Deleted 72 hours after creation or sooner unless you claim it."
     );
   });
 
@@ -110,8 +110,8 @@ describe("claim page hydration", () => {
         browserTime
       );
 
-      expect(html).toContain("within 72 hours of creation");
-      expect(container.textContent).toContain("within 72 hours of creation");
+      expect(html).toContain("72 hours after creation or sooner");
+      expect(container.textContent).toContain("72 hours after creation or sooner");
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
 
       await act(async () =>

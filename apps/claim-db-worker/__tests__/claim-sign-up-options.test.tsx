@@ -72,8 +72,8 @@ describe("the sign-up options page", () => {
       "Sign up with email",
       "Log in",
     ]);
-    expect(screen.getByText("within 72 hours of creation").closest("p")).toHaveTextContent(
-      "Deleted within 72 hours of creation unless you sign up or log in here."
+    expect(screen.getByText("72 hours after creation or sooner").closest("p")).toHaveTextContent(
+      "Deleted 72 hours after creation or sooner unless you sign up or log in here."
     );
     expect(screen.getByRole("link", { name: "Terms of Service" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Privacy Policy" })).toBeInTheDocument();
@@ -84,7 +84,7 @@ describe("the sign-up options page", () => {
     const free = screen.getByText("It's free, and you don't need a card.");
     const [google] = screen.getAllByRole("button");
     const logIn = screen.getByRole("button", { name: "Log in" });
-    const deletion = screen.getByText("within 72 hours of creation");
+    const deletion = screen.getByText("72 hours after creation or sooner");
     const { DOCUMENT_POSITION_FOLLOWING: FOLLOWING } = Node;
     expect(free.compareDocumentPosition(google) & FOLLOWING).toBeTruthy();
     expect(logIn.compareDocumentPosition(deletion) & FOLLOWING).toBeTruthy();
