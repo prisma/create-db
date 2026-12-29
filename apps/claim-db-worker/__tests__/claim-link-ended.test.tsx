@@ -58,6 +58,8 @@ const wait = (ms: number) =>
 const heading = () => screen.getByRole("heading").textContent;
 const buttons = () => screen.queryAllByRole("button").map((button) => button.textContent);
 const texts = () => [...document.querySelectorAll("h1 ~ p")].map((p) => p.textContent);
+/** A star can link the title to the notice below it. */
+const withoutStar = (text?: string | null) => text?.replaceAll("*", "");
 
 function expectEndedPage() {
   expect(heading()).toBe("This link has ended");
@@ -93,14 +95,14 @@ describe.each(VARIANTS)("the claim page %s", (variant, title, options) => {
       "This link ends on 2026-12-30 08:15 UTC. Then use the button in our email."
     );
     expect(line.querySelector("time")).toHaveAttribute("datetime", "2026-12-30T08:15:30.000Z");
-    expect(line.previousElementSibling?.textContent?.replace("*", "")).toBe(deleted);
+    expect(withoutStar(line.previousElementSibling?.textContent)).toBe(deleted);
     expect(heading()).toBe(title);
     expect(buttons()).toEqual(options);
   });
 
   it("says nothing about the link of a database that lives no longer than it", () => {
     render(<ClaimContent {...BEFORE} claimLinkEndsAt={undefined} variant={variant} />);
-    expect(texts().map((text) => text?.replace("*", ""))).toContain(deleted);
+    expect(texts().map(withoutStar)).toContain(deleted);
     expect(document.body.textContent).not.toMatch(/this link/i);
   });
 
@@ -120,7 +122,7 @@ describe.each(VARIANTS)("the claim page %s", (variant, title, options) => {
 
     const ended = screen.getByText("This link has ended.");
     expect(ended.tagName).toBe("STRONG");
-    expect(ended.closest("p")!.textContent?.replace("*", "")).toBe(
+    expect(withoutStar(ended.closest("p")!.textContent)).toBe(
       "This link has ended. Use the button in our newest email."
     );
     expect(texts()).toEqual(expect.arrayContaining(others));
@@ -133,7 +135,7 @@ describe.each(VARIANTS)("the claim page %s", (variant, title, options) => {
 
   const LINK_ENDS =
     "This link ends on 2026-12-30 08:15 UTC. Then use the button in our email.";
-  const notices = () => texts().map((text) => text?.replace("*", ""));
+  const notices = () => texts().map(withoutStar);
 
   it("says late when the link ends, in place of the notice, so nothing moves", async () => {
     answer({ state: "unclaimed", deletionDate: DELETION_DATE, claimLinkEndsAt: LINK_END });

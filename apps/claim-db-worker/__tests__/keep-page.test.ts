@@ -86,7 +86,7 @@ function press(
 }
 
 const withoutTags = (html: string) =>
-  html.replace(/<[^>]+>/g, "").replaceAll("&#39;", "'").replace(/\s+/g, " ").trim();
+  html.split(/<[^>]+>/).join("").replaceAll("&#39;", "'").replace(/\s+/g, " ").trim();
 
 /** What a person sees, and what the buttons send. */
 async function read(response: Response) {
@@ -634,7 +634,7 @@ describe("what leaves this worker", () => {
     const seen: string[] = [];
     const keep = async (response: Response) => {
       const { location, ...headers } = Object.fromEntries(response.headers);
-      if (location) expect(location).toMatch(new RegExp(`^${ORIGIN}${PATH}(\\?notice=\\w+)?$`));
+      if (location) expect(location.replace(/\?notice=\w+$/, "")).toBe(`${ORIGIN}${PATH}`);
       seen.push(JSON.stringify(headers), await response.text());
     };
 
