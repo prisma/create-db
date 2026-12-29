@@ -13,6 +13,7 @@ describe('closestRegion', () => {
 		['Jakarta', '-6.2088', '106.8456', 'ap-southeast-1'],
 		// Across the date line: a plain difference of longitudes would say us-west-1.
 		['Kamchatka', '53.0452', '158.6483', 'ap-northeast-1'],
+		['the opposite side of the Earth from Tokyo', '-35.6762', '-40.3497', 'us-east-1'],
 		['the equator at the prime meridian', '0', '0', 'eu-west-3'],
 	])('picks the region for %s', (_place, latitude, longitude, region) => {
 		expect(closestRegion({ latitude, longitude })).toBe(region);

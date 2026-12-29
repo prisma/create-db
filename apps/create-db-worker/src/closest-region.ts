@@ -13,9 +13,11 @@ const EARTH_RADIUS_KM = 6371;
 /** The great-circle distance between two points, by the haversine formula. */
 function distanceKm(from: { latitude: number; longitude: number }, to: { latitude: number; longitude: number }): number {
 	const radians = (degrees: number) => (degrees * Math.PI) / 180;
-	const a =
+	const haversine =
 		Math.sin(radians(to.latitude - from.latitude) / 2) ** 2 +
 		Math.cos(radians(from.latitude)) * Math.cos(radians(to.latitude)) * Math.sin(radians(to.longitude - from.longitude) / 2) ** 2;
+	// Rounding can take it just above 1 for two points on opposite sides of the Earth.
+	const a = Math.min(1, haversine);
 	return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
