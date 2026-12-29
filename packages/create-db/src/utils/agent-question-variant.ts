@@ -3,8 +3,9 @@
  * `--json` tells the agent to do when its task is done.
  *
  * - `link`: repeat the claim URL and the deletion time.
- * - `question`: ask whether to keep the database, and on yes open the claim
- *   page in the user's browser. The claim URL and deletion time are there too.
+ * - `question`: ask whether to keep the database, and on a yes run
+ *   `create-db claim --open`, which opens the claim page in the user's browser.
+ *   The claim URL and deletion time are there too.
  */
 export type AgentQuestionVariant = "link" | "question";
 
