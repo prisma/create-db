@@ -432,7 +432,8 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 			return null;
 		}
 		const deleteAt = await projectRecord(this.env.PROJECT_EXPIRY, projectID).read();
-		return deleteAt === null ? null : toDeletionDate(deleteAt);
+		// While a deployment rolls out, the record may still run the older code, which also returns a time that has passed.
+		return deleteAt === null || deleteAt <= Date.now() ? null : toDeletionDate(deleteAt);
 	}
 
 	/**

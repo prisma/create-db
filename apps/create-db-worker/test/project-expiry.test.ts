@@ -167,6 +167,17 @@ describe('getDeletionDate', () => {
 		expect(await stored(projectID)).toEqual({});
 		expect(await createDbWorker().getDeletionDate(projectID)).toBeNull();
 	});
+
+	it('is null once the time has come, also when the record still runs the older code', async () => {
+		const read = vi.fn().mockResolvedValue(Date.now());
+		const olderRecords = { idFromName: (name: string) => name, get: () => ({ read }) };
+		const createDb = new CreateDbWorker(createExecutionContext(), { ...env, PROJECT_EXPIRY: olderRecords } as any);
+
+		expect(await createDb.getDeletionDate(newProject())).toBeNull();
+		const deleteAt = inAnHour();
+		read.mockResolvedValue(deleteAt);
+		expect(await createDb.getDeletionDate(newProject())).toBe(toDeletionDate(deleteAt));
+	});
 });
 
 describe('getProjectOutcome', () => {
