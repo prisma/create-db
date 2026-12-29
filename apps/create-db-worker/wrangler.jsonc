@@ -5,6 +5,10 @@
 	"account_id": "16b32bbb36161aca01a6357a37bc453e",
 	"compatibility_date": "2025-06-27",
 	"keep_vars": true,
+	"vars": {
+		// "on" opens the MCP server and the /v1 HTTP API to everyone.
+		"AGENT_API": "on",
+	},
 	"observability": {
 		"enabled": true,
 	},
@@ -30,6 +34,10 @@
 				"name": "PROJECT_EXPIRY",
 				"class_name": "ProjectExpiry",
 			},
+			{
+				"name": "IDEMPOTENT_CREATE",
+				"class_name": "IdempotentCreate",
+			},
 		],
 	},
 	"migrations": [
@@ -40,6 +48,10 @@
 		{
 			"tag": "v2",
 			"new_sqlite_classes": ["ProjectExpiry"],
+		},
+		{
+			"tag": "v3",
+			"new_sqlite_classes": ["IdempotentCreate"],
 		},
 	],
 	"triggers": {
@@ -68,6 +80,24 @@
 				"namespace_id": "1006",
 				"simple": {
 					"limit": 5,
+					"period": 60,
+				},
+			},
+			{
+				"name": "MCP_RATE_LIMITER",
+				"type": "ratelimit",
+				"namespace_id": "1007",
+				"simple": {
+					"limit": 20,
+					"period": 60,
+				},
+			},
+			{
+				"name": "AGENT_API_RATE_LIMITER",
+				"type": "ratelimit",
+				"namespace_id": "1008",
+				"simple": {
+					"limit": 300,
 					"period": 60,
 				},
 			},

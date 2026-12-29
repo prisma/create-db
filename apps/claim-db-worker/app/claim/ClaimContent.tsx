@@ -228,28 +228,8 @@ export function ClaimContent({
         </h1>
         {unfinishedNotice}
 
-        {/* Tall enough for the longest notice, so a late time moves nothing below it. */}
-        <p className="mt-6 min-h-[2lh] max-w-[48ch] text-pretty text-muted-foreground max-[359px]:min-h-[3lh]">
-          {deletion ? (
-            <>
-              Deleted on{" "}
-              <time
-                dateTime={deletion.dateTime}
-                className="font-semibold text-foreground"
-              >
-                {deletion.utc}
-              </time>{" "}
-              {`(in ${deletion.left}) unless you sign up or log in here.`}
-            </>
-          ) : (
-            <>
-              Deleted{" "}
-              <strong className="font-semibold text-foreground">
-                within 72 hours of creation
-              </strong>{" "}
-              unless you sign up or log in here.
-            </>
-          )}
+        <p className="mt-6 max-w-[48ch] text-pretty text-muted-foreground">
+          It&apos;s free, and you don&apos;t need a card.
         </p>
 
         <div className="mt-8 flex w-full max-w-sm flex-col gap-3">
@@ -277,6 +257,30 @@ export function ClaimContent({
           >
             Log in
           </button>
+        </p>
+
+        {/* Tall enough for the longest notice, so a late time moves nothing below it. */}
+        <p className="mt-8 min-h-[2lh] max-w-[48ch] text-pretty text-muted-foreground max-[359px]:min-h-[3lh]">
+          {deletion ? (
+            <>
+              Deleted on{" "}
+              <time
+                dateTime={deletion.dateTime}
+                className="font-semibold text-foreground"
+              >
+                {deletion.utc}
+              </time>{" "}
+              {`(in ${deletion.left}) unless you sign up or log in here.`}
+            </>
+          ) : (
+            <>
+              Deleted{" "}
+              <strong className="font-semibold text-foreground">
+                within 72 hours of creation
+              </strong>{" "}
+              unless you sign up or log in here.
+            </>
+          )}
         </p>
 
         {/* Google and GitHub skip the login page, which shows these terms. */}
