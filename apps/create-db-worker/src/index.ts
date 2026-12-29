@@ -5,7 +5,7 @@ import { PosthogEventCapture } from './analytics';
 import { closestRegion } from './closest-region';
 import { parseTtlMsInput, isTtlMsInRange } from './ttl';
 import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
-import { ProjectExpiry, type ProjectOutcome, toDeletionDate, withDeletionDate } from './project-expiry';
+import { ProjectExpiry, type ProjectOutcome, projectRecord, toDeletionDate, withDeletionDate } from './project-expiry';
 import { handleAgentApi, isAgentApiOpen } from './agent-api';
 import { type AnalyticsEvent, createProject, finishCreate, storeFreebuffClick } from './create-project';
 import { type Answer, IdempotentCreate, errorAnswer, idempotencyObjectName, parseIdempotencyKey } from './idempotent-create';
@@ -422,18 +422,17 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 	}
 
 	/**
-	 * When an unclaimed project is deleted, as ISO 8601 UTC: the time its delete
-	 * workflow sleeps until. Null when there is no record: the project was
-	 * created before records were kept, or the time has passed. It does not say
-	 * whether the project was claimed since. The claim worker calls this through
-	 * its service binding.
+	 * When an unclaimed project is deleted, as ISO 8601 UTC. Null when there is
+	 * no record: the project was created before records were kept, or the time has
+	 * passed. It does not say whether the project was claimed since. The claim
+	 * worker calls this through its service binding.
 	 */
 	async getDeletionDate(projectID: string): Promise<string | null> {
 		if (typeof projectID !== 'string' || !projectID) {
 			return null;
 		}
-		const expiry = this.env.PROJECT_EXPIRY;
-		const deleteAt = await expiry.get(expiry.idFromName(projectID)).read();
+		const deleteAt = await projectRecord(this.env.PROJECT_EXPIRY, projectID).read();
+		// While a deployment rolls out, the record may still run the older code, which also returns a time that has passed.
 		return deleteAt === null || deleteAt <= Date.now() ? null : toDeletionDate(deleteAt);
 	}
 
@@ -446,8 +445,7 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 		if (typeof projectID !== 'string' || !projectID) {
 			return;
 		}
-		const expiry = this.env.PROJECT_EXPIRY;
-		await expiry.get(expiry.idFromName(projectID)).storeOutcome('claimed');
+		await projectRecord(this.env.PROJECT_EXPIRY, projectID).storeOutcome('claimed');
 	}
 
 	/**
@@ -460,7 +458,6 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 		if (typeof projectID !== 'string' || !projectID) {
 			return null;
 		}
-		const expiry = this.env.PROJECT_EXPIRY;
-		return expiry.get(expiry.idFromName(projectID)).readOutcome();
+		return projectRecord(this.env.PROJECT_EXPIRY, projectID).readOutcome();
 	}
 }
