@@ -2,12 +2,12 @@ import { randomUUID } from "crypto";
 import { version } from "../../package.json";
 import { noAnswerError } from "../cli/errors.js";
 import type { ApiResponse, Connection, CreateDatabaseResult } from "../types.js";
-import { sendAnalytics } from "../utils/analytics.js";
+import { flushAnalytics, sendAnalytics } from "../utils/analytics.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
 import { agentQuestionVariant } from "../utils/agent-question-variant.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
-import { isLostAnswer, sendCreateRequest } from "./create-request.js";
+import { isLostAnswer, sendCreateRequest, UnknownResultError } from "./create-request.js";
 import { waitUntilReady, type WaitResult } from "./readiness.js";
 
 /** What happens between the create request's answer and the returned result. */
@@ -166,14 +166,6 @@ export async function createDatabaseCore(
   const isCli = source !== "programmatic";
 
   const createStartedAt = performance.now();
-  const { response: resp, repeats } = await sendCreateRequest(
-    `${createDbWorkerUrl}/create`,
-    JSON.stringify(payload),
-    options.idempotencyKeys ? { key: randomUUID() } : {}
-  ).catch((error: unknown) => {
-    throw isCli && isLostAnswer(error) ? noAnswerError(error) : error;
-  });
-
   /**
    * How long the create request has taken and, for the CLI, how long the
    * command has run, in whole milliseconds. `performance.now()` counts from the
@@ -187,6 +179,26 @@ export async function createDatabaseCore(
       ...(isCli ? { "total-duration-ms": Math.round(now) } : {}),
     };
   };
+
+  const { response: resp, repeats } = await sendCreateRequest(
+    `${createDbWorkerUrl}/create`,
+    JSON.stringify(payload),
+    options.idempotencyKeys ? { key: randomUUID() } : {}
+  ).catch(async (error: unknown) => {
+    if (!isCli || !isLostAnswer(error)) throw error;
+    const status = error instanceof UnknownResultError ? error.status : undefined;
+    if (status !== undefined) {
+      void sendAnalytics(
+        "create_db:database_creation_failed",
+        { region, "error-type": "result_unknown", "status-code": status, ...durations() },
+        runId,
+        createDbWorkerUrl
+      );
+      // The error ends the command.
+      await flushAnalytics();
+    }
+    throw noAnswerError(error, status);
+  });
 
   if (resp.status === 429) {
     void sendAnalytics(

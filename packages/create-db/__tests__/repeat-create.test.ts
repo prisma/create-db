@@ -22,6 +22,8 @@ type Step =
   | "drop"
   /** The answer breaks off halfway. */
   | "cut"
+  /** The connection drops, and the next one is refused. */
+  | "drop-and-stop"
   | { status: number; error: string; retryAfter?: number };
 
 let server: http.Server;
@@ -65,6 +67,11 @@ beforeAll(async () => {
       const reused = databases.has(owner);
       if (!reused) databases.set(owner, `proj_${databases.size + 1}`);
       if (step === "drop") return void req.socket.destroy();
+      if (step === "drop-and-stop") {
+        server.close();
+        server.closeAllConnections();
+        return;
+      }
       const text = JSON.stringify({
         data: {
           id: databases.get(owner),
@@ -151,6 +158,7 @@ describe("a service that knows Idempotency-Key", () => {
     ["the answer breaks off", ["cut"]],
     ["the connection drops twice", ["drop", "drop"]],
     ["a gateway gives up", [{ status: 504, error: "timeout" }]],
+    ["the service has an error", [{ status: 500, error: "other", retryAfter: 1 }]],
     ["the result is not known yet", ["drop", { status: 409, error: "create_in_progress", retryAfter: 1 }]],
     ["the key can't be looked up", [{ status: 503, error: "idempotency_unavailable", retryAfter: 1 }]],
   ])("still gives one database when %s", async (_, given) => {
@@ -190,14 +198,73 @@ describe("a service that knows Idempotency-Key", () => {
     expect(requests).toHaveLength(3);
     expect(JSON.parse(result.stdout)).toMatchObject({
       success: false,
-      error: "service_unreachable",
       retryable: true,
       message: expect.stringContaining("A database may have been created"),
     });
     expect(result.stdout + result.stderr).not.toContain("Idempotency-Key");
   });
 
-  it.each([400, 409, 422, 429, 500])("does not repeat a final answer (%i)", async (status) => {
+  // A repeat after that minute can only make a new database, as another run does.
+  it.each<[number, string]>([
+    [409, "create_in_progress"],
+    [500, "other"],
+    [502, "upstream_unavailable"],
+  ])("does not wait up to a minute for a repeat (%i)", async (status, error) => {
+    steps = [{ status, error, retryAfter: 57 }];
+    const started = Date.now();
+    const result = await runCli("--json");
+
+    expect(Date.now() - started).toBeLessThan(8000);
+    expect(result.exitCode).toBe(1);
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(result.stdout)).toEqual({
+      success: false,
+      error: "api_error",
+      message: `The create request was sent, but its result is not known (HTTP ${status}). A database may have been created.`,
+      retryable: true,
+      hint: expect.stringContaining("Run the command again"),
+    });
+    expect(
+      events.find((event) => event.eventName === "create_db:database_creation_failed")?.properties
+    ).toMatchObject({ "error-type": "result_unknown", "status-code": status });
+  });
+
+  it.each<[number, string]>([
+    [429, "RATE_LIMIT_EXCEEDED"],
+    [410, "database_gone"],
+  ])("still says that a database may exist when the repeat is refused (%i)", async (status, error) => {
+    steps = ["drop", { status, error }];
+    const result = await runCli("--json");
+
+    expect(result.exitCode).toBe(1);
+    expect(requests).toHaveLength(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: "api_error",
+      retryable: true,
+      message: expect.stringContaining("A database may have been created"),
+    });
+  });
+
+  it("still says that a database may exist when the service can't be reached for the repeat", async () => {
+    const port = Number(new URL(serviceUrl).port);
+    steps = ["drop-and-stop"];
+    try {
+      const result = await runCli("--json", "--no-telemetry");
+
+      expect(result.exitCode).toBe(1);
+      expect(requests).toHaveLength(1);
+      expect(databases.size).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        error: "service_unreachable",
+        retryable: true,
+        message: expect.stringContaining("A database may have been created"),
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+    }
+  });
+
+  it.each([400, 409, 422, 429])("does not repeat a final answer (%i)", async (status) => {
     steps = [{ status, error: "other" }];
     const result = await runCli("--json");
     expect(result.exitCode).toBe(1);
@@ -235,7 +302,7 @@ describe("a service that does not say it knows Idempotency-Key", () => {
       error: "service_unreachable",
       retryable: true,
       message: expect.stringContaining("A database may have been created"),
-      hint: expect.stringContaining("run the command again"),
+      hint: expect.stringContaining("Run the command again"),
     });
   });
 

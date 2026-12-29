@@ -328,7 +328,7 @@ For errors with `success: false`, `error` says what failed, `retryable` says whe
 | `interactive_needs_tty` | `false` | `--interactive` without a terminal |
 | `service_unreachable` | `true` | The Prisma Postgres API can't be reached, or the result of the create request is not known. The message then says that a database may have been created; running the command again gives you another one |
 | `rate_limited` | `true` | Too many requests; `retryAfterSeconds` is included when the service says how long to wait |
-| `api_error` | `true` for a 5xx or missing HTTP status, otherwise `false` | The API refused the request or returned an unusable response |
+| `api_error` | `true` for a 5xx, a missing HTTP status or a create whose result is not known, otherwise `false` | The API refused the request or returned an unusable response |
 | `no_connection_string` | `true` | The database was created without a connection string; `claimUrl`, `deletionDate` and `projectId` are included |
 | `unexpected_error` | `false` | Anything else |
 

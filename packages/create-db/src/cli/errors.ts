@@ -70,7 +70,7 @@ export const HINTS = {
   service_unreachable:
     "Check the internet connection and https://www.prisma-status.com/, then retry.",
   no_answer:
-    "Check the internet connection, then run the command again to get a new database. If the first one exists, it is deleted by itself, as nobody can claim it.",
+    "Run the command again to get a new database. If the first one exists, it is deleted by itself, as nobody can claim it.",
   rate_limited: "Wait and retry. Reuse a database you already created if you can.",
   api_error_retryable: "Retry in a few seconds.",
   api_error_client:
@@ -118,11 +118,15 @@ export function serviceUnreachableError(): CliError {
   );
 }
 
-/** The create request went out and no usable answer came back, so nobody can say whether a database exists. */
-export function noAnswerError(cause?: unknown): CliError {
+/**
+ * The create request went out and no usable answer came back, so nobody can say
+ * whether a database exists.
+ * @param status - The HTTP status, when the service did answer
+ */
+export function noAnswerError(cause?: unknown, status?: number): CliError {
   const error = new CliError(
-    "service_unreachable",
-    "The create request was sent, but its result is not known. A database may have been created.",
+    status === undefined ? "service_unreachable" : "api_error",
+    `The create request was sent, but its result is not known${status === undefined ? "" : ` (HTTP ${status})`}. A database may have been created.`,
     { retryable: true, hint: HINTS.no_answer }
   );
   error.cause = cause;

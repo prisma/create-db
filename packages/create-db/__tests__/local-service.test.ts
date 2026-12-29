@@ -291,7 +291,7 @@ describe("service errors", () => {
     "Cannot reach the Prisma Postgres API server.\n" +
     "Check the internet connection and https://www.prisma-status.com/, then retry.";
   const NO_ANSWER =
-    "The create request was sent, but its result is not known. A database may have been created.\nCheck the internet connection, then run the command again to get a new database. If the first one exists, it is deleted by itself, as nobody can claim it.";
+    "The create request was sent, but its result is not known. A database may have been created.\nRun the command again to get a new database. If the first one exists, it is deleted by itself, as nobody can claim it.";
   const REGIONS_FAILED =
     "Failed to fetch regions. Status: 503 Service Unavailable\nRetry in a few seconds.";
   const REGION_NOT_OFFERED =

@@ -5,9 +5,16 @@ const MAX_REPEATS = 2;
  * upstream call after 55 seconds, so it has answered by then.
  */
 const REQUEST_TIMEOUT_MS = 60_000;
-/** The wait before a repeat when the service names none, and the longest one it can ask for. */
+/** The wait before a repeat when the service names none. */
 const DEFAULT_REPEAT_DELAY_MS = 1_000;
-const MAX_REPEAT_DELAY_MS = 60_000;
+/**
+ * The longest wait before a repeat. The service asks for longer, up to 60
+ * seconds, when it does not know the result of a create itself: a repeat can
+ * then only make a new database, as running the command again does.
+ */
+const MAX_REPEAT_DELAY_MS = 10_000;
+/** No repeat starts later than this after the first request, so the command ends within about 2 minutes. */
+const REPEAT_WINDOW_MS = 60_000;
 
 /** Error codes of failures after the request may have reached the service. */
 const LOST_ANSWER_CODES = new Set([
@@ -19,9 +26,17 @@ const LOST_ANSWER_CODES = new Set([
   "UND_ERR_BODY_TIMEOUT",
 ]);
 
-/** The service answered every time that the result of the create is not known yet. */
-class UnknownResultError extends Error {
+/** A database may have been made, and no repeat could find out. */
+export class UnknownResultError extends Error {
   override name = "UnknownResultError";
+
+  /** @param status - The status of the last answer, when there was one */
+  constructor(
+    readonly status?: number,
+    options?: ErrorOptions
+  ) {
+    super(status ? `HTTP ${status}` : "No answer", options);
+  }
 }
 
 /**
@@ -35,19 +50,20 @@ export function isLostAnswer(cause: unknown): boolean {
   return typeof code === "string" && LOST_ANSWER_CODES.has(code);
 }
 
-/** How long to wait before the request is repeated, or undefined when its answer is final. */
-async function repeatDelay(response: Response): Promise<number | undefined> {
-  const { status } = response;
-  let repeat = status === 502 || status === 503 || status === 504;
-  if (status === 409) {
-    const body = (await response.clone().json().catch(() => null)) as { error?: unknown } | null;
-    repeat = body?.error === "create_in_progress";
-  }
-  if (!repeat) return undefined;
+/**
+ * Whether an answer leaves open if a database was made. Any 5xx does: the
+ * service's own upstream can fail after it made one.
+ */
+async function isUnclear(response: Response): Promise<boolean> {
+  if (response.status !== 409) return response.status >= 500;
+  const body = (await response.clone().json().catch(() => null)) as { error?: unknown } | null;
+  return body?.error === "create_in_progress";
+}
+
+/** The wait that `Retry-After` asks for, or the default one. */
+function repeatDelay(response: Response): number {
   const seconds = Number(response.headers.get("retry-after") ?? NaN);
-  return seconds > 0
-    ? Math.min(seconds * 1000, MAX_REPEAT_DELAY_MS)
-    : DEFAULT_REPEAT_DELAY_MS;
+  return seconds > 0 ? seconds * 1000 : DEFAULT_REPEAT_DELAY_MS;
 }
 
 export interface CreateRequestOptions {
@@ -65,8 +81,9 @@ export interface CreateRequestOptions {
 
 /**
  * Send the create request. With a key, it is repeated when its answer is lost
- * or says that the result is not known yet, and it throws when that is still
- * so at the end. Without one it is sent once.
+ * or says that the result is not known, and it throws an
+ * {@link UnknownResultError} when no repeat can find that out soon. Without a
+ * key it is sent once.
  * @param url - The create endpoint
  * @param body - The JSON body
  * @returns The answer, and how often the request was repeated
@@ -79,9 +96,13 @@ export async function sendCreateRequest(
   const request = { method: "POST", headers: { "Content-Type": "application/json" }, body };
   if (!key) return { response: await fetch(url, request), repeats: 0 };
 
+  const startedAt = performance.now();
+  /** Set once a request may have made a database that no answer named. */
+  let unknown = false;
   for (let repeats = 0; ; repeats++) {
-    const last = repeats === MAX_REPEATS;
     let delay = DEFAULT_REPEAT_DELAY_MS;
+    let status: number | undefined;
+    let cause: unknown;
     try {
       const answer = await fetch(url, {
         ...request,
@@ -93,12 +114,21 @@ export async function sendCreateRequest(
         status: answer.status,
         headers: answer.headers,
       });
-      const wait = await repeatDelay(response);
-      if (wait === undefined) return { response, repeats };
-      if (last) throw new UnknownResultError(`HTTP ${response.status}`);
-      delay = wait;
+      const unclear = await isUnclear(response);
+      if (!unclear && (response.ok || !unknown)) return { response, repeats };
+      unknown = true;
+      status = response.status;
+      // A refusal, such as a rate limit, is about this request only. It does not
+      // say what became of the first one, and another repeat won't either.
+      delay = unclear ? repeatDelay(response) : Infinity;
     } catch (error) {
-      if (last || !isLostAnswer(error)) throw error;
+      if (isLostAnswer(error)) unknown = true;
+      else if (!unknown) throw error;
+      cause = error;
+    }
+    const repeatAt = performance.now() - startedAt + delay;
+    if (repeats === MAX_REPEATS || delay > MAX_REPEAT_DELAY_MS || repeatAt > REPEAT_WINDOW_MS) {
+      throw new UnknownResultError(status, { cause });
     }
     await sleep(delay);
   }
