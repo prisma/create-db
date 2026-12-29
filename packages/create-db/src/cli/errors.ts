@@ -126,11 +126,23 @@ export function interactiveNeedsTtyError(json = true): CliError {
   );
 }
 
+/** `--env` names a path that can't be written; found before the create request. */
+export function envPathError(envPath: string, problem: string): CliError {
+  return new CliError(
+    "invalid_flag",
+    `Cannot write to ${envPath} (--env): ${problem}. No database was created.`,
+    {
+      hint: "Use a path in a folder that exists and that you can write to, for example --env .env.",
+    }
+  );
+}
+
 export function noConnectionStringError(): CliError {
   return new CliError(
     "no_connection_string",
     "The database was created but the service returned no connection string.",
-    { retryable: true, hint: HINTS.no_connection_string }
+    // The database exists, so another attempt would create a second one.
+    { retryable: false, hint: HINTS.no_connection_string }
   );
 }
 
