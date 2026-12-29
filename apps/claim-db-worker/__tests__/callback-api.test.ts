@@ -241,8 +241,7 @@ describe("auth callback API", () => {
 
       expect(redirectToError).toHaveBeenCalledWith(
         request,
-        "Missing State Parameter",
-        "Please try again."
+        "missing-state"
       );
     });
 
@@ -270,8 +269,7 @@ describe("auth callback API", () => {
 
       expect(redirectToError).toHaveBeenCalledWith(
         request,
-        "Authentication Failed",
-        "Failed to authenticate with Prisma. Please try again.",
+        "sign-in-failed",
         "Invalid authorization code"
       );
     });
@@ -312,8 +310,7 @@ describe("auth callback API", () => {
 
       expect(redirectToError).toHaveBeenCalledWith(
         request,
-        "Transfer Failed",
-        "Failed to transfer the project. Please try again.",
+        "transfer-failed",
         expect.stringContaining("Insufficient permissions")
       );
 

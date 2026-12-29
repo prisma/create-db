@@ -61,19 +61,11 @@ export async function GET(request: NextRequest) {
 
     // Validate required parameters
     if (!state) {
-      return redirectToError(
-        request,
-        "Missing State Parameter",
-        "Please try again."
-      );
+      return redirectToError(request, "missing-state");
     }
     // The same check as `/api/status`.
     if (!isProjectId(projectID)) {
-      return redirectToError(
-        request,
-        "Missing Project ID",
-        "Please ensure you are accessing this page with a valid project ID."
-      );
+      return redirectToError(request, "missing-project");
     }
 
     // Exchange authorization code for access token. The redirect URI must be
@@ -141,8 +133,7 @@ export async function GET(request: NextRequest) {
       failed("token-exchange");
       return redirectToError(
         request,
-        "Authentication Failed",
-        "Failed to authenticate with Prisma. Please try again.",
+        "sign-in-failed",
         errorMessage
       );
     }
@@ -213,8 +204,7 @@ export async function GET(request: NextRequest) {
 
       return redirectToError(
         request,
-        "Project Not Found",
-        "The project you're trying to claim doesn't exist or you don't have access to it.",
+        "project-not-found",
         errorMessage
       );
     }
@@ -255,16 +245,14 @@ export async function GET(request: NextRequest) {
       failed("transfer");
       return redirectToError(
         request,
-        "Transfer Failed",
-        "Failed to transfer the project. Please try again.",
+        "transfer-failed",
         `Status: ${transferResult.status}\nResponse: ${transferResult.error}`
       );
     }
   } catch (error) {
     return redirectToError(
       request,
-      "Unexpected Error",
-      "An unexpected error occurred. Please try again.",
+      "unexpected",
       error instanceof Error ? error.message : "Unknown error"
     );
   }
@@ -306,8 +294,7 @@ async function recoverExpiredDatabase(
     });
     return redirectToError(
       request,
-      "Database Not Created",
-      "Failed to create a new database. Please try again.",
+      "database-not-created",
       errorMessage
     );
   }
@@ -323,8 +310,7 @@ async function recoverExpiredDatabase(
     });
     return redirectToError(
       request,
-      "Transfer Failed",
-      "Failed to transfer the project. Please try again.",
+      "transfer-failed",
       `Status: ${transferResult.status}\nResponse: ${transferResult.error}`
     );
   }
