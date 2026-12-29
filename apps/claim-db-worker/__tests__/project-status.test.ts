@@ -175,7 +175,24 @@ describe("deletion time of an unclaimed database", () => {
     });
   });
 
-  it("stops waiting for a slow answer after 250 ms, and keeps the state", async () => {
+  it("waits for a time that takes longer than 250 ms", async () => {
+    vi.useFakeTimers();
+    try {
+      getDeletionDate.mockReturnValue(
+        new Promise((resolve) => setTimeout(() => resolve(DELETION_DATE), 900))
+      );
+      const result = readProjectStatus("proj_a");
+      await vi.advanceTimersByTimeAsync(900);
+      await expect(result).resolves.toEqual({
+        state: "unclaimed",
+        deletionDate: DELETION_DATE,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops waiting for a slow answer after 1 s, and keeps the state", async () => {
     vi.useFakeTimers();
     try {
       getDeletionDate.mockReturnValue(new Promise(() => {}));
@@ -185,7 +202,7 @@ describe("deletion time of an unclaimed database", () => {
         return value;
       });
 
-      await vi.advanceTimersByTimeAsync(249);
+      await vi.advanceTimersByTimeAsync(999);
       expect(settled).toBeUndefined();
       await vi.advanceTimersByTimeAsync(1);
       await expect(status).resolves.toEqual({ state: "unclaimed" });
@@ -197,7 +214,7 @@ describe("deletion time of an unclaimed database", () => {
 
   it.each([
     ["the time its caller has left, when that is less", 180, 180],
-    ["250 ms at most", 5000, 250],
+    ["1 s at most", 5000, 1000],
     ["no time at all when its caller has none left", -20, 0],
   ])("waits for a slow answer for %s", async (_, timeLeft, waited) => {
     vi.useFakeTimers();

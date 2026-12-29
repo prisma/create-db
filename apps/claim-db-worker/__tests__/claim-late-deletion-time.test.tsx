@@ -21,7 +21,7 @@ vi.mock("next/navigation", () => {
 const HOUR = 60 * 60 * 1000;
 const SERVER_TIME = Date.UTC(2026, 9, 30, 10, 48, 58);
 const DELETION_DATE = "2026-10-30T12:48:58Z";
-const FALLBACK = "*Deleted within 72 hours of creation unless you claim it.";
+const FALLBACK = "*Deleted 72 hours after creation or sooner unless you claim it.";
 const EXACT = "*Deleted on 2026-10-30 12:48 UTC (in 2 h) unless you claim it.";
 
 const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
@@ -385,7 +385,7 @@ describe("a database that turns out to be claimed or deleted", () => {
     await wait(0);
     expect(screen.getByText("This database was deleted.").parentElement).toHaveTextContent(DELETED);
     expect(screen.getByRole("button", { name: "Continue with Google" })).toBeEnabled();
-    expect(screen.queryByText(/within 72 hours/)).toBeNull();
+    expect(screen.queryByText(/72 hours/)).toBeNull();
   });
 
   it("does not show one database's state for another", async () => {
