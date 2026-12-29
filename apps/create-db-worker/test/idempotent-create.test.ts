@@ -16,6 +16,7 @@ import {
 	idempotencyObjectName,
 	parseIdempotencyKey,
 } from '../src/idempotent-create';
+import { proofHashes } from '../src/keep-proof';
 
 const HOUR_MS = 60 * 60 * 1000;
 const PROJECTS = 'https://api.prisma.io/v1/projects';
@@ -105,10 +106,10 @@ const testEnv = {
 const stubFor = async (key: string) => creates.get(creates.idFromName(await idempotencyObjectName(key.toLowerCase())));
 
 /** Gives the object of this key the mocked bindings. Needed again after a restart. */
-async function prepare(key: string) {
+async function prepare(key: string, overrides: Record<string, unknown> = {}) {
 	const stub = await stubFor(key);
 	await runInDurableObject(stub, (instance) => {
-		(instance as unknown as { env: unknown }).env = testEnv;
+		(instance as unknown as { env: unknown }).env = { ...testEnv, ...overrides };
 	});
 	return stub;
 }
@@ -131,13 +132,14 @@ function request(key: string | undefined, body: Record<string, unknown> = {}) {
 /** One `POST /create`, with the background work done. */
 async function send(key: string | undefined, body: Record<string, unknown> = {}, overrides: Record<string, unknown> = {}) {
 	if (key !== undefined && parseIdempotencyKey(key)) {
-		await prepare(key);
+		await prepare(key, overrides);
 	}
 	const ctx = createExecutionContext();
 	const res = await worker.fetch(request(key, body), { ...testEnv, ...overrides } as any, ctx);
 	const text = await res.text();
+	const answeredAt = performance.now();
 	await waitOnExecutionContext(ctx);
-	return { res, status: res.status, text, json: () => JSON.parse(text) as Body };
+	return { res, status: res.status, text, answeredAt, json: () => JSON.parse(text) as Body };
 }
 
 const projectCalls = () => calls.filter((call) => call.url === PROJECTS);
@@ -251,6 +253,32 @@ describe('POST /create with an Idempotency-Key', () => {
 			body: { name: 'create-db retry' },
 			headers: { Authorization: 'Bearer test-token' },
 		});
+	});
+
+	it('keeps the proofs of both connection strings', async () => {
+		const key = crypto.randomUUID();
+		const { data } = (await send(key)).json();
+		await send(key);
+
+		const hashes = await proofHashes(data.id, [connection('secret-first-1', ''), connection('secret-repeat-1', '')]);
+		expect(hashes).toHaveLength(2);
+		const expiry = bindings.PROJECT_EXPIRY.get(bindings.PROJECT_EXPIRY.idFromName(data.id));
+		expect(await runInDurableObject(expiry, (_, state) => state.storage.get('proofHashes'))).toEqual(hashes);
+	});
+
+	it.each([
+		['fails', () => Promise.reject(new Error('unavailable'))],
+		['takes too long', () => new Promise((resolve) => setTimeout(resolve, 1500))],
+	])('answers a repeat when storing the proof %s', async (_, addProofHash) => {
+		const key = crypto.randomUUID();
+		await send(key);
+		const addProof = vi.fn(addProofHash);
+		const startedAt = performance.now();
+		const { status, answeredAt } = await send(key, {}, { PROJECT_EXPIRY: { idFromName: String, get: () => ({ addProofHash: addProof }) } });
+
+		expect(status).toBe(200);
+		expect(answeredAt - startedAt).toBeLessThan(1400);
+		expect(addProof).toHaveBeenCalledTimes(1);
 	});
 
 	it('answers a repeat with every field the CLI and the claim worker read', async () => {

@@ -222,7 +222,7 @@ describe('POST /create', () => {
 
 		it('creates the database and schedules its deletion when the time cannot be kept for the claim page', async () => {
 			const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-			const failing = { store: () => Promise.reject(new Error('unavailable')) };
+			const failing = { open: () => Promise.reject(new Error('unavailable')) };
 
 			const { res, params } = await create(
 				{},

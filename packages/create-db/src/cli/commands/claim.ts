@@ -1,8 +1,19 @@
+import { randomUUID } from "crypto";
 import { z } from "zod";
 
+import { version } from "../../../package.json";
 import { isClaimWorkerUrl } from "../../core/claim-url.js";
-import { getClaimWorkerUrl } from "../../core/services.js";
+import { getCommandName } from "../../core/database.js";
+import {
+  flushAnalytics,
+  getClaimWorkerUrl,
+  sendAnalyticsEvent,
+} from "../../core/services.js";
 import { projectClaimUrl, lookupProjectStatus } from "../../core/status.js";
+import { agentName } from "../../utils/agent-env.js";
+import { agentQuestionVariant } from "../../utils/agent-question-variant.js";
+import { disableTelemetry } from "../../utils/analytics.js";
+import { TelemetryFlag } from "../flags.js";
 import {
   exitWhenFlushed,
   formatDeletionLine,
@@ -30,6 +41,7 @@ export const ClaimFlags = z.object({
     .default(false)
     .describe("Output machine-readable JSON")
     .meta({ alias: "j" }),
+  telemetry: TelemetryFlag,
 });
 
 export type ClaimFlagsInput = z.infer<typeof ClaimFlags>;
@@ -44,6 +56,7 @@ export type ClaimFlagsInput = z.infer<typeof ClaimFlags>;
  * making a request or opening a browser.
  */
 export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
+  if (!input.telemetry) disableTelemetry();
   const projectId = input.projectId.trim();
   const claimWorkerUrl = getClaimWorkerUrl();
 
@@ -70,6 +83,26 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
     }
   }
 
+  // One event per run that gives the claim link. For a database whose agent asks
+  // whether to keep it, a run is the best sign of a yes. `project-id` matches
+  // the create and claim events. Never add the claim URL here.
+  void sendAnalyticsEvent(
+    "create_db:claim_command_ran",
+    {
+      command: getCommandName(),
+      "project-id": projectId,
+      "agent-question-variant": agentQuestionVariant(projectId),
+      agent: agentName(),
+      "claim-state": state ?? "unknown",
+      "has-open-flag": input.open,
+      opened,
+      "has-json-flag": input.json,
+      "cli-version": version,
+      platform: process.platform,
+    },
+    randomUUID()
+  );
+
   if (input.json) {
     printJson({
       success: true,
@@ -80,6 +113,7 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
       ...(deletionDate ? { deletionDate } : {}),
       ...(input.open ? { opened } : {}),
     });
+    await flushAnalytics();
     return exitWhenFlushed(0);
   }
 
@@ -97,5 +131,6 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   }
   console.log(`Claim URL: ${claimUrl}`);
   if (deletionDate) console.log(formatDeletionLine(deletionDate, status?.remainingMs));
+  await flushAnalytics();
   return exitWhenFlushed(0);
 }

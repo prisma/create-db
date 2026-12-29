@@ -69,6 +69,13 @@ describe("the question at the end of the task", () => {
     expect(question).toContain(`npx create-db@latest status ${QUESTION_ID} --json`);
   });
 
+  it("has the agent run the claim command after every yes, wherever it runs", () => {
+    expect(question).toContain(
+      `If the user says yes, run npx create-db@latest claim ${QUESTION_ID} --open.`
+    );
+    expect(question).toContain("Then give them the claim URL again");
+  });
+
   it("leaves signing up to the user and asks only once", () => {
     expect(question).toContain("never do that for them");
     expect(question).toContain("Ask once per task");

@@ -1,7 +1,13 @@
 import { RegionSchema, type Region, type RegionId, type RegionsResponse } from "../types.js";
 
+/** What the create service says about itself on `GET /health`. */
+export interface ServiceHealth {
+  /** It makes one database for all create requests with the same `Idempotency-Key`. */
+  idempotencyKeys: boolean;
+}
+
 /** Throws if the worker's health check fails or the worker can't be reached. */
-export async function checkOnline(workerUrl: string): Promise<void> {
+export async function checkOnline(workerUrl: string): Promise<ServiceHealth> {
   let res: Response;
   try {
     res = await fetch(`${workerUrl}/health`);
@@ -9,6 +15,9 @@ export async function checkOnline(workerUrl: string): Promise<void> {
     throw new Error("Cannot reach API server");
   }
   if (!res.ok) throw new Error("Cannot reach API server");
+  // An older service, or a body that can't be read, promises nothing.
+  const body = (await res.json().catch(() => null)) as { idempotencyKeys?: unknown } | null;
+  return { idempotencyKeys: body?.idempotencyKeys === true };
 }
 
 export async function getRegions(workerUrl: string): Promise<Region[]> {

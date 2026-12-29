@@ -7,6 +7,7 @@ import path from "path";
 import fs from "fs";
 import os from "os";
 import { readSavedDatabase, reminderClaimUrl } from "../src/core/status.js";
+import { agentQuestionVariant } from "../src/utils/agent-question-variant.js";
 
 // `create-db status` without a project id, run as the built CLI against a
 // local stand-in for the create service and the claim service. No test
@@ -630,8 +631,9 @@ describe("the create_db:claim_reminder_shown event", () => {
     expect((await runCli(["status"])).exitCode).toBe(0);
     expect((await runCli(["status", "--json"])).exitCode).toBe(0);
     expect((await runCli(["status", "proj_fresh"])).exitCode).toBe(0);
-    expect((await runCli(["claim", "proj_fresh"])).exitCode).toBe(0);
     expect(analytics).toEqual([]);
+    expect((await runCli(["claim", "proj_fresh"])).exitCode).toBe(0);
+    expect(reminderEvents()).toEqual([]);
   });
 
   it("never carries the claim URL, the connection string or the file's path", async () => {
@@ -645,6 +647,97 @@ describe("the create_db:claim_reminder_shown event", () => {
     expect(body).not.toContain("/claim");
     expect(body).not.toContain("private-name");
     expect(body).not.toContain(workDir);
+  });
+});
+
+describe("the create_db:claim_command_ran event", () => {
+  /** Directory with only a stand-in for the program that opens a URL. */
+  function openerDir(exitCode: number) {
+    const dir = path.join(workDir, "bin");
+    fs.mkdirSync(dir);
+    fs.symlinkSync(process.execPath, path.join(dir, "node"));
+    for (const name of ["xdg-open", "open"]) {
+      fs.writeFileSync(
+        path.join(dir, name),
+        `#!${process.execPath}\nprocess.exit(${exitCode});\n`,
+        { mode: 0o755 }
+      );
+    }
+    return dir;
+  }
+
+  it.each([
+    [[], false],
+    [["--json"], true],
+  ])("is sent once per run (%j)", async (flags, json) => {
+    const result = await runCli(["claim", "proj_fresh", ...flags]);
+    expect(result.exitCode).toBe(0);
+    expect(analytics).toEqual([
+      {
+        eventName: "create_db:claim_command_ran",
+        properties: {
+          distinct_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          command: "create-db",
+          "project-id": "proj_fresh",
+          "agent-question-variant": agentQuestionVariant("proj_fresh"),
+          agent: "none",
+          "claim-state": "unclaimed",
+          "has-open-flag": false,
+          opened: false,
+          "has-json-flag": json,
+          "cli-version": PACKAGE_VERSION,
+          platform: process.platform,
+        },
+      },
+    ]);
+    // The claim URL stays out of it.
+    expect(JSON.stringify(analytics)).not.toContain("/claim");
+    expect(JSON.stringify(analytics)).not.toContain(serviceUrl);
+  });
+
+  it.runIf(process.platform !== "win32").each([
+    ["opened", 0, true],
+    ["did not open", 3, false],
+  ])("says that the browser %s", async (_case, exitCode, opened) => {
+    const result = await runCli(["claim", "proj_fresh", "--open"], { PATH: openerDir(exitCode) });
+    expect(result.exitCode).toBe(0);
+    // The link is printed either way, for a user on another machine.
+    expect(result.stdout).toContain("Claim URL: ");
+    expect(analytics).toHaveLength(1);
+    expect(analytics[0]!.properties).toMatchObject({ "has-open-flag": true, opened });
+  });
+
+  it.each([
+    ["proj_gone", "claimed_or_deleted"],
+    ["proj_broken", "unknown"],
+  ])("carries the state of %s (%s)", async (projectId, state) => {
+    expect((await runCli(["claim", projectId])).exitCode).toBe(0);
+    expect(analytics).toHaveLength(1);
+    expect(analytics[0]!.properties).toMatchObject({
+      "project-id": projectId,
+      "claim-state": state,
+    });
+  });
+
+  it("names the agent that ran the command", async () => {
+    await runCli(["claim", "proj_fresh"], { CODEX_THREAD_ID: "private-thread-id" });
+    expect(analytics).toHaveLength(1);
+    expect(analytics[0]!.properties.agent).toBe("codex");
+    expect(JSON.stringify(analytics)).not.toContain("private-thread-id");
+  });
+
+  it("is not sent for an invalid project id", async () => {
+    expect((await runCli(["claim", "../x"])).exitCode).toBe(1);
+    expect(analytics).toEqual([]);
+  });
+
+  it("does not change the output or the exit code when it can't be sent", async () => {
+    const result = await runCli(["claim", "proj_fresh"], {
+      CREATE_DB_WORKER_URL: await closedPortUrl(),
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("Claim URL: ");
   });
 });
 

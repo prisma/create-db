@@ -39,6 +39,7 @@ export type CliWarningCode =
   | "clipboard_unavailable"
   | "browser_open_failed"
   | "database_not_ready"
+  | "pooled_not_ready"
   | "database_unreachable"
   | "database_wait_interrupted"
   | "status_check_failed";
@@ -69,6 +70,8 @@ export const HINTS = {
     "Run without --interactive and pass --region instead, for example --region us-east-1.",
   service_unreachable:
     "Check the internet connection and https://www.prisma-status.com/, then retry.",
+  no_answer:
+    "Run the command again to get a new database. If the first one exists, it is deleted by itself, as nobody can claim it.",
   rate_limited: "Wait and retry. Reuse a database you already created if you can.",
   api_error_retryable: "Retry in a few seconds.",
   api_error_client:
@@ -114,6 +117,21 @@ export function serviceUnreachableError(): CliError {
     "Cannot reach the Prisma Postgres API server.",
     { retryable: true, hint: HINTS.service_unreachable }
   );
+}
+
+/**
+ * The create request went out and no usable answer came back, so nobody can say
+ * whether a database exists.
+ * @param status - The HTTP status, when the service did answer
+ */
+export function noAnswerError(cause?: unknown, status?: number): CliError {
+  const error = new CliError(
+    status === undefined ? "service_unreachable" : "api_error",
+    `The create request was sent, but its result is not known${status === undefined ? "" : ` (HTTP ${status})`}. A database may have been created.`,
+    { retryable: true, hint: HINTS.no_answer }
+  );
+  error.cause = cause;
+  return error;
 }
 
 export function interactiveNeedsTtyError(json = true): CliError {
@@ -201,6 +219,13 @@ export function readinessWarning(
       message: directAnswered
         ? "The wait was stopped before the pooled connection string accepted a connection; the direct one did. Retry it in a few seconds, or use the direct connection string until then."
         : "The wait was stopped before the database accepted a connection. It was created and may need a few more seconds: retry the connection instead of creating another database.",
+    };
+  }
+  if (wait.pooled?.outcome === "pending") {
+    return {
+      code: "pooled_not_ready",
+      message:
+        "The pooled connection string does not accept connections yet; the direct one does. It usually needs up to 20 more seconds: retry it, or use the direct connection string until then. Do not create another database.",
     };
   }
   if (wait.direct.outcome === "timeout") {
