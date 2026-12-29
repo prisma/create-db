@@ -1,8 +1,9 @@
 import { PosthogEventCapture } from '../analytics';
+import { closestRegion } from '../closest-region';
 import { clampTtlMs } from '../ttl';
 import {
 	apiError,
-	DEFAULT_REGION,
+	FALLBACK_REGION,
 	invalidRegion,
 	invalidRequest,
 	invalidTtl,
@@ -31,6 +32,8 @@ export type AgentApiContext = {
 	env: AgentApiEnv;
 	ctx: ExecutionContext;
 	clientIP: string;
+	/** Where Cloudflare places the caller, to pick the nearest region. */
+	location: { latitude?: unknown; longitude?: unknown } | undefined;
 	/** The `User-Agent` of the caller, to see which agents use this. */
 	userAgent: string | null;
 	/** Runs this worker's own `POST /create`, so limits, deletion and records stay in one place. */
@@ -70,6 +73,27 @@ function claimUrl(projectId: string, channel: Channel): string {
 	return url.toString();
 }
 
+/**
+ * What the limit counts as one caller: an IPv4 address, or the /64 network of an
+ * IPv6 address, because one connection usually has a whole /64 to pick from.
+ */
+export function callerKey(ip: string): string {
+	const address = ip.toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
+	if (!address.includes(':')) {
+		return address;
+	}
+	const [head = '', tail] = address.split('::');
+	const groups = head ? head.split(':') : [];
+	if (tail !== undefined) {
+		const last = tail ? tail.split(':') : [];
+		groups.push(...Array<string>(Math.max(0, 8 - groups.length - last.length)).fill('0'), ...last);
+	}
+	return `${groups
+		.slice(0, 4)
+		.map((group) => group.replace(/^0+(?=.)/, ''))
+		.join(':')}::/64`;
+}
+
 /** The product name of a `User-Agent`, such as `claude-code`, or `other`. */
 function clientLabel(userAgent: string | null): string {
 	return /^[A-Za-z][\w.-]{0,39}/.exec(userAgent ?? '')?.[0].toLowerCase() ?? 'other';
@@ -88,7 +112,7 @@ function serviceMessage(body: CreateAnswer | null, status: number): string {
  */
 async function isAllowed({ env, clientIP }: AgentApiContext, channel: Channel): Promise<boolean> {
 	const limiter = channel === 'mcp' ? env.MCP_RATE_LIMITER : env.PROGRAMMATIC_RATE_LIMITER;
-	return (await limiter.limit({ key: `${channel}:${clientIP}` })).success;
+	return (await limiter.limit({ key: `${channel}:${callerKey(clientIP)}` })).success;
 }
 
 /** Creates a temporary database and returns what `npx create-db --json` prints for it. Never throws. */
@@ -102,7 +126,7 @@ export async function createDatabase(
 			return invalidRequest(`${field} must be a string.`);
 		}
 	}
-	const region = (input.region as string | undefined) ?? DEFAULT_REGION;
+	const region = (input.region as string | undefined) ?? closestRegion(context.location) ?? FALLBACK_REGION;
 	if (!(REGION_IDS as readonly string[]).includes(region)) {
 		return invalidRegion();
 	}
@@ -111,8 +135,8 @@ export async function createDatabase(
 		return invalidTtl();
 	}
 	const name = (input.name as string | undefined)?.trim() ?? new Date().toISOString();
-	if (!name || name.length > MAX_NAME_LENGTH) {
-		return invalidRequest(`name must have 1 to ${MAX_NAME_LENGTH} characters.`);
+	if (!name || name.length > MAX_NAME_LENGTH || /\p{Cc}/u.test(name)) {
+		return invalidRequest(`name must have 1 to ${MAX_NAME_LENGTH} characters, without line breaks or control characters.`);
 	}
 
 	const analytics = new PosthogEventCapture(context.env);

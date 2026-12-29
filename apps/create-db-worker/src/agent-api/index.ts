@@ -14,6 +14,14 @@ const HTTP_STATUS: Record<FailedCreate['error'], number> = {
 	no_connection_string: 502,
 };
 
+/** The public paths. The claim worker passes these on from create-db.prisma.io. */
+const PATHS = ['/mcp', '/v1/databases', '/v1/regions'];
+
+/** Whether a request for this path gets an answer: a known path, while `AGENT_API` is `on`. */
+export function isAgentApiOpen(env: { AGENT_API?: string }, path: string): boolean {
+	return env.AGENT_API === 'on' && PATHS.includes(path);
+}
+
 /** The answers hold credentials, so nothing may cache them. */
 const HEADERS = { 'Cache-Control': 'no-store' };
 
@@ -80,10 +88,11 @@ async function handleRegions(request: Request, context: AgentApiContext): Promis
  * `AGENT_API` is not `on`: the worker then answers as if they did not exist.
  */
 export async function handleAgentApi(request: Request, context: AgentApiContext): Promise<Response | null> {
-	if (context.env.AGENT_API !== 'on') {
+	const path = new URL(request.url).pathname;
+	if (!isAgentApiOpen(context.env, path)) {
 		return null;
 	}
-	switch (new URL(request.url).pathname) {
+	switch (path) {
 		case '/mcp':
 			return handleMcp(request, context);
 		case '/v1/databases':

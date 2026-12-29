@@ -1,6 +1,6 @@
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
-import { DEFAULT_REGION, REGION_IDS, serviceUnreachable, TTL_VALUES_TEXT } from './contract';
+import { rateLimited, REGION_IDS, serviceUnreachable, TTL_VALUES_TEXT } from './contract';
 import { availableRegions, createDatabase, type AgentApiContext } from './create';
 
 /** Two short arguments fit many times over. */
@@ -21,12 +21,17 @@ function toolResult(value: Record<string, unknown>, isError = false) {
 
 function buildServer(context: AgentApiContext): McpServer {
 	const server = new McpServer(
-		{ name: 'create-db', title: 'create-db for Prisma Postgres', version: '0.1.0', websiteUrl: 'https://create-db.prisma.io' },
+		{ name: 'create-db', title: 'create-db for Prisma Postgres', version: '1.0.0', websiteUrl: 'https://create-db.prisma.io' },
 		{
 			instructions:
 				'Creates temporary Prisma Postgres databases without an account. The user keeps one by claiming it for free at its claimUrl.',
 		},
 	);
+
+	// Clients of the 2025-03-26 protocol can put many calls in one request. The
+	// limiter counts requests that arrive together only roughly, so each request
+	// gets one create.
+	let created = false;
 
 	// The arguments are checked in createDatabase, not by this schema: a wrong
 	// region then comes back with the same error code and hint as in the CLI.
@@ -39,13 +44,17 @@ function buildServer(context: AgentApiContext): McpServer {
 				region: z
 					.string()
 					.optional()
-					.describe(`Region closest to where the app runs: ${REGION_IDS.join(', ')}. Default: ${DEFAULT_REGION}.`),
+					.describe(`Region closest to where the app runs: ${REGION_IDS.join(', ')}. Default: the region closest to the caller.`),
 				ttl: z.string().optional().describe(`Time until the unclaimed database is deleted: ${TTL_VALUES_TEXT}. Default: 72h.`),
 				name: z.string().optional().describe('Name of the database, up to 100 characters. Default: the creation time.'),
 			}),
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
 		},
 		async (input) => {
+			if (created) {
+				return toolResult(rateLimited(1), true);
+			}
+			created = true;
 			const result = await createDatabase(context, 'mcp', input);
 			return toolResult(result, !result.success);
 		},

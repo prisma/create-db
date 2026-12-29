@@ -6,7 +6,7 @@ import { closestRegion } from './closest-region';
 import { parseTtlMsInput, isTtlMsInRange, clampTtlMs } from './ttl';
 import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
 import { ProjectExpiry, type ProjectOutcome, toDeletionDate, withDeletionDate } from './project-expiry';
-import { handleAgentApi } from './agent-api';
+import { handleAgentApi, isAgentApiOpen } from './agent-api';
 
 /** A workspace id without its `wksp_` prefix. */
 const WORKSPACE_PATH_PATTERN = /^\/freebuff\/workspaces\/([a-z0-9]{1,64})$/;
@@ -118,6 +118,7 @@ export const handler = {
 			env,
 			ctx,
 			clientIP,
+			location: request.cf as IncomingRequestCfProperties | undefined,
 			userAgent: request.headers.get('user-agent'),
 			createProject: (body) => callRoute('/create', body),
 			listRegions: () => callRoute('/regions'),
@@ -395,6 +396,31 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 
 	scheduled(controller: ScheduledController): Promise<void> {
 		return handler.scheduled(controller, this.env, this.ctx);
+	}
+
+	/**
+	 * Answers a request that came to `/mcp` or `/v1` on create-db.prisma.io, or
+	 * null while those are closed. The claim worker serves that address and calls
+	 * this through its service binding. It passes the caller's address and place
+	 * as arguments, since a header with them could come from anyone.
+	 */
+	async agentApi(
+		call: { method: string; path: string; headers: Record<string, string>; body: string | null },
+		caller: { ip: string | null; latitude?: string; longitude?: string },
+	): Promise<Response | null> {
+		if (!isAgentApiOpen(this.env, call.path)) {
+			return null;
+		}
+		const headers = new Headers(call.headers);
+		headers.set('cf-connecting-ip', caller.ip ?? 'unknown-ip');
+		const { latitude, longitude } = caller;
+		const request = new Request(new URL(call.path, 'https://create-db.prisma.io'), {
+			method: call.method,
+			headers,
+			body: call.body,
+			cf: { latitude, longitude },
+		});
+		return handler.fetch(request, this.env, this.ctx);
 	}
 
 	/**

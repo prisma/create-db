@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as contract from "../../../apps/create-db-worker/src/agent-api/contract.js";
 import { databaseErrorToJson, HINTS, noConnectionStringError } from "../src/cli/errors.js";
 import { formatJsonResult } from "../src/cli/output.js";
+import { agentQuestionVariant } from "../src/utils/agent-question-variant.js";
 import { RegionSchema, type DatabaseResult } from "../src/types.js";
 import { parseTtlToMilliseconds, TTL_ALLOWED_VALUES_TEXT } from "../src/utils/ttl.js";
 
@@ -18,6 +19,11 @@ describe("the create worker's agent API and create-db --json", () => {
     name: "my-db",
     projectId: "proj_123",
   };
+
+  // Only the CLI tests the other finalStep, which needs a terminal.
+  it("are compared on a project that gets the link", () => {
+    expect(agentQuestionVariant(result.projectId)).toBe("link");
+  });
 
   it.each([72 * 60, 24 * 60, 60, 30])("give the same result for %i minutes", (minutes) => {
     const ttlMs = minutes * 60_000;

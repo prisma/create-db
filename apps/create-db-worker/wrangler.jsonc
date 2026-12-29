@@ -5,6 +5,10 @@
 	"account_id": "16b32bbb36161aca01a6357a37bc453e",
 	"compatibility_date": "2025-06-27",
 	"keep_vars": true,
+	"vars": {
+		// "on" opens the MCP server and the /v1 HTTP API to everyone.
+		"AGENT_API": "off",
+	},
 	"observability": {
 		"enabled": true,
 	},

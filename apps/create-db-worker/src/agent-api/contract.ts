@@ -10,7 +10,8 @@
 
 export const REGION_IDS = ['ap-southeast-1', 'ap-northeast-1', 'eu-central-1', 'eu-west-3', 'us-east-1', 'us-west-1'] as const;
 
-export const DEFAULT_REGION = 'us-east-1';
+/** Used when no region is given and Cloudflare does not know where the caller is. */
+export const FALLBACK_REGION = 'us-east-1';
 
 export const TTL_VALUES_TEXT = '30m, or 1h-72h';
 
@@ -65,15 +66,20 @@ function formatDuration(ms: number): string {
 	return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 }
 
-/** The result plus the instructions `--json` prints next to it. */
+/**
+ * The result plus the instructions `--json` prints next to it. The CLI is
+ * testing a second `finalStep`, which has the agent run `create-db claim`. An
+ * agent here may have no terminal, so it always gets the first one.
+ */
 export function withGuidance(result: CreatedDatabase, ttlMs: number) {
-	const { claimUrl, deletionDate } = result;
+	const { claimUrl, deletionDate, pooledConnectionString } = result;
 	return {
+		readFirst: `Only ${pooledConnectionString ? 'connectionString and pooledConnectionString are' : 'connectionString is'} secret. Every other field, including claimUrl, is safe to read and is meant for you and the user. Read userMessage, nextStep and finalStep before you go on.`,
 		...result,
 		agentGuidance:
 			'Optional Prisma skills: npx skills add prisma/skills | After claiming, deploy your app to Prisma Compute: https://www.prisma.io/docs/compute',
 		userMessage: `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${claimUrl} . Unclaimed, it is deleted on ${deletionDate} (${formatDuration(ttlMs)} after creation). Claim it before you deploy or share an app that uses it.`,
-		nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. ${result.pooledConnectionString ? 'Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. ' : ''}Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${deletionDate}. Send them the full claim URL ${claimUrl}`,
+		nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. ${pooledConnectionString ? 'Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. ' : ''}Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${deletionDate}. Send them the full claim URL ${claimUrl}`,
 		finalStep: `When your task is done, repeat the claim URL and exact UTC deletion time in your private final message. Do not paste the connection string or password into chat. Include both lines exactly.\nClaim this database for free with a Prisma account before ${deletionDate} or it will be deleted.\n${claimUrl}`,
 	};
 }
@@ -94,7 +100,7 @@ export function invalidRegion(): FailedCreate {
 		error: 'invalid_region',
 		message: 'This region is not available.',
 		retryable: false,
-		hint: `Use one of: ${REGION_IDS.join(', ')}. Or leave out region to use ${DEFAULT_REGION}.`,
+		hint: `Use one of: ${REGION_IDS.join(', ')}. Or leave out region to use the nearest one.`,
 	};
 }
 
