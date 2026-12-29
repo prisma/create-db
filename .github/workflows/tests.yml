@@ -74,17 +74,6 @@ jobs:
       - name: Build create-db
         run: pnpm --filter create-db build
 
-      - name: TEMP measure
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          cat > $RUNNER_TEMP/m.mjs <<'X'
-          import { spawnSync } from "node:child_process";
-          const ps = `${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-          for (const c of ["exit 0", "Start-Process $env:U", "Start-Process $env:U", "Start-Process $env:U"]) { const t = Date.now(); const r = spawnSync(ps, ["-NoProfile", "-NonInteractive", "-Command", c], { stdio: "ignore", windowsHide: true, env: { ...process.env, U: "https://create-db.invalid/?a=1&b=2" } }); console.log("MEASURE", c, r.status, Date.now() - t, "ms"); }
-          X
-          node $RUNNER_TEMP/m.mjs
-
       - name: Open the claim page in a real browser
         run: pnpm --filter create-db exec vitest run --reporter=verbose __tests__/real-browser.test.ts
         env:
