@@ -256,7 +256,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       );
     }
 
-    await ensureOnline({ json: input.json });
+    const { idempotencyKeys } = await ensureOnline({ json: input.json });
     let wait: WaitResult | undefined;
     // SIGINT and SIGTERM stop the wait, not the process: see createWaitInterrupt.
     const interrupt = createWaitInterrupt();
@@ -268,6 +268,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       ttlMs,
       { "has-json-flag": input.json },
       {
+        idempotencyKeys,
         wait: input.wait,
         signal: interrupt.signal,
         onWaitStart: interrupt.listen,
@@ -404,7 +405,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     return flushOutput();
   }
 
-  await ensureOnline();
+  const { idempotencyKeys } = await ensureOnline();
 
   showIntro();
 
@@ -461,6 +462,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     ttlMs,
     { "has-json-flag": input.json },
     {
+      idempotencyKeys,
       wait: input.wait,
       signal: interrupt.signal,
       onWaitStart: () => {

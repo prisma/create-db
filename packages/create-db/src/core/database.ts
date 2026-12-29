@@ -1,11 +1,13 @@
 import { randomUUID } from "crypto";
 import { version } from "../../package.json";
+import { noAnswerError } from "../cli/errors.js";
 import type { ApiResponse, Connection, CreateDatabaseResult } from "../types.js";
 import { sendAnalytics } from "../utils/analytics.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
 import { agentQuestionVariant } from "../utils/agent-question-variant.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
+import { isLostAnswer, sendCreateRequest } from "./create-request.js";
 import { waitUntilReady, type WaitResult } from "./readiness.js";
 
 /** What happens between the create request's answer and the returned result. */
@@ -28,6 +30,11 @@ export interface CreateDatabaseOptions {
   onWaitStart?: () => void;
   /** Called once with how the wait ended, for a warning. */
   onWaitEnd?: (wait: WaitResult) => void;
+  /**
+   * The service knows `Idempotency-Key`: send one, and repeat the create
+   * request when its answer is lost. See {@link sendCreateRequest}.
+   */
+  idempotencyKeys?: boolean;
   /** For tests. */
   waitUntilReady?: typeof waitUntilReady;
 }
@@ -155,15 +162,17 @@ export async function createDatabaseCore(
     payload.freebuffClickId = freebuffClickId;
   }
 
-  const createStartedAt = performance.now();
-  const resp = await fetch(`${createDbWorkerUrl}/create`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-
   // The public create() API keeps its existing body-based error handling.
   const isCli = source !== "programmatic";
+
+  const createStartedAt = performance.now();
+  const { response: resp, repeats } = await sendCreateRequest(
+    `${createDbWorkerUrl}/create`,
+    JSON.stringify(payload),
+    options.idempotencyKeys ? { key: randomUUID() } : {}
+  ).catch((error: unknown) => {
+    throw isCli && isLostAnswer(error) ? noAnswerError(error) : error;
+  });
 
   /**
    * How long the create request has taken and, for the CLI, how long the
@@ -322,6 +331,8 @@ export async function createDatabaseCore(
       "agent-question-variant": agentQuestionVariant(projectId),
       "cli-version": version,
       platform: process.platform,
+      // Only when the first answer was lost or not final.
+      ...(repeats > 0 ? { "create-request-repeats": repeats } : {}),
       ...durations(),
     },
     runId,
