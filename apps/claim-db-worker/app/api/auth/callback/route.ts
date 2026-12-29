@@ -21,6 +21,7 @@ import {
   redirectToSuccess,
   getBaseUrl,
 } from "@/lib/response-utils";
+import { isProjectId } from "@/lib/project-status";
 import { transferProject } from "@/lib/project-transfer";
 import { recordClaim } from "@/lib/claim-record";
 import { linkFreebuffWorkspace, reportFreebuffClaim } from "@/lib/freebuff";
@@ -57,16 +58,15 @@ export async function GET(request: NextRequest) {
       return redirectToError(
         request,
         "Missing State Parameter",
-        "Please try again.",
-        "The state parameter is required for security purposes."
+        "Please try again."
       );
     }
-    if (!projectID) {
+    // The same check as `/api/status`.
+    if (!isProjectId(projectID)) {
       return redirectToError(
         request,
         "Missing Project ID",
-        "Please ensure you are accessing this page with a valid project ID.",
-        "The project ID parameter is required to claim your database."
+        "Please ensure you are accessing this page with a valid project ID."
       );
     }
 
@@ -241,7 +241,6 @@ export async function GET(request: NextRequest) {
       );
     }
   } catch (error) {
-    console.error("Claim callback failed");
     return redirectToError(
       request,
       "Unexpected Error",

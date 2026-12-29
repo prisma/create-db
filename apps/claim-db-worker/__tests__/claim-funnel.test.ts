@@ -362,11 +362,10 @@ describe("claim telemetry boundaries", () => {
     expect(analyticsProjectId(id)).toBeUndefined();
   });
 
-  it("skips telemetry for an invalid id without changing the exchange", async () => {
-    vi.mocked(exchangeCodeForToken).mockRejectedValue(new Error("private"));
+  it("stops at an invalid id, without telemetry", async () => {
     await GET(callback("code=c&state=s&projectID=private%40example.invalid"));
     await drainWorkerTasks();
-    expect(exchangeCodeForToken).toHaveBeenCalledOnce();
+    expect(exchangeCodeForToken).not.toHaveBeenCalled();
     expect(sentEvents()).toEqual([]);
   });
 

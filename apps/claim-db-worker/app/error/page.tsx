@@ -10,7 +10,10 @@ function ErrorContent() {
 
   const title = searchParams.get("title") || "Error";
   const message = searchParams.get("message") || "Something went wrong";
-  const details = searchParams.get("details");
+  // Only something that looks like an id: the page never shows other text here.
+  const requestId = /^[A-Za-z0-9-]{8,64}$/.exec(
+    searchParams.get("requestId") ?? ""
+  )?.[0];
 
   return (
     <StatePanel className="max-w-4xl">
@@ -25,10 +28,11 @@ function ErrorContent() {
         {message}
       </p>
 
-      {details && (
-        <pre className="mt-10 w-full max-w-4xl overflow-x-auto whitespace-pre-wrap rounded-2xl border border-border bg-code p-4 text-left font-mono text-sm sm:p-6">
-          <code className="text-foreground">{details}</code>
-        </pre>
+      {requestId && (
+        <p className="mt-10 text-sm text-muted-foreground">
+          If you contact us about this, include the request ID:{" "}
+          <code className="break-all font-mono text-foreground">{requestId}</code>
+        </p>
       )}
     </StatePanel>
   );
