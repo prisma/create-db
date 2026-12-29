@@ -34,6 +34,9 @@ export const SOURCE_VALUES = [
   "other",
 ] as const;
 
+/** utm_medium of a claim link that create-db made: the CLI, the MCP server, the HTTP API. */
+const TOOL_UTM_MEDIUMS = new Set(["cli", "mcp", "api"]);
+
 export type AcqSource = (typeof SOURCE_VALUES)[number];
 
 export const SOURCE_PARAM = "acq_source";
@@ -67,15 +70,17 @@ export function mergeAcqSource(
 ): AcqSourceTouches {
   const forwardedLast = parseAcqSource(params.get(SOURCE_PARAM));
   const forwardedFirst = parseAcqSource(params.get(FIRST_SOURCE_PARAM));
-  const fromCli =
-    params.get("utm_medium")?.trim().toLowerCase() === "cli";
-  // A CLI claim link is a touch of its own: the CLI, not an earlier visit to
-  // this site, brought the visitor. It moves the last touch to dev_tool so an
-  // old stored source is not forwarded on this claim's sign-in.
+  const fromTool = TOOL_UTM_MEDIUMS.has(
+    params.get("utm_medium")?.trim().toLowerCase() ?? ""
+  );
+  // A claim link of the CLI, the MCP server or the HTTP API is a touch of its
+  // own: that tool, not an earlier visit to this site, brought the visitor. It
+  // moves the last touch to dev_tool so an old stored source is not forwarded
+  // on this claim's sign-in.
   const own =
     forwardedLast || forwardedFirst
       ? undefined
-      : fromCli
+      : fromTool
         ? "dev_tool"
         : landingSource(params, referrer);
   const last = forwardedLast ?? own;

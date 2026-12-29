@@ -15,7 +15,8 @@ import type { AcqSource } from "./acq-source";
  * often send no referrer). The tags this product puts on its own links
  * (`utm_source=create-db-frontend`, `create-db`, `utm_medium=claim_button`)
  * say how the visitor moved inside the product, not where they came from, and
- * are skipped. A CLI claim link (`utm_medium=cli`) is handled in acq-source.ts.
+ * are skipped. A claim link of the CLI, the MCP server or the HTTP API
+ * (`utm_medium=cli`, `mcp`, `api`) is handled in acq-source.ts.
  *
  * The utm, referrer and click id rules are copies of `EXACT_UTM_SOURCES`,
  * `classifyReferrer` and `CLICK_ID_SOURCES` in prisma/web
@@ -46,7 +47,7 @@ const UTM_SOURCES: Record<string, AcqSource> = {
 };
 
 /** utm_medium values that mark a hop inside the product, not a source. */
-const OWN_UTM_MEDIUMS = new Set(["cli", "claim_button"]);
+const OWN_UTM_MEDIUMS = new Set(["cli", "mcp", "api", "claim_button"]);
 
 /** The outside source a landing's campaign tags name, if any. */
 export function classifyUtm(params: URLSearchParams): AcqSource | undefined {

@@ -26,9 +26,11 @@ describe('GET /health', () => {
 		const res = await worker.fetch(makeRequest('/health'), mockEnv as any, ctx);
 		await waitOnExecutionContext(ctx);
 		expect(res.status).toBe(200);
-		const body = await res.json<{ status: string; service: string }>();
+		const body = await res.json<{ status: string; service: string; idempotencyKeys: boolean }>();
 		expect(body.status).toBe('ok');
 		expect(body.service).toBe('create-db');
+		// The CLI reads this to decide whether to send an Idempotency-Key.
+		expect(body.idempotencyKeys).toBe(true);
 	});
 });
 
