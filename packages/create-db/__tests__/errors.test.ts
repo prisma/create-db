@@ -194,7 +194,8 @@ describe("toCliJsonError", () => {
       expect(typeof err.toJson().retryable).toBe("boolean");
     }
     expect(serviceUnreachableError().retryable).toBe(true);
-    expect(noConnectionStringError().retryable).toBe(true);
+    // The database exists: a retry would create a second one.
+    expect(noConnectionStringError().retryable).toBe(false);
   });
 });
 
