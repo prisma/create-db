@@ -109,9 +109,10 @@ export function createDbCli() {
  * @returns A promise resolving to either a DatabaseResult or DatabaseError
  * @example
  * ```typescript
- * // Resolves once the database accepts a connection, or after 30 s at the latest.
- * // `result.ready` (and `result.pooledReady`) says which: `true`, or `false` when it had
- * // not answered by then. It is absent when the check could not be made.
+ * // Resolves once the direct connection works, or after 30 s at the latest.
+ * // `result.ready` says which: `true`, or `false` when it had not answered by then.
+ * // `result.pooledReady` says the same for the pooled connection, which can need up to
+ * // 20 more seconds. Both are absent when the check could not be made.
  * // Pass `wait: false` to skip the wait, or `signal` (an AbortSignal) to stop it early:
  * // the result is then returned at once, with `ready: false` if it had not answered.
  * const result = await create({ region: "us-east-1" });
