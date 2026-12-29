@@ -198,8 +198,8 @@ async function recordLostClaim(context: KeepContext, projectId: string, token: s
 
 /**
  * Finishes a "This wasn't me" that stopped half-way: the platform has stored it,
- * and the record here still has an open request. That one can also be a newer
- * one with another address. The platform knows, and then nothing changes.
+ * and the record here still has a request. That one can also be a newer one with
+ * another address. The platform knows, and then nothing changes.
  */
 async function finishDecline(context: KeepContext, projectId: string, token: string): Promise<void> {
 	const dates = await ask(() => projectRecord(context.env.PROJECT_EXPIRY, projectId).readDates());

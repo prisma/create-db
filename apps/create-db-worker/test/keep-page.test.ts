@@ -407,6 +407,18 @@ describe('the button "This wasn\'t me"', () => {
 		expect(await changes()).toEqual(after);
 	});
 
+	it('is finished in the same way when the answer to the request was never stored', async () => {
+		project = await newProject();
+		const { deleteAt: keepUntil } = (await project.record.keep({ noEvents: false }))!;
+		await pressHalfWay();
+		expect(await project.record.read()).toBe(keepUntil);
+
+		expect(await callFromPage('readKeepLink', testEnv)).toEqual({ state: 'declined' });
+		const deleteAt = await project.record.read();
+		expect(deleteAt).toBeLessThanOrEqual(inThreeDays());
+		expect(workflows(testEnv)).toEqual([[project.id, deleteAt]]);
+	});
+
 	it('is finished in the same way for a later request, also when an earlier one was declined completely', async () => {
 		const { keepUntil } = await project.stored();
 		await callFromPage('declineKeepLink', testEnv);
