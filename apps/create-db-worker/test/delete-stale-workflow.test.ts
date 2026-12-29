@@ -92,6 +92,24 @@ describe('DeleteStaleProjectsWorkflow', () => {
 		expect(new Set(stepNames).size).toBe(stepNames.length);
 	});
 
+	it("leaves a project that has just expired to its own workflow", async () => {
+		fetchMock
+			.mockResolvedValueOnce(
+				page(
+					[
+						{ id: 'just-expired', createdAt: hoursAgo(MAX_TTL_HOURS + 0.2) },
+						{ id: 'left-behind', createdAt: hoursAgo(MAX_TTL_HOURS + 0.3) },
+					],
+					null,
+				),
+			)
+			.mockImplementation(async () => new Response(null, { status: 200 }));
+
+		await runWorkflow();
+
+		expect(requestsTo('DELETE').map((url) => url.pathname)).toEqual(['/v1/projects/left-behind']);
+	});
+
 	it('stops after one page when there are no more projects', async () => {
 		fetchMock.mockResolvedValueOnce(page([{ id: 'fresh-1', createdAt: hoursAgo(1) }], null));
 

@@ -29,6 +29,9 @@ type ProjectsResponse = {
 
 const PROJECTS_PAGE_SIZE = 1000;
 
+/** Time for a project's own workflow to delete it, tries included, before the sweep does. */
+const SWEEP_GRACE_MS = 15 * 60 * 1000;
+
 export class DeleteStaleProjectsWorkflow extends WorkflowEntrypoint<Env, Params> {
 	async run(event: WorkflowEvent<Params>, step: WorkflowStep): Promise<void> {
 		const projects: Project[] = [];
@@ -79,7 +82,7 @@ export class DeleteStaleProjectsWorkflow extends WorkflowEntrypoint<Env, Params>
 
 		const staleProjects = projects.filter((project) => {
 			const createdAt = new Date(project.createdAt).getTime();
-			return now - createdAt > MAX_TTL_MS;
+			return now - createdAt > MAX_TTL_MS + SWEEP_GRACE_MS;
 		});
 
 		console.log(`Total projects: ${projects.length}, Stale projects: ${staleProjects.length}`);
@@ -98,9 +101,9 @@ export class DeleteStaleProjectsWorkflow extends WorkflowEntrypoint<Env, Params>
 
 		console.log(`Finished the sweep: ${JSON.stringify(counts)}`);
 
-		// A project is deleted on time by its own workflow, so one that was left for
-		// the sweep to delete means that workflow failed. Watch `deleted-projects`
-		// and `failed-projects`.
+		// A project is deleted on time by its own workflow. `deleted-projects` counts
+		// the ones that still needed it, so a rise is a sign to look at those
+		// workflows. `failed-projects` counts the ones the sweep could not delete.
 		try {
 			await step.do('report the sweep', () =>
 				new PosthogEventCapture(this.env).capture('create_db:sweep_finished', {
