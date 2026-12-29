@@ -548,7 +548,7 @@ When no database is found, the command prints one message and a hint on stderr. 
 
 ## Telemetry
 
-`create-db`, `create-db status` and `create()` send analytics events to Prisma: which flags were used, the region, how long the steps took and how they ended, the project ID, the CLI and Node.js versions, the operating system and CPU architecture, and the `--user-agent` label. Without `--user-agent`, the label is made of `PRISMA_ACTOR_NAME` and `PRISMA_ACTOR_PROJECT` when the `.env` file of the current folder has both. The connection string and the claim URL are never sent.
+`create-db`, `create-db status` and `create()` send analytics events to Prisma: which flags were used, the region, how long the steps took and how they ended, how often the create request was repeated, the project ID, the CLI and Node.js versions, the operating system and CPU architecture, and the `--user-agent` label. Without `--user-agent`, the label is made of `PRISMA_ACTOR_NAME` and `PRISMA_ACTOR_PROJECT` when the `.env` file of the current folder has both. The connection string and the claim URL are never sent.
 
 To turn the events off, pass `--no-telemetry` or set `DO_NOT_TRACK=1`, in the environment or in `.env`. `DO_NOT_TRACK=1` also covers `create()`. The names in `.env` are then not read. The create request itself is still sent, because the database is made from it.
 
