@@ -1,7 +1,7 @@
 name: Probe open
 on:
   push:
-    branches: [greg/check-open-on-windows]
+    branches: [greg/probe-visible-window]
 permissions:
   contents: read
 jobs:
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -23,10 +23,5 @@ jobs:
       - run: pnpm --filter create-db build
       - run: npm pack --pack-destination ../../.probe
         working-directory: packages/create-db
-      - run: node probe.mjs
+      - run: node visible.mjs
         working-directory: .probe
-        env:
-          SHELLS: "1"
-      - run: pnpm --filter create-db exec vitest run --reporter=verbose __tests__/real-browser.test.ts
-        env:
-          REAL_BROWSER_TEST: "1"
