@@ -259,6 +259,15 @@ describe('rate limiting', () => {
 	});
 });
 
+describe('the limiters in wrangler.jsonc', () => {
+	it('have a counter of their own each', () => {
+		const numbers = [...wranglerConfig.matchAll(/"namespace_id": "(\d+)"/g)].map(([, number]) => number);
+		expect(wranglerConfig).toContain('"name": "KEEP_RATE_LIMITER"');
+		expect(numbers).toHaveLength(5);
+		expect(new Set(numbers).size).toBe(5);
+	});
+});
+
 describe('POST /create over the programmatic limit', () => {
 	it('names the limit that wrangler.jsonc sets', async () => {
 		const ctx = createExecutionContext();

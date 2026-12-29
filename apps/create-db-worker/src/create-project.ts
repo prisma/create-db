@@ -1,7 +1,9 @@
 import { PosthogEventCapture } from './analytics';
 import { type FreebuffClick, clickObjectName } from './freebuff-click';
+import { agentOffer } from './keep/offer';
 import { proofHashes } from './keep-proof';
-import { projectRecord, type ProjectExpiry } from './project-expiry';
+import { projectRecord, withDeletionDate, withMember, type ProjectExpiry } from './project-expiry';
+import { within } from './time-limit';
 import { clampTtlMs } from './ttl';
 
 /** The bindings a create needs, in the worker and in the `IdempotentCreate` object. */
@@ -13,6 +15,8 @@ export type CreateEnv = {
 	PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry>;
 	POSTHOG_API_KEY?: string;
 	POSTHOG_API_HOST?: string;
+	/** See `keep/offer.ts`. */
+	AGENT_SIGNUP?: string;
 };
 
 export type AnalyticsEvent = { eventName?: string; properties?: Record<string, unknown> };
@@ -63,23 +67,65 @@ export async function createProject(
 	return { status: prismaResponse.status, ok: prismaResponse.ok, text, upstreamDurationMs, deleteAt };
 }
 
+/** How long an answer waits for the project's record. */
+export const RECORD_WAIT_MS = 1000;
+
+type NewProject = { id: string; database?: { connections?: unknown } | null };
+
+/** The project in an answer to a create. Undefined when there is none. */
+function projectIn(text: string): NewProject | undefined {
+	try {
+		const body = JSON.parse(text);
+		const project = body.data ?? body;
+		return typeof project.id === 'string' && project.id ? project : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * Opens the record of a new project: its deletion time, and the proofs its
- * connection strings can make. Never throws: without a record, the project is
- * deleted on time and the claim page cannot show when.
+ * connection strings can make. True when the record is stored with a proof in
+ * it. Never throws: without a record, the project is deleted on time and the
+ * claim page cannot show when.
  */
-async function openRecord(env: CreateEnv, projectID: unknown, deleteAt: number, connections: unknown): Promise<void> {
-	if (typeof projectID !== 'string' || !projectID) {
-		return;
+export async function openRecord(env: CreateEnv, { ok, text, deleteAt }: CreatedProject): Promise<boolean> {
+	const project = ok ? projectIn(text) : undefined;
+	if (!project) {
+		return false;
 	}
 	try {
-		await projectRecord(env.PROJECT_EXPIRY, projectID).open({
-			deleteAt,
-			proofHashes: await proofHashes(projectID, connections),
-		});
+		const hashes = await proofHashes(project.id, project.database?.connections);
+		await projectRecord(env.PROJECT_EXPIRY, project.id).open({ deleteAt, proofHashes: hashes });
+		return hashes.length > 0;
 	} catch {
 		console.error('Error storing the deletion time');
+		return false;
 	}
+}
+
+/**
+ * The body of the answer to a create: what the Management API returned, the
+ * deletion time and, for the command, what its agent offers the user. An offer
+ * needs a record that can check a proof, so an answer that may have one waits
+ * for `recorded`. No other answer waits.
+ */
+export async function createAnswer(
+	env: CreateEnv,
+	{ ok, text, deleteAt }: CreatedProject,
+	{ source, recorded }: { source?: string; recorded: Promise<boolean> },
+): Promise<string> {
+	if (!ok) {
+		return text;
+	}
+	const answer = withDeletionDate(text, deleteAt);
+	const project = source === 'cli' ? projectIn(text) : undefined;
+	const offer = project && agentOffer(env, project.id);
+	if (!offer) {
+		return answer;
+	}
+	const isRecorded = await within(RECORD_WAIT_MS, recorded).catch(() => false);
+	return isRecorded ? withMember(answer, 'agentOffer', offer) : answer;
 }
 
 /**
@@ -120,16 +166,16 @@ export async function recordUpstreamCall(
 }
 
 /**
- * The work after a create that its answer does not wait for: the delete
- * workflow, the project's record, the data point and the PostHog event. Never
- * throws. Does nothing when the upstream answer is not JSON.
+ * The work after a create that its answer never waits for: the delete workflow,
+ * the data point and the PostHog event. Never throws. Does nothing when the
+ * upstream answer is not JSON.
  */
 export async function finishCreate(
 	env: CreateEnv,
 	created: CreatedProject,
 	{ region, ttlMs, analytics }: { region: string; ttlMs?: number; analytics?: AnalyticsEvent },
 ): Promise<void> {
-	const { ok, text, deleteAt } = created;
+	const { text, deleteAt } = created;
 	try {
 		const response = JSON.parse(text);
 		const project = response.data ?? response;
@@ -139,9 +185,7 @@ export async function finishCreate(
 			params: { projectID, ttlMs, deleteAt },
 		});
 
-		const expiryPromise = ok ? openRecord(env, projectID, deleteAt, project.database?.connections) : Promise.resolve();
-
-		await Promise.all([workflowPromise, expiryPromise, recordUpstreamCall(env, created, { region, analytics })]);
+		await Promise.all([workflowPromise, recordUpstreamCall(env, created, { region, analytics })]);
 	} catch (e) {
 		console.error('Error in background tasks:', e);
 	}

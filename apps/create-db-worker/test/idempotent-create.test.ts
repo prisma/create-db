@@ -16,7 +16,10 @@ import {
 	idempotencyObjectName,
 	parseIdempotencyKey,
 } from '../src/idempotent-create';
-import { proofHashes } from '../src/keep-proof';
+import { agentOffer } from '../src/keep/offer';
+import { hashProof, proofHashes } from '../src/keep-proof';
+import { type ProjectExpiry, projectRecord, toDeletionDate } from '../src/project-expiry';
+import { proofOf } from './keep-helpers';
 
 const HOUR_MS = 60 * 60 * 1000;
 const PROJECTS = 'https://api.prisma.io/v1/projects';
@@ -28,9 +31,10 @@ const bindings = env as unknown as {
 	FREEBUFF_CLICK: DurableObjectNamespace;
 };
 const creates = bindings.IDEMPOTENT_CREATE;
+const expiries = bindings.PROJECT_EXPIRY as DurableObjectNamespace<ProjectExpiry>;
 
 type Call = { url: string; body: any; headers: Record<string, string> };
-type Body = { data: any; deletionDate: string; reused?: boolean; error?: string };
+type Body = { data: any; deletionDate: string; agentOffer?: string; reused?: boolean; error?: string };
 
 /** What the Management API was asked, and how it answers. */
 let calls: Call[] = [];
@@ -279,6 +283,105 @@ describe('POST /create with an Idempotency-Key', () => {
 		expect(status).toBe(200);
 		expect(answeredAt - startedAt).toBeLessThan(1400);
 		expect(addProof).toHaveBeenCalledTimes(1);
+	});
+
+	it('takes the proof of the first and of the new connection string, as the command makes them', async () => {
+		const key = crypto.randomUUID();
+		for (const { data } of [(await send(key)).json(), (await send(key)).json()]) {
+			const proof = await proofOf(data.database.connections[0].endpoints.direct.connectionString, data.id);
+			expect(await projectRecord(expiries, data.id).checkProof([await hashProof(proof)])).toBe('ok');
+		}
+	});
+
+	it('shows the deletion time the database has now, also when the first one has moved', async () => {
+		const key = crypto.randomUUID();
+		const first = (await send(key)).json();
+		const { requestId, deleteAt } = (await projectRecord(expiries, first.data.id).keep({ noEvents: false }))!;
+
+		const repeat = (await send(key)).json();
+		expect(repeat.deletionDate).toBe(toDeletionDate(deleteAt));
+		expect(Date.parse(repeat.deletionDate)).toBeGreaterThan(Date.parse(first.deletionDate) + 26 * 24 * HOUR_MS);
+
+		await projectRecord(expiries, first.data.id).settleKeep(requestId, { answeredAt: Date.now(), refused: true });
+		expect((await send(key)).json().deletionDate).toBe(first.deletionDate);
+	});
+
+	it.each([
+		['fails', () => Promise.reject(new Error('unavailable'))],
+		['takes too long', () => new Promise<never>(() => {})],
+		['has no time', async () => null],
+	])('shows the first deletion time when reading the one from now %s', async (_, read) => {
+		const key = crypto.randomUUID();
+		const first = (await send(key)).json();
+		const record = { addProofHash: async () => true, read };
+		const startedAt = performance.now();
+		const repeat = await send(key, {}, { PROJECT_EXPIRY: { idFromName: String, get: () => record } });
+
+		expect(repeat.status).toBe(200);
+		expect(repeat.json().deletionDate).toBe(first.deletionDate);
+		expect(repeat.answeredAt - startedAt).toBeLessThan(2000);
+	});
+
+	describe('from the command, while keeping by email is switched on', () => {
+		const cli = { source: 'cli' };
+
+		it('makes the same offer on a repeat', async () => {
+			for (const AGENT_SIGNUP of ['on', 'test', 'test', 'test', 'test']) {
+				const key = crypto.randomUUID();
+				const first = (await send(key, cli, { AGENT_SIGNUP })).json();
+				const repeat = (await send(key, cli, { AGENT_SIGNUP })).json();
+				expect(first.agentOffer).toBe(agentOffer({ AGENT_SIGNUP }, first.data.id));
+				expect(repeat).toMatchObject({ reused: true, agentOffer: first.agentOffer });
+			}
+		});
+
+		it('makes no offer on a repeat that has none to make', async () => {
+			const key = crypto.randomUUID();
+			await send(key, cli, { AGENT_SIGNUP: 'on' });
+			expect((await send(key, cli, { AGENT_SIGNUP: 'quiet' })).text).not.toContain('agentOffer');
+			expect((await send(key, {}, { AGENT_SIGNUP: 'on' })).text).not.toContain('agentOffer');
+
+			// Without its proof, the new connection string could not keep the database.
+			const record = { addProofHash: async () => false, read: async () => null };
+			const unproven = await send(key, cli, { AGENT_SIGNUP: 'on', PROJECT_EXPIRY: { idFromName: String, get: () => record } });
+			expect(unproven.status).toBe(200);
+			expect(unproven.text).not.toContain('agentOffer');
+		});
+
+		it('makes no offer to another caller that waits for the same create', async () => {
+			const key = crypto.randomUUID();
+			const { held, release } = hold();
+			answerCreate = () => held.then(newProject);
+			await prepare(key, { AGENT_SIGNUP: 'on' });
+			const ctx = createExecutionContext();
+			const call = async (body: Record<string, unknown>) => {
+				const response = await worker.fetch(request(key, body), testEnv as any, ctx);
+				return response.json<Body>();
+			};
+
+			const creating = call(cli);
+			await vi.waitFor(() => expect(projectCalls()).toHaveLength(1));
+			const objects = vi.spyOn(creates, 'get');
+			const waiting = [cli, { source: 'programmatic' }, {}].map(call);
+			await vi.waitFor(() => expect(objects).toHaveBeenCalledTimes(3));
+			release();
+			const first = await creating;
+			const [repeat, ...others] = await Promise.all(waiting);
+			await waitOnExecutionContext(ctx);
+
+			expect(first.agentOffer).toBe('email');
+			expect(repeat).toEqual({ ...first, reused: true });
+			const { agentOffer: offer, ...withoutOffer } = first;
+			expect(others).toEqual([1, 2].map(() => ({ ...withoutOffer, reused: true })));
+			expect(projectCalls()).toHaveLength(1);
+		});
+
+		it('makes the offer for a key from before it was switched on', async () => {
+			const key = crypto.randomUUID();
+			await send(key);
+			expect((await send(key, cli, { AGENT_SIGNUP: 'on' })).json().agentOffer).toBe('email');
+			expect((await stored(key)).record).not.toHaveProperty('source');
+		});
 	});
 
 	it('answers a repeat with every field the CLI and the claim worker read', async () => {

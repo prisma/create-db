@@ -9,14 +9,15 @@ type Env = {
  * What became of a project whose time is over:
  * - `deleted`: this call deleted it.
  * - `claimed`: a claim is on record, so it was left alone.
- * - `postponed`: its deletion time was moved, so it was left alone.
+ * - `postponed`: its deletion time was moved, or a confirm is running, so it was
+ *   left alone.
  * - `gone`: the Management API no longer finds it: deleted before, or claimed
  *   without a record.
  */
 export type DeletionResult = 'deleted' | 'claimed' | 'postponed' | 'gone';
 
 /**
- * Deletes a project unless it was claimed or its deletion time was moved. Throws
+ * Deletes a project unless it was claimed or its deletion has to wait. Throws
  * when the record cannot be read or the deletion fails, so call it inside a
  * workflow step: the step is tried again, and each try reads the record first.
  */
