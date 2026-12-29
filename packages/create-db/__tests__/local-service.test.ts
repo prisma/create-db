@@ -60,6 +60,8 @@ let createDelayMs = 0;
 // What the create service sends as the pooled endpoint's connection string;
 // undefined is a service that returns no pooled endpoint.
 let servicePooledConnectionString: unknown;
+// Runs when the create request arrives, before it is answered.
+let onCreate: (() => void) | undefined;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -89,6 +91,7 @@ beforeAll(async () => {
       }
       if (req.url === "/create" && req.method === "POST") {
         createRequests++;
+        onCreate?.();
         if (droppedPath === "/create") return void req.socket.destroy();
         const answer = (status: number, data: unknown) =>
           setTimeout(() => json(status, data), createDelayMs);
@@ -138,6 +141,7 @@ beforeEach(() => {
   droppedPath = undefined;
   createDelayMs = 0;
   servicePooledConnectionString = undefined;
+  onCreate = undefined;
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-local-"));
 });
 
@@ -166,6 +170,14 @@ const runCli = (args: string[], env: Record<string, string> = {}) =>
     reject: false,
     timeout: 15000,
   });
+
+/** An env path that can be written when the command starts, and not once the database exists. */
+function envPathLostDuringCreate() {
+  const folder = path.join(workDir, "gone");
+  fs.mkdirSync(folder);
+  onCreate = () => fs.rmSync(folder, { recursive: true, force: true });
+  return "gone/.env";
+}
 
 const createdEvent = () =>
   analytics.find((event) => event.eventName === "create_db:database_created");
@@ -560,22 +572,99 @@ describe("claim link handoff", () => {
     );
   });
 
-  it("--env prints the connection string and claim URL when the file cannot be written", async () => {
-    const result = await runCli(["--env", "missing-dir/.env", "--region", "us-east-1"]);
+  it("--env prints the connection string and claim URL when the file can no longer be written after the create", async () => {
+    const result = await runCli(["--env", envPathLostDuringCreate(), "--region", "us-east-1"]);
 
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toContain(CONNECTION_STRING);
     expect(result.stdout).toContain(CLAIM_ORIGIN);
-    expect(result.stderr).toContain("Failed to write environment variables to missing-dir/.env");
+    expect(result.stderr).toContain("Failed to write environment variables to gone/.env");
   });
 
-  it("--env --quiet prints the connection string when the file cannot be written", async () => {
-    const result = await runCli(["--quiet", "--env", "missing-dir/.env", "--region", "us-east-1"]);
+  it("--env --quiet prints the connection string when the file can no longer be written after the create", async () => {
+    const result = await runCli(["--quiet", "--env", envPathLostDuringCreate(), "--region", "us-east-1"]);
 
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toBe(CONNECTION_STRING);
     expect(result.stderr).toContain(CLAIM_ORIGIN);
     expect(result.stderr).toContain("Failed to write environment variables");
+  });
+
+  describe("--env with a path that can't be written creates nothing", () => {
+    // [path, reason], prepared below.
+    const cases = [
+      ["missing-dir/.env", "its folder does not exist"],
+      ["a-directory", "it is a folder, not a file"],
+      ["a-file/.env", "its folder is a file"],
+    ] as const;
+
+    beforeEach(() => {
+      fs.mkdirSync(path.join(workDir, "a-directory"));
+      fs.writeFileSync(path.join(workDir, "a-file"), "");
+    });
+
+    it.each(cases)("%s: %s", async (envPath, reason) => {
+      const message = `Cannot write to ${envPath} (--env): ${reason}. No database was created.`;
+      const files = fs.readdirSync(workDir, { recursive: true });
+      for (const flags of [[], ["--quiet"], ["--json"]]) {
+        const result = await runCli([...flags, "--env", envPath, "--region", "us-east-1"]);
+
+        expect(result.exitCode).toBe(1);
+        expect(result.stderr).toContain(message);
+        if (flags.includes("--json")) {
+          expect(JSON.parse(result.stdout)).toEqual({
+            success: false,
+            error: "invalid_flag",
+            message,
+            retryable: false,
+            hint: expect.stringContaining("--env .env"),
+          });
+        } else {
+          expect(result.stdout).toBe("");
+        }
+      }
+      expect(createRequests).toBe(0);
+      expect(analytics).toEqual([]);
+      expect(fs.readdirSync(workDir, { recursive: true })).toEqual(files);
+    });
+
+    // Root can write everywhere, and Windows has no such file modes.
+    it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+      "a read-only file or folder",
+      async () => {
+        fs.writeFileSync(path.join(workDir, "read-only.env"), "A=1\n", { mode: 0o444 });
+        fs.mkdirSync(path.join(workDir, "read-only-dir"), { mode: 0o555 });
+        for (const envPath of ["read-only.env", "read-only-dir/.env"]) {
+          const result = await runCli(["--env", envPath, "--region", "us-east-1"]);
+          expect(result.exitCode).toBe(1);
+          expect(result.stderr).toContain("this user has no permission to write it");
+        }
+        expect(createRequests).toBe(0);
+      }
+    );
+
+    it.skipIf(process.platform === "win32")("but follows a link before a .. in the path", async () => {
+      // link/../config is real/config, not the missing config next to link.
+      fs.mkdirSync(path.join(workDir, "real", "nested"), { recursive: true });
+      fs.mkdirSync(path.join(workDir, "real", "config"));
+      fs.symlinkSync(path.join("real", "nested"), path.join(workDir, "link"));
+
+      const result = await runCli(["--env", "link/../config/.env", "--region", "us-east-1"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(createRequests).toBe(1);
+      expect(fs.readFileSync(path.join(workDir, "real", "config", ".env"), "utf8")).toContain(
+        CONNECTION_STRING
+      );
+    });
+
+    it("checks without making the file", async () => {
+      createFails = true;
+      const result = await runCli(["--env", ".env.new", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(1);
+      expect(createRequests).toBe(1);
+      expect(fs.existsSync(path.join(workDir, ".env.new"))).toBe(false);
+    });
   });
 
   it("--quiet", async () => {
@@ -779,9 +868,9 @@ describe("deletion time", () => {
       [[], "env", "stdout"],
       [["--quiet"], "quiet", "stderr"],
     ] as const)(
-      "--env %j to a path that cannot be written exits 1 and still prints the deadline",
+      "--env %j to a path that turns into a folder during the create exits 1 and still prints the deadline",
       async (flags, mode, stream) => {
-        fs.mkdirSync(path.join(workDir, "a-directory"));
+        onCreate = () => fs.mkdirSync(path.join(workDir, "a-directory"));
         const result = await runCli(
           [...flags, "--env", "a-directory", "--region", "us-east-1", "--ttl", "2h"],
           ELSEWHERE
@@ -1222,13 +1311,13 @@ describe("--copy and --open after the database is created", () => {
     "a failed --env write still exits 1 (%j)",
     async (flags) => {
       const result = await runCli(
-        [...flags, "--env", "missing-dir/.env", "--copy", "--open", "--region", "us-east-1"],
+        [...flags, "--env", envPathLostDuringCreate(), "--copy", "--open", "--region", "us-east-1"],
         helperEnv(["copy", "open"])
       );
       expect(result.exitCode).toBe(1);
       expect(result.stdout).toContain(CONNECTION_STRING);
       expect(result.stderr).toContain(
-        "Failed to write environment variables to missing-dir/.env"
+        "Failed to write environment variables to gone/.env"
       );
       expect(result.stderr).not.toContain("Warning: ");
       if (flags.includes("--json")) {
@@ -1419,18 +1508,18 @@ describe("pooled connection string", () => {
       ]);
     });
 
-    it("--env prints both strings when the file cannot be written", async () => {
-      const result = await runCli(["--env", "missing-dir/.env", "--region", "us-east-1"]);
+    it("--env prints both strings when the file can no longer be written after the create", async () => {
+      const result = await runCli(["--env", envPathLostDuringCreate(), "--region", "us-east-1"]);
       expect(result.exitCode).toBe(1);
       expect(result.stdout.split("\n").slice(0, 2)).toEqual([
         `Connection string: ${CONNECTION_STRING}`,
         `Pooled (use in your app): ${POOLED_CONNECTION_STRING}`,
       ]);
-      expect(result.stderr).toContain("Failed to write environment variables to missing-dir/.env");
+      expect(result.stderr).toContain("Failed to write environment variables to gone/.env");
     });
 
-    it("--env --quiet prints only the direct string when the file cannot be written", async () => {
-      const result = await runCli(["--quiet", "--env", "missing-dir/.env", "--region", "us-east-1"]);
+    it("--env --quiet prints only the direct string when the file can no longer be written after the create", async () => {
+      const result = await runCli(["--quiet", "--env", envPathLostDuringCreate(), "--region", "us-east-1"]);
       expect(result.exitCode).toBe(1);
       expect(result.stdout).toBe(CONNECTION_STRING);
       expect(result.stderr).not.toContain("not-a-real");

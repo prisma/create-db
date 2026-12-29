@@ -22,6 +22,7 @@ import {
   browserWarning,
   clipboardWarning,
   databaseErrorToJson,
+  envPathError,
   interactiveNeedsTtyError,
   noConnectionStringError,
   readinessWarning,
@@ -36,6 +37,7 @@ import {
   showCancelled,
   terminalOptions,
   createSpinner,
+  envPathProblem,
   printDatabaseResult,
   printPlainDatabaseResult,
   printJson,
@@ -174,6 +176,20 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     return exitWhenFlushed(1);
   }
 
+  const envPath = input.env;
+  const envEnabled =
+    typeof envPath === "string" && envPath.trim().length > 0;
+
+  // Checked before anything is sent: once the database exists, a command that
+  // fails and is run again creates another one.
+  const envProblem = envEnabled ? envPathProblem(envPath) : undefined;
+  if (envProblem) {
+    const error = envPathError(envPath!, envProblem);
+    if (input.json) throw error;
+    console.error(`${error.message}\n${error.hint}`);
+    return exitWhenFlushed(1);
+  }
+
   if (!input.telemetry) disableTelemetry();
 
   let userAgent: string | undefined = input.userAgent;
@@ -213,10 +229,6 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   if (!input.region) {
     region = (await fetchClosestRegion()) ?? region;
   }
-
-  const envPath = input.env;
-  const envEnabled =
-    typeof envPath === "string" && envPath.trim().length > 0;
 
   const plain = isPlainOutput();
   if (input.json || envEnabled || input.quiet || plain) {

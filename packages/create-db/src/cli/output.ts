@@ -543,6 +543,33 @@ export function writeEnvFile(
 }
 
 /**
+ * Why `writeEnvFile` would fail for this path, checked before the database is
+ * created: a command that fails afterwards has already used up a create, and
+ * running it again makes a second database. It changes nothing on disk. A path
+ * that passes can still fail later, for example on a full disk.
+ * @param envPath - The path given with `--env`
+ * @returns The reason, or undefined when the path looks writable
+ */
+export function envPathProblem(envPath: string): string | undefined {
+  try {
+    if (fs.existsSync(envPath)) {
+      if (fs.statSync(envPath).isDirectory()) return "it is a folder, not a file";
+      fs.accessSync(envPath, fs.constants.R_OK | fs.constants.W_OK);
+      return undefined;
+    }
+    // Not path.resolve(): it drops "link/.." from the path, where the file
+    // system follows the link first.
+    const folder = path.dirname(envPath);
+    if (!fs.existsSync(folder)) return "its folder does not exist";
+    if (!fs.statSync(folder).isDirectory()) return "its folder is a file";
+    fs.accessSync(folder, fs.constants.W_OK | fs.constants.X_OK);
+    return undefined;
+  } catch {
+    return "this user has no permission to write it";
+  }
+}
+
+/**
  * How long a clipboard or browser helper may run. Both run after the database
  * exists, and with `--json` before the result is printed: a helper that never
  * returns must not hold the result back.

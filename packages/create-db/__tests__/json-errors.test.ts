@@ -26,6 +26,8 @@ let createMode: CreateMode = "ok";
 let createResponse: { status: number; body: unknown } | undefined;
 let events: string[] = [];
 let createRequests = 0;
+// Runs when the create request arrives, before it is answered.
+let onCreate: (() => void) | undefined;
 let server: http.Server;
 let serviceUrl: string;
 let workDir: string;
@@ -51,6 +53,7 @@ beforeAll(async () => {
       }
       if (req.url === "/create") {
         createRequests++;
+        onCreate?.();
         if (createResponse) return json(createResponse.status, createResponse.body);
         switch (createMode) {
           case "rate_limited":
@@ -103,6 +106,7 @@ beforeEach(() => {
   createResponse = undefined;
   events = [];
   createRequests = 0;
+  onCreate = undefined;
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-json-errors-"));
 });
 
@@ -354,7 +358,7 @@ describe("create --json errors", () => {
     const { output } = await jsonFailure(["--json", "--region", "us-east-1"]);
     expect(output).toMatchObject({
       error: "no_connection_string",
-      retryable: true,
+      retryable: false,
       projectId: "proj_empty",
     });
     expect(new URL(output.claimUrl).searchParams.get("projectID")).toBe("proj_empty");
@@ -426,10 +430,13 @@ describe("create --json errors", () => {
   );
 
   it.each(["ok", "no_connection_string"] as const)(
-    "retains the JSON result when --env cannot be written (%s)",
+    "retains the JSON result when the --env file can no longer be written after the create (%s)",
     async (mode) => {
       createMode = mode;
-      const result = await runCli(["--json", "--region", "us-east-1", "--env", "missing/.env"]);
+      const folder = path.join(workDir, "gone");
+      fs.mkdirSync(folder);
+      onCreate = () => fs.rmSync(folder, { recursive: true, force: true });
+      const result = await runCli(["--json", "--region", "us-east-1", "--env", "gone/.env"]);
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain("Failed to write environment variables");
       const output = JSON.parse(result.stdout);
