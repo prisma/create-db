@@ -4,6 +4,7 @@ import type { ApiResponse, Connection, CreateDatabaseResult } from "../types.js"
 import { sendAnalytics } from "../utils/analytics.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
+import { agentName } from "../utils/agent-env.js";
 import { agentQuestionVariant } from "../utils/agent-question-variant.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
 import { waitUntilReady, type WaitResult } from "./readiness.js";
@@ -320,6 +321,7 @@ export async function createDatabaseCore(
       "claim-message-variant": "final",
       // Which `finalStep` a `--json` run printed; other output has none.
       "agent-question-variant": agentQuestionVariant(projectId),
+      agent: agentName(),
       "cli-version": version,
       platform: process.platform,
       ...durations(),

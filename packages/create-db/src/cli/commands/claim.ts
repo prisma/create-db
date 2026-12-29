@@ -10,6 +10,7 @@ import {
   sendAnalyticsEvent,
 } from "../../core/services.js";
 import { projectClaimUrl, lookupProjectStatus } from "../../core/status.js";
+import { agentName } from "../../utils/agent-env.js";
 import { agentQuestionVariant } from "../../utils/agent-question-variant.js";
 import { disableTelemetry } from "../../utils/analytics.js";
 import { TelemetryFlag } from "../flags.js";
@@ -91,6 +92,7 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
       command: getCommandName(),
       "project-id": projectId,
       "agent-question-variant": agentQuestionVariant(projectId),
+      agent: agentName(),
       "claim-state": state ?? "unknown",
       "has-open-flag": input.open,
       opened,
