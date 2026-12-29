@@ -463,7 +463,7 @@ describe('a project that somebody asks to keep', () => {
 
 		await createDbWorker().recordClaim(id);
 		expect(await stored(id)).toEqual({ outcome: 'claimed', proofHashes: ['a'], noEvents: true });
-		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: null, declined: false, noEvents: true });
+		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: null, hasOpenRequest: false, noEvents: true });
 	});
 
 	describe('and somebody who says "This wasn\'t me"', () => {
@@ -487,6 +487,29 @@ describe('a project that somebody asks to keep', () => {
 			// A request that is refused changes nothing, one that is accepted brings the 30 days back.
 			expect(await record.settleKeep(await ask(record), refused())).toBe(latest);
 			expect(await record.keep(yes)).toMatchObject({ deleteAt: keepUntil, moved: true });
+		});
+
+		it('leaves no open request, until somebody asks again', async () => {
+			const { now, clock, record, latest } = await threeDays();
+			const isOpen = async () => (await record.readDates()).hasOpenRequest;
+			for (const pressedAt of [now + 1000, now + 3000]) {
+				clock.mockReturnValue(pressedAt - 500);
+				const requestId = await ask(record);
+				expect(await isOpen()).toBe(false);
+				await record.settleKeep(requestId, taken());
+				expect(await isOpen()).toBe(true);
+
+				clock.mockReturnValue(pressedAt);
+				await record.decline({ pressedAt, latest });
+				expect(await isOpen()).toBe(false);
+			}
+
+			await record.settleKeep(await ask(record), refused());
+			expect(await isOpen()).toBe(false);
+			// The answer of the platform got lost, so it may have sent an email.
+			await ask(record);
+			clock.mockReturnValue(now + 3000 + KEEP_ANSWER_MS);
+			expect(await isOpen()).toBe(true);
 		});
 
 		it('keeps the 30 days of a request that was accepted after the button was pressed', async () => {
@@ -660,17 +683,17 @@ describe('a project that somebody asks to keep', () => {
 		const { id, clock, deleteAt, record, keepUntil } = await project();
 		const linkEnd = () => createDbWorker().getClaimLinkEnd(id);
 		expect(await linkEnd()).toBeNull();
-		expect(await record.readDates()).toEqual({ deleteAt, claimLinkEndsAt: deleteAt, declined: false, noEvents: false });
+		expect(await record.readDates()).toEqual({ deleteAt, claimLinkEndsAt: deleteAt, hasOpenRequest: false, noEvents: false });
 
 		const requestId = await ask(record);
 		expect(await linkEnd()).toBe(toDeletionDate(deleteAt));
 		expect(await createDbWorker().getClaimLinkEnd(id.replace('proj_', ''))).toBe(toDeletionDate(deleteAt));
-		expect(await record.readDates()).toEqual({ deleteAt: keepUntil, claimLinkEndsAt: deleteAt, declined: false, noEvents: false });
+		expect(await record.readDates()).toEqual({ deleteAt: keepUntil, claimLinkEndsAt: deleteAt, hasOpenRequest: false, noEvents: false });
 
 		// The later deletion time has come, but the project is still there.
 		clock.mockReturnValue(keepUntil + HOUR_MS);
 		expect(await linkEnd()).toBe(toDeletionDate(deleteAt));
-		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: deleteAt, declined: false, noEvents: false });
+		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: deleteAt, hasOpenRequest: true, noEvents: false });
 
 		clock.mockReturnValue(deleteAt - DAY_MS);
 		await record.settleKeep(requestId, refused());
