@@ -1,4 +1,4 @@
-import type { Region, RegionsResponse } from "../types.js";
+import { RegionSchema, type Region, type RegionId, type RegionsResponse } from "../types.js";
 
 /** Throws if the worker's health check fails or the worker can't be reached. */
 export async function checkOnline(workerUrl: string): Promise<void> {
@@ -24,6 +24,25 @@ export async function getRegions(workerUrl: string): Promise<Region[]> {
   const data = (await res.json()) as RegionsResponse;
   const regions: Region[] = Array.isArray(data) ? data : (data.data ?? []);
   return regions.filter((region) => region.status === "available");
+}
+
+/**
+ * The region closest to this machine. The service picks it from where the
+ * request comes from. Never throws: null when the service can't be reached
+ * within 3 seconds, does not know the place, or names a region this version
+ * does not know.
+ */
+export async function getClosestRegion(workerUrl: string): Promise<RegionId | null> {
+  try {
+    const res = await fetch(`${workerUrl}/regions/closest`, {
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!res.ok) return null;
+    const { region } = (await res.json()) as { region?: unknown };
+    return RegionSchema.safeParse(region).data ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function validateRegion(

@@ -6,6 +6,7 @@ Cloudflare Worker that creates Prisma database projects via the Prisma API.
 
 - `POST /create` - Create a new database project
 - `GET /regions` - List available regions
+- `GET /regions/closest` - The region closest to the caller, `{"region":"eu-central-1"}`, or `null` when Cloudflare does not know where the request came from
 
 ## Key Files
 

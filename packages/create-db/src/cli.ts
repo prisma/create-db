@@ -1,6 +1,7 @@
 import fs from "fs";
 import { CliValidationError, type TrpcCliRunParams } from "trpc-cli";
 
+import { unusedEnvFileUrls } from "./core/services.js";
 import { createDbCli } from "./index.js";
 import { isPlainOutput } from "./utils/agent-env.js";
 import {
@@ -11,6 +12,8 @@ import {
 
 const NO_WAIT_HELP =
   "Return as soon as the database is created, without waiting until it accepts a connection";
+
+const NO_TELEMETRY_HELP = "Send no analytics events, like DO_NOT_TRACK=1";
 
 type OptionLike = {
   flags?: string;
@@ -34,9 +37,10 @@ function simplifyHelpFlags(command: CommandLike) {
       continue;
     }
 
-    // The wait is on by default, so the help lists only the flag that turns it off.
-    if (option.long === "--wait") option.hidden = true;
+    // Both are on by default, so the help lists only the flags that turn them off.
+    if (option.long === "--wait" || option.long === "--telemetry") option.hidden = true;
     if (option.long === "--no-wait") option.description = NO_WAIT_HELP;
+    if (option.long === "--no-telemetry") option.description = NO_TELEMETRY_HELP;
 
     option.flags = option.flags
       .replace(" [boolean]", "")
@@ -129,7 +133,11 @@ const waitHelp =
 const agentHelp =
   "For agents: use --json. Give the user claimUrl and the exact deletionDate.\n" +
   "Create one database per task. Pass --user-agent <agent>/<version>.";
-const afterHelp = `${connectionHelp}\n\n${waitHelp}\n\n${agentHelp}`;
+const telemetryHelp =
+  "Telemetry:\n" +
+  "  create and status send analytics events, never a connection string or claim URL.\n" +
+  "  Turn them off with --no-telemetry or DO_NOT_TRACK=1.";
+const afterHelp = `${connectionHelp}\n\n${waitHelp}\n\n${telemetryHelp}\n\n${agentHelp}`;
 const createCommand = program.commands?.find((command) => command.name() === "create");
 if (createCommand) {
   // trpc-cli copied the create command's help into the root help before the
@@ -139,4 +147,8 @@ if (createCommand) {
 }
 program.addHelpText("after", afterHelp);
 createCommand?.addHelpText("after", afterHelp);
+// Said on stderr in every mode: whoever put the URL there expects it to be used.
+for (const name of unusedEnvFileUrls()) {
+  console.error(`${name} in .env is not used. Set it in the environment of the command instead.`);
+}
 void cli.run(runParams, program as never);

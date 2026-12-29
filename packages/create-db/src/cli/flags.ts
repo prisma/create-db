@@ -39,6 +39,14 @@ const TtlFlag = z
   .describe(TTL_HELP_DESCRIPTION)
   .meta({ alias: "t" });
 
+/** `--no-telemetry`, for the commands that send analytics events. */
+export const TelemetryFlag = z
+  .boolean()
+  .optional()
+  .default(true)
+  .describe("Send analytics events (on by default)")
+  .meta({ negatable: true });
+
 /**
  * Zod schema for CLI flags used by the `create` command.
  */
@@ -93,6 +101,7 @@ export const CreateFlags = z.object({
     .default(true)
     .describe("Wait until the database accepts a connection before returning (on by default)")
     .meta({ negatable: true }),
+  telemetry: TelemetryFlag,
 });
 
 /** Inferred type from CreateFlags schema. */
