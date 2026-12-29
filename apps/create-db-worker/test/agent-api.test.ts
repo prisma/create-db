@@ -83,7 +83,7 @@ function post(path: string, body?: unknown, testEnv?: Record<string, unknown>) {
 }
 
 const created = () => sent.filter(({ url }) => url === PROJECTS_URL);
-const events = () => sent.filter(({ url }) => url.startsWith('https://posthog.example.com')).map(({ body }) => body);
+const events = () => sent.filter(({ url }) => new URL(url).host === 'posthog.example.com').map(({ body }) => body);
 
 /** A real MCP client, connected to the worker without a network. */
 async function connect(testEnv: Record<string, unknown> = makeEnv(), versionNegotiation?: { mode: 'auto' | 'legacy' }) {
