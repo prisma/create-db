@@ -11,6 +11,7 @@ import {
   printJson,
   printSuccess,
 } from "../output.js";
+import { handleClaimWait } from "./claim-wait.js";
 import { failLookup } from "./status.js";
 
 export const ClaimFlags = z.object({
@@ -24,6 +25,12 @@ export const ClaimFlags = z.object({
     .default(false)
     .describe("Open the claim URL in your browser")
     .meta({ alias: "o" }),
+  // Not in the help while the claim service has it switched off.
+  wait: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Let the user decide in the browser, and wait for the answer"),
   json: z
     .boolean()
     .optional()
@@ -41,7 +48,8 @@ export type ClaimFlagsInput = z.infer<typeof ClaimFlags>;
  * state, as the claim page handles each: for `claimed_or_deleted` it offers
  * sign-in, which opens a database that is the visitor's and offers a new one
  * for a deleted one. An invalid id or worker URL exits 1 without
- * making a request or opening a browser.
+ * making a request or opening a browser. With `--wait`, see
+ * {@link handleClaimWait}.
  */
 export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   const projectId = input.projectId.trim();
@@ -54,6 +62,8 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   ) {
     return failLookup(lookup, input.json);
   }
+  if (input.wait) return handleClaimWait(projectId, input.json);
+
   const status = lookup.success ? lookup.status : undefined;
   const state = status?.state;
   const deletionDate = status?.deletionDate;

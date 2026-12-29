@@ -18,3 +18,25 @@ export function isPlainOutput(output: NodeJS.WriteStream = process.stdout): bool
     AGENT_ENV_VARS.some((key) => process.env[key] !== undefined)
   );
 }
+
+/** Which coding agent runs this command, as one of a few fixed names. */
+export function agentClient(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.CLAUDECODE !== undefined) return "claude-code";
+  if (env.CURSOR_AGENT !== undefined) return "cursor";
+  if (AGENT_ENV_VARS.some((key) => key.startsWith("CODEX_") && env[key] !== undefined)) {
+    return "codex";
+  }
+  return "other";
+}
+
+/**
+ * Whether a browser opened from here would be in front of the person. False
+ * in CI, over SSH, and on Linux without a display.
+ */
+export function hasLocalBrowser(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (env.CI !== undefined || env.SSH_CONNECTION || env.SSH_TTY) return false;
+  return platform !== "linux" || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
+}

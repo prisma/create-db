@@ -30,6 +30,10 @@
 				"name": "PROJECT_EXPIRY",
 				"class_name": "ProjectExpiry",
 			},
+			{
+				"name": "CLAIM_REQUEST",
+				"class_name": "ClaimRequest",
+			},
 		],
 	},
 	"migrations": [
@@ -40,6 +44,10 @@
 		{
 			"tag": "v2",
 			"new_sqlite_classes": ["ProjectExpiry"],
+		},
+		{
+			"tag": "v3",
+			"new_sqlite_classes": ["ClaimRequest"],
 		},
 	],
 	"triggers": {

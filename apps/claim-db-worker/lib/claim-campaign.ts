@@ -4,7 +4,8 @@
  * The CLI tags the claim URL with the command that made the database
  * (`utm_source=create-db`, `create-pg` or `create-postgres`), `utm_medium=cli`
  * and the output mode (`utm_content`). The link that `create-db status` prints
- * as a reminder has `utm_content=reminder` instead. Passing those on to sign-in
+ * as a reminder has `utm_content=reminder` instead, and a sign-in from the
+ * approval page of an agent's request has `utm_content=approval`. Passing those on to sign-in
  * lets a signup be credited to the command instead of the generic claim button.
  *
  * The CLI's `utm_source` can also be a free-text value: the hidden
@@ -28,7 +29,14 @@ const KNOWN_SOURCES = new Set([
   "create_db_web",
 ]);
 const KNOWN_MEDIUMS = new Set(["cli", "claim_button"]);
-const KNOWN_CONTENT = new Set(["default", "json", "env", "quiet", "reminder"]);
+const KNOWN_CONTENT = new Set([
+  "default",
+  "json",
+  "env",
+  "quiet",
+  "reminder",
+  "approval",
+]);
 
 /** The tags the claim button used before it passed the CLI's on. */
 export const DEFAULT_CLAIM_CAMPAIGN: ClaimCampaign = {

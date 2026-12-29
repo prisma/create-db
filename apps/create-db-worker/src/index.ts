@@ -4,6 +4,7 @@ import DeleteStaleProjectsWorkflow from './delete-stale-workflow';
 import { PosthogEventCapture } from './analytics';
 import { parseTtlMsInput, isTtlMsInRange, clampTtlMs } from './ttl';
 import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
+import { ClaimRequest, type ClaimRequestStatus, type ClaimRequestView, type ClaimResult, type FinishedClaimRequest, type NewClaimRequest, isClaimRequestId } from './claim-request';
 import { ProjectExpiry, type ProjectOutcome, toDeletionDate, withDeletionDate } from './project-expiry';
 
 /** A workspace id without its `wksp_` prefix. */
@@ -18,12 +19,13 @@ interface Env {
 	CREATE_DB_DATASET: AnalyticsEngineDataset;
 	FREEBUFF_CLICK: DurableObjectNamespace<FreebuffClick>;
 	PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry>;
+	CLAIM_REQUEST: DurableObjectNamespace<ClaimRequest>;
 	FREEBUFF_CONVERSION_API_KEY?: string;
 	POSTHOG_API_KEY?: string;
 	POSTHOG_API_HOST?: string;
 }
 
-export { DeleteDbWorkflow, DeleteStaleProjectsWorkflow, FreebuffClick, ProjectExpiry };
+export { DeleteDbWorkflow, DeleteStaleProjectsWorkflow, FreebuffClick, ProjectExpiry, ClaimRequest };
 
 /**
  * The region of a create request for the data point. It is the caller's own
@@ -448,5 +450,38 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 		}
 		const expiry = this.env.PROJECT_EXPIRY;
 		return expiry.get(expiry.idFromName(projectID)).readOutcome();
+	}
+
+	// --- An agent's request to keep a database (see `ClaimRequest`). Only the
+	// claim worker can call these: none of them is reachable over HTTP. Each
+	// takes the request's random id and answers null, or false, for any other.
+
+	async openClaimRequest(id: string, request: NewClaimRequest): Promise<boolean> {
+		return (await this.claimRequest(id)?.open(request)) ?? false;
+	}
+
+	async readClaimRequest(id: string): Promise<ClaimRequestView | null> {
+		return (await this.claimRequest(id)?.view()) ?? null;
+	}
+
+	async pollClaimRequest(id: string, pollTokenHash: string): Promise<{ status: ClaimRequestStatus; expiresAt: number } | null> {
+		return (await this.claimRequest(id)?.poll(pollTokenHash)) ?? null;
+	}
+
+	async lockClaimRequest(id: string): Promise<string | null> {
+		return (await this.claimRequest(id)?.lock()) ?? null;
+	}
+
+	async unlockClaimRequest(id: string, key: string): Promise<void> {
+		await this.claimRequest(id)?.unlock(key);
+	}
+
+	async finishClaimRequest(id: string, result: ClaimResult, key?: string): Promise<FinishedClaimRequest | null> {
+		return (await this.claimRequest(id)?.finish(result, key)) ?? null;
+	}
+
+	private claimRequest(id: string) {
+		const requests = this.env.CLAIM_REQUEST;
+		return isClaimRequestId(id) ? requests.get(requests.idFromName(id)) : undefined;
 	}
 }

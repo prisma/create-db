@@ -1,5 +1,6 @@
 import { acqSourceProperties, parseAcqSource } from "./acq-source";
 import { parseRegion } from "./claim-callback";
+import { APPROVAL_RESULTS, parseApprovalClient } from "./claim-approval/names";
 import { claimCampaign } from "./claim-campaign";
 import { parseClaimPageVariant } from "./claim-page-variant";
 import {
@@ -65,6 +66,11 @@ export function claimAnalyticsProperties(
   const base = {
     "project-id": project,
     "claim-message-variant": "final",
+    // Claims an agent asked for, to compare them with those from the link.
+    ...(input["claim-route"] === "approval" && {
+      "claim-route": "approval",
+      "approval-client": parseApprovalClient(input["approval-client"]),
+    }),
   };
   const retry =
     input["sign-in-retry"] === true ? { "sign-in-retry": true } : {};
@@ -102,6 +108,15 @@ export function claimAnalyticsProperties(
         ...(variant && { "claim-page-variant": variant }),
       };
     }
+    case "create_db:claim_approval_finished":
+      return {
+        ...base,
+        "approval-result": APPROVAL_RESULTS.find(
+          (result) => result === input["approval-result"]
+        ),
+      };
+    case "create_db:claim_approval_started":
+    case "create_db:claim_approval_viewed":
     case "create_db:claim_button_clicked":
     case "create_db:claim_success_page_viewed":
       return base;

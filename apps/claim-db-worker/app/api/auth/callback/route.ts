@@ -25,9 +25,15 @@ import { transferProject } from "@/lib/project-transfer";
 import { recordClaim } from "@/lib/claim-record";
 import { linkFreebuffWorkspace, reportFreebuffClaim } from "@/lib/freebuff";
 import { buildRateLimitKey } from "@/lib/server/ratelimit";
+import { completeApprovalSignIn } from "@/lib/claim-approval/flow";
 import { type ClaimFailureStep, readOAuthErrorCode } from "@/lib/claim-funnel";
 
 export async function GET(request: NextRequest) {
+  // An agent's request to keep a database has a page of its own to go back to.
+  if (request.nextUrl.searchParams.has("approval")) {
+    return completeApprovalSignIn(request);
+  }
+
   try {
     const env = getEnv();
     const url = new URL(request.url);
