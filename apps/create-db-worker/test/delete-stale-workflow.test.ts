@@ -19,10 +19,15 @@ function page(data: { id: string; createdAt: string }[], nextCursor: string | nu
 }
 
 const storeOutcome = vi.fn().mockResolvedValue(undefined);
-const readOutcome = vi.fn();
+const startDeletion = vi.fn();
+const read = vi.fn();
 const expiry = {
 	idFromName: (name: string) => name,
-	get: (id: string) => ({ storeOutcome: (outcome: string) => storeOutcome(id, outcome), readOutcome: () => readOutcome(id) }),
+	get: (id: string) => ({
+		storeOutcome: (outcome: string) => storeOutcome(id, outcome),
+		startDeletion: () => startDeletion(id),
+		read: () => read(id),
+	}),
 };
 const POSTHOG = { POSTHOG_API_HOST: 'https://posthog.example.test', POSTHOG_API_KEY: 'phc_test' };
 
@@ -52,7 +57,8 @@ describe('DeleteStaleProjectsWorkflow', () => {
 
 	beforeEach(() => {
 		storeOutcome.mockClear();
-		readOutcome.mockReset().mockResolvedValue(null);
+		startDeletion.mockReset().mockResolvedValue('delete');
+		read.mockReset().mockResolvedValue(null);
 		fetchMock = vi.fn();
 		vi.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
 	});
@@ -85,8 +91,8 @@ describe('DeleteStaleProjectsWorkflow', () => {
 		]);
 
 		expect(storeOutcome.mock.calls).toEqual([
-			['stale-1', 'deleted'],
-			['stale-2', 'deleted'],
+			['proj_stale-1', 'deleted'],
+			['proj_stale-2', 'deleted'],
 		]);
 
 		expect(new Set(stepNames).size).toBe(stepNames.length);
@@ -150,7 +156,7 @@ describe('DeleteStaleProjectsWorkflow', () => {
 
 	/** Three stale projects: one is deleted, one is claimed, and `bad` cannot be deleted. */
 	function mixedSweep(bad = 500) {
-		readOutcome.mockImplementation(async (id: string) => (id === 'claimed-1' ? 'claimed' : null));
+		startDeletion.mockImplementation(async (id: string) => (id === 'proj_claimed-1' ? 'claimed' : 'delete'));
 		fetchMock.mockImplementation(async (url: string | URL, init?: RequestInit) => {
 			const { host, pathname } = new URL(url);
 			if (host === 'posthog.example.test') return new Response(null, { status: 200 });
@@ -176,7 +182,7 @@ describe('DeleteStaleProjectsWorkflow', () => {
 		await expect(runWorkflow(POSTHOG)).rejects.toThrow('Failed to delete 1 of 3 stale projects');
 
 		expect(requestsTo('DELETE').map((url) => url.pathname)).toEqual(['/v1/projects/bad', '/v1/projects/stale-1']);
-		expect(storeOutcome.mock.calls).toEqual([['stale-1', 'deleted']]);
+		expect(storeOutcome.mock.calls).toEqual([['proj_stale-1', 'deleted']]);
 		expect(sweepEvent()).toMatchObject({
 			event: 'create_db:sweep_finished',
 			properties: {
@@ -184,10 +190,58 @@ describe('DeleteStaleProjectsWorkflow', () => {
 				'stale-projects': 3,
 				'deleted-projects': 1,
 				'claimed-projects': 1,
+				'postponed-projects': 0,
 				'gone-projects': 0,
 				'failed-projects': 1,
 			},
 		});
+	});
+
+	it('leaves a project with a later deletion time alone, without a step for it', async () => {
+		mixedSweep();
+		read.mockImplementation(async (id: string) => (id === 'proj_bad' ? Date.now() + 5 * HOUR_MS : null));
+
+		const stepNames = await runWorkflow(POSTHOG);
+
+		expect(stepNames).toEqual([
+			'fetch-projects-0',
+			'read-deletion-times-0',
+			'delete-project-claimed-1',
+			'delete-project-stale-1',
+			'report the sweep',
+		]);
+		expect(requestsTo('DELETE').map((url) => url.pathname)).toEqual(['/v1/projects/stale-1']);
+		expect(sweepEvent().properties).toMatchObject({ 'stale-projects': 3, 'postponed-projects': 1, 'deleted-projects': 1 });
+	});
+
+	it('asks again right before a deletion when a time could not be read, or was moved during the sweep', async () => {
+		mixedSweep();
+		read.mockImplementation(async (id: string) => {
+			if (id === 'proj_bad') throw new Error('storage down');
+			return null;
+		});
+		startDeletion.mockResolvedValue('postponed');
+
+		await runWorkflow(POSTHOG);
+
+		expect(startDeletion.mock.calls).toEqual([['proj_bad'], ['proj_claimed-1'], ['proj_stale-1']]);
+		expect(requestsTo('DELETE')).toEqual([]);
+		expect(sweepEvent().properties).toMatchObject({ 'postponed-projects': 3, 'deleted-projects': 0 });
+	});
+
+	it('reads the deletion times of many projects in few steps', async () => {
+		fetchMock
+			.mockResolvedValueOnce(
+				page(
+					Array.from({ length: 501 }, (_, index) => ({ id: `proj_${index}`, createdAt: hoursAgo(MAX_TTL_HOURS + 1) })),
+					null,
+				),
+			)
+			.mockImplementation(async () => new Response(null, { status: 200 }));
+		read.mockResolvedValue(Date.now() + 5 * HOUR_MS);
+
+		expect(await runWorkflow(POSTHOG)).toEqual(['fetch-projects-0', 'read-deletion-times-0', 'read-deletion-times-1', 'report the sweep']);
+		expect(requestsTo('DELETE')).toEqual([]);
 	});
 
 	it('counts a project that is already gone, and does not fail', async () => {

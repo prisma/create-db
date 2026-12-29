@@ -8,7 +8,8 @@ import {
 	recordUpstreamCall,
 	storeFreebuffClick,
 } from './create-project';
-import { toDeletionDate, withDeletionDate } from './project-expiry';
+import { proofHashes } from './keep-proof';
+import { projectRecord, toDeletionDate, withDeletionDate } from './project-expiry';
 import { clampTtlMs } from './ttl';
 
 /**
@@ -104,6 +105,8 @@ export const CREATE_WAIT_MS = 60_000;
 /** Shorter than the wait, so this worker has given up on a create before the next one may start. */
 const CREATE_TIMEOUT_MS = 55_000;
 const CREDENTIAL_TIMEOUT_MS = 30_000;
+/** How long an answer waits for the proof of its connection string to be stored. */
+const PROOF_WAIT_MS = 1000;
 /**
  * An answer that leaves open whether the call behind it worked. Any 5xx does:
  * a gateway may have given up on a call that went on, and the Management API
@@ -326,6 +329,11 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 		if (!connection?.endpoints) {
 			return noCredentialAnswer();
 		}
+		// Usually stored before the answer, so the new connection string can prove
+		// itself at once. A slow or failed write costs only that.
+		const proofStored = this.#storeProof(projectID, connection);
+		this.ctx.waitUntil(proofStored);
+		await Promise.race([proofStored, new Promise((resolve) => setTimeout(resolve, PROOF_WAIT_MS))]);
 		// A create has these three together in `directConnection`. The connections
 		// endpoint has them on the connection itself.
 		const { host, user, pass } = connection;
@@ -350,6 +358,17 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 				deletionDate: toDeletionDate(record.endsAt),
 			}),
 		};
+	}
+
+	/** Adds the proof of a new connection string to the project's record. Never throws. */
+	async #storeProof(projectID: string, connection: unknown): Promise<void> {
+		try {
+			for (const hash of await proofHashes(projectID, [connection])) {
+				await projectRecord(this.env.PROJECT_EXPIRY, projectID).addProofHash(hash);
+			}
+		} catch {
+			console.error('Error storing the proof of a new connection');
+		}
 	}
 
 	async #save(record: StoredRecord): Promise<void> {

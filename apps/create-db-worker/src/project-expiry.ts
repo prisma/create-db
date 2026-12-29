@@ -36,25 +36,72 @@ export type ProjectOutcome = 'claimed' | 'deleted';
 /** How long the outcome is kept, for people and agents who come back to an old claim link. */
 export const OUTCOME_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 
+/** How long a record outlives the deletion time, so that the job that deletes the project still finds it. */
+export const RECORD_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/** The connection string from the creation, and one for each repeat of a create that may get a new one. */
+const MAX_PROOF_HASHES = 6;
+
+/** How far the clock of a job that deletes may be ahead: a time this close counts as come. */
+const DUE_TOLERANCE_MS = 60 * 1000;
+
+/** Whether a deletion time is far enough ahead that a job must leave the project alone. */
+export const isPostponed = (deleteAt: number | null | undefined) =>
+	typeof deleteAt === 'number' && deleteAt > Date.now() + DUE_TOLERANCE_MS;
+
 /**
- * One per project, named after it: holds the time its delete workflow sleeps
- * until, so the claim page can show it. Once the project was claimed or
- * deleted, it holds only which of the two. Nothing else is kept, and the
- * record removes itself: at the deletion time, or 90 days after the outcome.
+ * One per project, named after it. It holds the time when the project is
+ * deleted, and both jobs that delete projects ask it right before they do. It
+ * also holds when the claim link stops working, and hashes that let someone
+ * with the connection string prove it (see `keep-proof.ts`).
+ *
+ * Once the project was claimed or deleted, it holds which of the two, and the
+ * hashes. The record removes itself: a day after the deletion time, or 90 days
+ * after the outcome.
  */
 export class ProjectExpiry extends DurableObject {
-	async store(deleteAt: number): Promise<void> {
-		await this.ctx.storage.put('deleteAt', deleteAt);
-		await this.ctx.storage.setAlarm(deleteAt);
+	/** Writes the record of a new project. */
+	async open({ deleteAt, proofHashes }: { deleteAt: number; proofHashes: string[] }): Promise<void> {
+		if (await this.readOutcome()) {
+			return;
+		}
+		await this.ctx.storage.put({ deleteAt, claimLinkEndsAt: deleteAt, proofHashes });
+		await this.ctx.storage.setAlarm(deleteAt + RECORD_GRACE_MS);
 	}
 
+	/** Adds the proof of a newer connection string. False when the project has no deletion time or enough proofs. */
+	async addProofHash(hash: string): Promise<boolean> {
+		const stored = await this.ctx.storage.get<number | string[]>(['deleteAt', 'proofHashes']);
+		const hashes = (stored.get('proofHashes') as string[] | undefined) ?? [];
+		if (!stored.has('deleteAt') || hashes.length >= MAX_PROOF_HASHES) {
+			return false;
+		}
+		await this.ctx.storage.put('proofHashes', [...hashes, hash]);
+		return true;
+	}
+
+	/** When the project is deleted. Null without a record, after a claim or a deletion, and once the time has come. */
 	async read(): Promise<number | null> {
-		return (await this.ctx.storage.get<number>('deleteAt')) ?? null;
+		const deleteAt = await this.ctx.storage.get<number>('deleteAt');
+		return deleteAt !== undefined && deleteAt > Date.now() ? deleteAt : null;
 	}
 
-	/** Replaces the deletion time, which no longer applies. */
+	/**
+	 * Asked right before each deletion. `postponed` means that the project has a
+	 * later deletion time than the job that asks. Without a record, the project
+	 * is due.
+	 */
+	async startDeletion(): Promise<'delete' | 'claimed' | 'postponed'> {
+		const stored = await this.ctx.storage.get<number | string>(['outcome', 'deleteAt']);
+		if (stored.get('outcome') === 'claimed') {
+			return 'claimed';
+		}
+		return isPostponed(stored.get('deleteAt') as number | undefined) ? 'postponed' : 'delete';
+	}
+
+	/** Replaces the times, which no longer apply. */
 	async storeOutcome(outcome: ProjectOutcome): Promise<void> {
-		await this.ctx.storage.delete('deleteAt');
+		await this.ctx.storage.delete(['deleteAt', 'claimLinkEndsAt']);
 		await this.ctx.storage.put('outcome', outcome);
 		await this.ctx.storage.setAlarm(Date.now() + OUTCOME_RETENTION_MS);
 	}
@@ -64,8 +111,22 @@ export class ProjectExpiry extends DurableObject {
 	}
 
 	async alarm(): Promise<void> {
+		// Records from before the grace period have their alarm at the deletion time itself.
+		const deleteAt = await this.ctx.storage.get<number>('deleteAt');
+		if (deleteAt !== undefined && deleteAt + RECORD_GRACE_MS > Date.now()) {
+			await this.ctx.storage.setAlarm(deleteAt + RECORD_GRACE_MS);
+			return;
+		}
 		await this.ctx.storage.deleteAll();
 	}
+}
+
+/**
+ * The record of a project. The Management API and the claim link also take an id
+ * without its `proj_`, and both forms must lead to the same record.
+ */
+export function projectRecord(expiry: DurableObjectNamespace<ProjectExpiry>, projectID: string): DurableObjectStub<ProjectExpiry> {
+	return expiry.get(expiry.idFromName(projectID.startsWith('proj_') ? projectID : `proj_${projectID}`));
 }
 
 /**
@@ -75,7 +136,7 @@ export class ProjectExpiry extends DurableObject {
  */
 export async function recordDeletion(expiry: DurableObjectNamespace<ProjectExpiry>, projectID: string): Promise<void> {
 	try {
-		await expiry.get(expiry.idFromName(projectID)).storeOutcome('deleted');
+		await projectRecord(expiry, projectID).storeOutcome('deleted');
 	} catch {
 		console.error('Error recording a deletion');
 	}
