@@ -7,7 +7,7 @@
 	"keep_vars": true,
 	"vars": {
 		// "on" opens the MCP server and the /v1 HTTP API to everyone.
-		"AGENT_API": "off",
+		"AGENT_API": "on",
 	},
 	"observability": {
 		"enabled": true,
@@ -34,6 +34,10 @@
 				"name": "PROJECT_EXPIRY",
 				"class_name": "ProjectExpiry",
 			},
+			{
+				"name": "IDEMPOTENT_CREATE",
+				"class_name": "IdempotentCreate",
+			},
 		],
 	},
 	"migrations": [
@@ -44,6 +48,10 @@
 		{
 			"tag": "v2",
 			"new_sqlite_classes": ["ProjectExpiry"],
+		},
+		{
+			"tag": "v3",
+			"new_sqlite_classes": ["IdempotentCreate"],
 		},
 	],
 	"triggers": {

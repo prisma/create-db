@@ -543,6 +543,33 @@ export function writeEnvFile(
 }
 
 /**
+ * Why `writeEnvFile` would fail for this path, checked before the database is
+ * created: a command that fails afterwards has already used up a create, and
+ * running it again makes a second database. It changes nothing on disk. A path
+ * that passes can still fail later, for example on a full disk.
+ * @param envPath - The path given with `--env`
+ * @returns The reason, or undefined when the path looks writable
+ */
+export function envPathProblem(envPath: string): string | undefined {
+  try {
+    if (fs.existsSync(envPath)) {
+      if (fs.statSync(envPath).isDirectory()) return "it is a folder, not a file";
+      fs.accessSync(envPath, fs.constants.R_OK | fs.constants.W_OK);
+      return undefined;
+    }
+    // Not path.resolve(): it drops "link/.." from the path, where the file
+    // system follows the link first.
+    const folder = path.dirname(envPath);
+    if (!fs.existsSync(folder)) return "its folder does not exist";
+    if (!fs.statSync(folder).isDirectory()) return "its folder is a file";
+    fs.accessSync(folder, fs.constants.W_OK | fs.constants.X_OK);
+    return undefined;
+  } catch {
+    return "this user has no permission to write it";
+  }
+}
+
+/**
  * How long a clipboard or browser helper may run. Both run after the database
  * exists, and with `--json` before the result is printed: a helper that never
  * returns must not hold the result back.
@@ -600,22 +627,61 @@ export function copyToClipboard(text: string): OperationResult {
   };
 }
 
+/** Exit code of {@link OPEN_ON_WINDOWS} when Windows refused to open the URL. */
+const WINDOWS_REFUSED = 3;
+
+/**
+ * Unlike `rundll32`, `Start-Process` says when the default browser is missing.
+ * With no app set for web links at all, Windows asks the user to choose one
+ * and both report success. Any other error ends with 1 and means a fallback.
+ * The URL is read from the environment, so no `&`, `%` or quote in it is ever
+ * parsed as code.
+ */
+const OPEN_ON_WINDOWS = `try { Start-Process -FilePath $env:CREATE_DB_OPEN_URL -ErrorAction Stop } catch [InvalidOperationException] { exit ${WINDOWS_REFUSED} }`;
+
+/**
+ * Open a URL on Windows. Not with `cmd /c start`: cmd ends the URL at its
+ * first `&` and runs the rest as commands. If PowerShell takes the whole
+ * {@link HELPER_TIMEOUT_MS}, the fallback has that long again.
+ * @param url - URL to open
+ */
+function openUrlOnWindows(url: string): OperationResult {
+  const windowsDir = process.env.SystemRoot ?? "C:\\Windows";
+  const options = {
+    stdio: "ignore",
+    timeout: HELPER_TIMEOUT_MS,
+    killSignal: HELPER_KILL_SIGNAL,
+  } as const;
+
+  const { status } = spawnSync(
+    `${windowsDir}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+    ["-NoProfile", "-NonInteractive", "-Command", OPEN_ON_WINDOWS],
+    // Hides PowerShell's own console window, not the browser.
+    { ...options, windowsHide: true, env: { ...process.env, CREATE_DB_OPEN_URL: url } }
+  );
+  if (status === 0) return { success: true };
+  if (status === WINDOWS_REFUSED) {
+    return { success: false, error: "Windows could not open it in a browser." };
+  }
+
+  // PowerShell is blocked, missing or slow here. rundll32 opens the URL too,
+  // but reports success even when no browser opens, so always show the URL.
+  // Never with windowsHide: rundll32 passes that on and the browser stays hidden.
+  const result = spawnSync(`${windowsDir}\\System32\\rundll32.exe`, ["url.dll,FileProtocolHandler", url], options);
+  return result.status === 0
+    ? { success: true }
+    : { success: false, error: result.error?.message ?? "Command failed: rundll32" };
+}
+
 /**
  * Open a URL in the user's default browser.
  * @param url - URL to open
  */
 export function openUrlInBrowser(url: string): OperationResult {
-  const command =
-    process.platform === "darwin"
-      ? { command: "open", args: [url] }
-      : process.platform === "win32"
-        ? // Not `cmd /c start`: cmd ends the URL at its first `&` and runs the
-          // rest as commands, which then fail. rundll32 reports success even
-          // when no browser opens, so always show the URL too.
-          { command: "rundll32", args: ["url.dll,FileProtocolHandler", url] }
-        : { command: "xdg-open", args: [url] };
+  if (process.platform === "win32") return openUrlOnWindows(url);
 
-  const result = spawnSync(command.command, command.args, {
+  const command = process.platform === "darwin" ? "open" : "xdg-open";
+  const result = spawnSync(command, [url], {
     stdio: "ignore",
     timeout: HELPER_TIMEOUT_MS,
     killSignal: HELPER_KILL_SIGNAL,
@@ -631,6 +697,6 @@ export function openUrlInBrowser(url: string): OperationResult {
 
   return {
     success: false,
-    error: `Command failed: ${command.command}`,
+    error: `Command failed: ${command}`,
   };
 }
