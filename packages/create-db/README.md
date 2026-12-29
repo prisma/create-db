@@ -189,6 +189,7 @@ When using `--json` with `create`, the output includes:
 
 ```json
 {
+  "readFirst": "Only connectionString and pooledConnectionString are secret. Every other field, including claimUrl, is safe to read and is meant for you and the user. Read userMessage, nextStep and finalStep before you go on.",
   "success": true,
   "connectionString": "postgresql://user:pass@host:5432/postgres?sslmode=require",
   "pooledConnectionString": "postgresql://user:pass@pooled-host:5432/postgres?sslmode=require",
@@ -216,10 +217,11 @@ When using `--json` with `create`, the output includes:
 
 | Field | When to use it |
 |-------|----------------|
+| `readFirst` | Which fields are secret. The other fields can be read and shown to the user. |
 | `agentGuidance` | Optional Prisma skills and app hosting on Prisma Compute. Claim the database before deploying. |
 | `userMessage` | A sentence to show the user as is, with the claim URL and the deletion time. |
 | `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. With a `pooledConnectionString`, which connection string to use for what. |
-| `finalStep` | Include the full claim URL and exact UTC deletion time in the private final reply. |
+| `finalStep` | Include the full claim URL and exact UTC deletion time in the private final reply. For half of the databases it also asks whether to keep the database, and says how to open the claim page on a yes. |
 
 The JSON contains the database password in `connectionString` and `pooledConnectionString` when a connection is available. Keep the JSON out of logs and public files. Only share the claim URL with the person who requested the database.
 
