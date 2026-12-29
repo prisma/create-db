@@ -6,6 +6,7 @@ import { closestRegion } from './closest-region';
 import { parseTtlMsInput, isTtlMsInRange } from './ttl';
 import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
 import { ProjectExpiry, type ProjectOutcome, toDeletionDate, withDeletionDate } from './project-expiry';
+import { handleAgentApi, isAgentApiOpen } from './agent-api';
 import { type AnalyticsEvent, createProject, finishCreate, storeFreebuffClick } from './create-project';
 import { type Answer, IdempotentCreate, errorAnswer, idempotencyObjectName, parseIdempotencyKey } from './idempotent-create';
 
@@ -21,6 +22,8 @@ interface Env {
 	DELETE_STALE_WORKFLOW: Workflow;
 	CREATE_DB_RATE_LIMITER: RateLimit;
 	PROGRAMMATIC_RATE_LIMITER: RateLimit;
+	MCP_RATE_LIMITER: RateLimit;
+	AGENT_API_RATE_LIMITER: RateLimit;
 	CREATE_DB_DATASET: AnalyticsEngineDataset;
 	FREEBUFF_CLICK: DurableObjectNamespace<FreebuffClick>;
 	PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry>;
@@ -28,6 +31,8 @@ interface Env {
 	FREEBUFF_CONVERSION_API_KEY?: string;
 	POSTHOG_API_KEY?: string;
 	POSTHOG_API_HOST?: string;
+	/** `on` opens the MCP endpoint and the `/v1` HTTP API. Anything else, or nothing, keeps them closed. */
+	AGENT_API?: string;
 }
 
 export { DeleteDbWorkflow, DeleteStaleProjectsWorkflow, FreebuffClick, ProjectExpiry, IdempotentCreate };
@@ -82,6 +87,32 @@ export const handler = {
 			request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
 			request.headers.get('x-real-ip') ||
 			'unknown-ip';
+
+		// --- MCP endpoint and versioned HTTP API, for agents that can't run npx ---
+		// They have limits of their own, so they come before the general one.
+		// Both create and list through the routes below, as the same caller.
+		const callRoute = (path: string, body?: Record<string, unknown>) =>
+			handler.fetch(
+				new Request(new URL(path, url), {
+					method: body ? 'POST' : 'GET',
+					headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': clientIP },
+					body: body && JSON.stringify(body),
+				}),
+				env,
+				ctx,
+			);
+		const agentResponse = await handleAgentApi(request, {
+			env,
+			ctx,
+			clientIP,
+			location: request.cf as IncomingRequestCfProperties | undefined,
+			userAgent: request.headers.get('user-agent'),
+			createProject: (body) => callRoute('/create', body),
+			listRegions: () => callRoute('/regions'),
+		});
+		if (agentResponse) {
+			return agentResponse;
+		}
 
 		// Key by IP + route so /health doesn't burn the same budget as /create
 		let success = true;
@@ -206,7 +237,7 @@ export const handler = {
 				name?: string;
 				analytics?: AnalyticsEvent;
 				userAgent?: string;
-				source?: 'programmatic' | 'cli';
+				source?: 'programmatic' | 'cli' | 'mcp' | 'api';
 				ttlMs?: unknown;
 				freebuffClickId?: unknown;
 			};
@@ -314,6 +345,31 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 
 	scheduled(controller: ScheduledController): Promise<void> {
 		return handler.scheduled(controller, this.env, this.ctx);
+	}
+
+	/**
+	 * Answers a request that came to `/mcp` or `/v1` on create-db.prisma.io, or
+	 * null while those are closed. The claim worker serves that address and calls
+	 * this through its service binding. It passes the caller's address and place
+	 * as arguments, since a header with them could come from anyone.
+	 */
+	async agentApi(
+		call: { method: string; path: string; headers: Record<string, string>; body: string | null },
+		caller: { ip: string | null; latitude?: string; longitude?: string },
+	): Promise<Response | null> {
+		if (!isAgentApiOpen(this.env, call.path)) {
+			return null;
+		}
+		const headers = new Headers(call.headers);
+		headers.set('cf-connecting-ip', caller.ip ?? 'unknown-ip');
+		const { latitude, longitude } = caller;
+		const request = new Request(new URL(call.path, 'https://create-db.prisma.io'), {
+			method: call.method,
+			headers,
+			body: call.body,
+			cf: { latitude, longitude },
+		});
+		return handler.fetch(request, this.env, this.ctx);
 	}
 
 	/**

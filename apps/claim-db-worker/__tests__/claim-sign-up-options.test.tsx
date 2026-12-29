@@ -79,6 +79,17 @@ describe("the sign-up options page", () => {
     expect(screen.getByRole("link", { name: "Privacy Policy" })).toBeInTheDocument();
   });
 
+  it("says that it is free before the options, and when the database is deleted after them", () => {
+    render(<ClaimContent variant="sign-up-options" state="unclaimed" />);
+    const free = screen.getByText("It's free, and you don't need a card.");
+    const [google] = screen.getAllByRole("button");
+    const logIn = screen.getByRole("button", { name: "Log in" });
+    const deletion = screen.getByText("within 72 hours of creation");
+    const { DOCUMENT_POSITION_FOLLOWING: FOLLOWING } = Node;
+    expect(free.compareDocumentPosition(google) & FOLLOWING).toBeTruthy();
+    expect(logIn.compareDocumentPosition(deletion) & FOLLOWING).toBeTruthy();
+  });
+
   it("shows the exact deletion time when it is known", () => {
     render(
       <ClaimContent

@@ -35,6 +35,17 @@ describe.each([
     expect(text).not.toContain("connectionString as DATABASE_URL");
   });
 
+  it("names the Node.js version and the apps that need the direct connection", async () => {
+    const text = await get().text();
+    expect(text).toContain("It needs Node.js 20.12 or newer.");
+    expect(text).toContain(
+      "LISTEN/NOTIFY, session-level SET, or queries that can run longer than 10 minutes needs connectionString at runtime too"
+    );
+    expect(text).toContain(
+      "If the connectionString host is pooled.db.prisma.io, no direct connection was returned"
+    );
+  });
+
   it("says how to re-check the claim link, with and without a project ID", async () => {
     const text = await get().text();
     expect(text).toContain("npx create-db@latest status --json");
