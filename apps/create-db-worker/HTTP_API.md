@@ -1,12 +1,10 @@
 # HTTP API
 
-> Not open yet: these routes answer 404 until `AGENT_API` is switched on.
-
 Create a temporary Prisma Postgres database with one request: no account, no API key. For a machine with Node.js, `npx create-db@latest --json` returns the same JSON and also waits until the database answers.
 
 ## What stays the same
 
-Once open, `/v1` keeps its paths, the documented fields, the `error` codes and their meaning. New optional request fields, new answer fields and new error codes can be added at any time, so ignore what you don't know. A change that breaks a client gets a new version, `/v2`. Limits and the wording of texts for people and agents are not part of this promise.
+`/v1` keeps its paths, the documented fields, the `error` codes and their meaning. New optional request fields, new answer fields and new error codes can be added at any time, so ignore what you don't know. A change that breaks a client gets a new version, `/v2`. Limits and the wording of texts for people and agents are not part of this promise.
 
 ## Create a database
 
