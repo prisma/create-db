@@ -7,6 +7,7 @@ function steps() {
 	return {
 		sleep: vi.fn().mockResolvedValue(undefined),
 		sleepUntil: vi.fn().mockResolvedValue(undefined),
+		do: vi.fn(async (_name: string, callback: () => Promise<unknown>) => callback()),
 	};
 }
 
@@ -20,7 +21,11 @@ function runWorkflow(payload: Record<string, unknown>, step = steps()) {
 }
 
 const storeOutcome = vi.fn();
-const expiry = { idFromName: (name: string) => name, get: (id: string) => ({ storeOutcome: (outcome: string) => storeOutcome(id, outcome) }) };
+const readOutcome = vi.fn();
+const expiry = {
+	idFromName: (name: string) => name,
+	get: (id: string) => ({ storeOutcome: (outcome: string) => storeOutcome(id, outcome), readOutcome: () => readOutcome(id) }),
+};
 
 describe('DeleteDbWorkflow', () => {
 	let fetchMock: ReturnType<typeof vi.fn>;
@@ -29,6 +34,7 @@ describe('DeleteDbWorkflow', () => {
 
 	beforeEach(() => {
 		storeOutcome.mockReset().mockResolvedValue(undefined);
+		readOutcome.mockReset().mockResolvedValue(null);
 		fetchMock = vi.fn().mockImplementation(async () => new Response(null, { status: 200 }));
 		vi.spyOn(globalThis, 'fetch').mockImplementation(fetchMock as any);
 	});
@@ -110,8 +116,47 @@ describe('DeleteDbWorkflow', () => {
 		expect(storeOutcome.mock.calls).toEqual([['proj_1', 'deleted']]);
 
 		storeOutcome.mockClear();
-		fetchMock.mockImplementation(async () => new Response(null, { status: 404, statusText: 'Not Found' }));
+		fetchMock.mockImplementation(async () => new Response(null, { status: 403, statusText: 'Forbidden' }));
 		await expect(runWorkflow({ projectID: 'proj_2', deleteAt: Date.now() + HOUR_MS })).rejects.toThrow('Failed to delete project');
+		expect(storeOutcome).not.toHaveBeenCalled();
+	});
+
+	it('leaves a claimed project alone', async () => {
+		readOutcome.mockResolvedValue('claimed');
+
+		await runWorkflow({ projectID: 'proj_1', deleteAt: Date.now() + HOUR_MS });
+
+		expect(readOutcome.mock.calls).toEqual([['proj_1']]);
+		expect(deletions()).toEqual([]);
+		expect(storeOutcome).not.toHaveBeenCalled();
+	});
+
+	it('reads the claim record after the sleep, in the step that deletes', async () => {
+		const step = steps();
+		step.sleepUntil.mockImplementation(async () => {
+			expect(readOutcome).not.toHaveBeenCalled();
+			// Claimed while the workflow slept.
+			readOutcome.mockResolvedValue('claimed');
+		});
+
+		await runWorkflow({ projectID: 'proj_1', deleteAt: Date.now() + HOUR_MS }, step);
+
+		expect(step.do.mock.calls.map(([name]) => name)).toEqual(['delete the project unless it was claimed']);
+		expect(deletions()).toEqual([]);
+	});
+
+	it('does not delete when the claim record cannot be read', async () => {
+		readOutcome.mockRejectedValue(new Error('storage down'));
+
+		await expect(runWorkflow({ projectID: 'proj_1', deleteAt: Date.now() + HOUR_MS })).rejects.toThrow('storage down');
+		expect(deletions()).toEqual([]);
+	});
+
+	it('finishes without a record when the project is already gone', async () => {
+		fetchMock.mockImplementation(async () => new Response(null, { status: 404, statusText: 'Not Found' }));
+
+		await expect(runWorkflow({ projectID: 'proj_1', deleteAt: Date.now() + HOUR_MS })).resolves.toBeUndefined();
+		// It may have been claimed or deleted: the record must not say which.
 		expect(storeOutcome).not.toHaveBeenCalled();
 	});
 

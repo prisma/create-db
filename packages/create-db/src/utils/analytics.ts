@@ -1,11 +1,26 @@
 const pendingAnalytics: Promise<void>[] = [];
 
+let turnedOff = false;
+
+/** `--no-telemetry`: send no event for the rest of this process. */
+export function disableTelemetry(): void {
+  turnedOff = true;
+}
+
+/** Off with `--no-telemetry` or `DO_NOT_TRACK` (any value but `0` and `false`). */
+export function isTelemetryEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const doNotTrack = env.DO_NOT_TRACK?.trim().toLowerCase();
+  return !turnedOff && (!doNotTrack || doNotTrack === "0" || doNotTrack === "false");
+}
+
 export async function sendAnalytics(
   eventName: string,
   properties: Record<string, unknown>,
   cliRunId: string,
   workerUrl: string
 ): Promise<void> {
+  if (!isTelemetryEnabled()) return;
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
 

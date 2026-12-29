@@ -40,9 +40,12 @@ const { createTemporaryDatabase } = await import("@/lib/create-database");
 
 const PROJECT_GONE = new ProjectCheckError(404, '{"error":"not found"}');
 
+const STATE = "0123456789abcdef0123456789abcdef";
+
 function callback(query: string) {
   return new NextRequest(
-    `https://create-db.prisma.io/api/auth/callback?code=c&state=s&${query}`
+    `https://create-db.prisma.io/api/auth/callback?code=c&state=${STATE}&${query}`,
+    { headers: { cookie: `__Host-claim-state=${STATE}` } }
   );
 }
 

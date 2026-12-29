@@ -827,6 +827,7 @@ describe("formatJsonResult", () => {
   it("keeps the same keys and nextStep as before without a pooled connection string", () => {
     const json = formatJsonResult(sampleResult);
     expect(Object.keys(json)).toEqual([
+      "readFirst",
       "success",
       "connectionString",
       "claimUrl",
@@ -842,6 +843,26 @@ describe("formatJsonResult", () => {
     expect(json.nextStep).toBe(
       `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${sampleResult.deletionDate}. Send them the full claim URL ${sampleResult.claimUrl}`
     );
+  });
+
+  it("says first which fields are secret, so agents do not hide the claim URL too", () => {
+    const json = formatJsonResult(
+      { ...sampleResult, connectionString: "postgresql://user:test-password@host:5432/postgres" },
+      [{ code: "browser_open_failed", message: "Could not open." }]
+    );
+    expect(Object.keys(json)[0]).toBe("readFirst");
+    expect(json.readFirst).toMatch(/^Only connectionString is secret\. /);
+    expect(json.readFirst).toContain("claimUrl");
+    expect(json.readFirst).not.toContain("test-password");
+
+    const pooled = formatJsonResult({
+      ...sampleResult,
+      pooledConnectionString: "postgresql://user:test-password@pooled-host:5432/postgres",
+    });
+    expect(pooled.readFirst).toMatch(
+      /^Only connectionString and pooledConnectionString are secret\. /
+    );
+    expect(pooled.readFirst).not.toContain("test-password");
   });
 
   it("lists warnings only when there are some, and keeps finalStep last", () => {

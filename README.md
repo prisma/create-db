@@ -126,6 +126,7 @@ The create-db web application provides a browser-based interface for creating an
 
 - `GET /health` - Service health check
 - `GET /regions` - List available Prisma Postgres regions
+- `GET /regions/closest` - The region closest to the caller
 - `POST /create` - Create new database project
 
 #### `claim-db-worker` (Cloudflare Worker)
@@ -180,6 +181,12 @@ CLAIM_DB_WORKER_URL="http://127.0.0.1:9999"
 # Production (default)
 # CREATE_DB_WORKER_URL="https://create-db-temp.prisma.io"
 # CLAIM_DB_WORKER_URL="https://create-db.prisma.io"
+```
+
+The CLI reads these two only from its own environment, not from a `.env` file it finds, so pass the file to Node:
+
+```bash
+node --env-file=packages/create-db/.env packages/create-db/dist/cli.mjs
 ```
 
 ## Development Setup
@@ -334,9 +341,10 @@ When the PR is merged, the workflow opens a "chore(release): version packages" P
 
 | Variable               | Purpose                | Location             |
 | ---------------------- | ---------------------- | -------------------- |
-| `CREATE_DB_WORKER_URL` | Create worker endpoint | `packages/create-db/.env` |
-| `CLAIM_DB_WORKER_URL`  | Claim worker endpoint  | `packages/create-db/.env` |
+| `CREATE_DB_WORKER_URL` | Create worker endpoint | The environment of `create-db`; see [Environment Setup](#environment-setup) |
+| `CLAIM_DB_WORKER_URL`  | Claim worker endpoint  | The environment of `create-db`; see [Environment Setup](#environment-setup) |
 | `CREATE_DB_WAIT_MS`    | Longest wait for a new database to accept a connection, in milliseconds (default 30000); `0` skips the wait; more than 300000 (5 minutes) is treated as 300000 | The shell that runs `create-db` |
+| `DO_NOT_TRACK`         | `1` turns the CLI's analytics events off | The environment of `create-db` |
 | `INTEGRATION_TOKEN`    | Prisma API access      | Worker secrets       |
 | `CLIENT_SECRET`        | OAuth secret           | Claim worker secrets |
 | `CLIENT_ID`            | OAuth client ID        | Claim worker secrets |

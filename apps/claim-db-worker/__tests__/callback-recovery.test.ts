@@ -27,6 +27,7 @@ vi.mock("@/lib/auth-utils", () => ({
 }));
 
 vi.mock("@/lib/response-utils", () => ({
+  redirectToClaim: vi.fn(() => new Response(null, { status: 302 })),
   redirectToError: vi.fn(() => new Response(null, { status: 302 })),
   redirectToSuccess: vi.fn(() => new Response(null, { status: 302 })),
   redirectToExpired: vi.fn(() => new Response(null, { status: 302 })),
@@ -73,9 +74,12 @@ function sentEvents(): Array<{
     .map(([, init]) => JSON.parse((init as { body: string }).body));
 }
 
+const STATE = "0123456789abcdef0123456789abcdef";
+
 function callback(query: string) {
   return new NextRequest(
-    `http://localhost:3000/api/auth/callback?code=test-code&state=test-state&${query}`
+    `http://localhost:3000/api/auth/callback?code=test-code&state=${STATE}&${query}`,
+    { headers: { cookie: `claim-state=${STATE}` } }
   );
 }
 
@@ -365,8 +369,9 @@ describe("expired database", () => {
     const retry = new URL(signIn.searchParams.get("redirect_uri")!);
     expect(retry.searchParams.get("retry")).toBe("1");
     retry.searchParams.set("code", "fresh-code");
-    retry.searchParams.set("state", "test-state");
-    const request = new NextRequest(retry);
+    retry.searchParams.set("state", signIn.searchParams.get("state")!);
+    const cookie = replay.headers.get("set-cookie")!.split(";")[0]!;
+    const request = new NextRequest(retry, { headers: { cookie } });
     await GET(request);
 
     expect(createTemporaryDatabase).toHaveBeenCalledTimes(1);

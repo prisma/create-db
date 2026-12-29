@@ -41,7 +41,7 @@ To keep the database, open the link and claim it with a free Prisma account befo
 - Give the user the full `claimUrl` and exact UTC `deletionDate` in your private final reply. Keep the connection string out of chat and logs.
 - Create one database per task and reuse it; don't run the command again to retry a later step.
 - The command returns once the database accepts a connection, so you can connect right away. Check the field for the connection string you use: `ready` for `connectionString`, `pooledReady` for `pooledConnectionString`. If it is `false`, the database exists but that connection string did not answer in time: try the connection again after a few seconds, and don't create another database. See [Waiting for the database](#waiting-for-the-database).
-- If a time limit stops the command during the wait (SIGTERM or SIGINT), the complete result is still on stdout and in the env file, and the exit code is 143 or 130. Use that result; don't run the command again.
+- If a time limit stops the command during the wait (SIGTERM or SIGINT), the complete result is still on stdout and in the env file, and the exit code is 143 or 130. If the env file could not be written, the exit code is 1, and stdout still has the result. Use that result; don't run the command again.
 - `--env .env` writes `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT`, the UTC deletion time. If `connectionString` is null, the CLI still writes `CLAIM_URL` and `DATABASE_EXPIRES_AT` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
 - `connectionString` (and `DATABASE_URL`) is a Postgres connection string, `postgresql://…`, for Prisma ORM, `psql` or any Postgres driver: the direct endpoint, or the pooled one if the service returns no direct endpoint.
 - `pooledConnectionString` (and `DATABASE_URL_POOLED`) is the pooled connection string. Use it in the app at runtime, and `connectionString` for migrations and Prisma Studio. See [Pooled and direct connection strings](#pooled-and-direct-connection-strings).
@@ -94,7 +94,7 @@ A new database turns connections away for its first seconds: the create service 
 - The wait ends when both the direct and the pooled connection string have answered, or after 30 seconds. In 8 creates measured on 2026-12-23, the direct connection string answered within 3.4 seconds. The pooled one did too in 5 of them and took about 16 to 17 seconds in the other 3, so expect a create to take about 2 to 3 seconds longer than without the wait, and sometimes about 17.
 - The wait never fails the command. If the database has not answered after 30 seconds, the result is printed as usual and the exit code is 0. One line on stderr says so, and the JSON output has a `database_not_ready` entry in `warnings` and `false` in the field of the connection string that did not answer: `ready` for `connectionString`, `pooledReady` for `pooledConnectionString`. A direct connection string that answered keeps `"ready": true` when only the pooled one did not. The database exists: try the connection again after a few seconds instead of creating another one.
 - If this machine cannot reach the database host at all, for example because the network blocks port 5432, the wait stops after two attempts. The warning is then `database_unreachable` and names the host and the error code.
-- Stopping the command during the wait does not lose the database. On Ctrl+C (SIGINT) or SIGTERM, for example when a tool's time limit ends the command, the wait stops at once and the result is printed, and the env file written, as usual. The warning is `database_wait_interrupted`, and `ready` or `pooledReady` is `false` for a connection string that had not answered yet. The command then exits with code 130 for SIGINT or 143 for SIGTERM, the codes a shell reports for a command ended by that signal. `--copy` and `--open` are not run. Before the create request has answered, a signal is handled as without the wait: outside a terminal it ends the command with no output. SIGKILL cannot be handled, so it always ends the command with no output.
+- Stopping the command during the wait does not lose the database. On Ctrl+C (SIGINT) or SIGTERM, for example when a tool's time limit ends the command, the wait stops at once and the result is printed, and the env file written, as usual. The warning is `database_wait_interrupted`, and `ready` or `pooledReady` is `false` for a connection string that had not answered yet. The command then exits with code 130 for SIGINT or 143 for SIGTERM, the codes a shell reports for a command ended by that signal. If the `--env` file can't be written, the exit code is 1 instead, and the result is still printed. `--copy` and `--open` are not run. Before the create request has answered, a signal is handled as without the wait: outside a terminal it ends the command with no output. SIGKILL cannot be handled, so it always ends the command with no output.
 - `--no-wait` skips the wait: the command returns as soon as the database is created, and the output has no `ready` field. `CREATE_DB_WAIT_MS=0` in the environment does the same, for a setup where you can't change the flags. Any other whole number of milliseconds replaces the 30-second limit, up to 300000 (5 minutes): a larger value is treated as 300000.
 - In a terminal the spinner shows "Waiting for the database to accept connections..." during the wait. The plain, `--quiet` and `--env` output on stdout is the same with and without the wait.
 
@@ -118,6 +118,7 @@ uses stdout by default and stderr with `--json`. In CI or an agent, use
 | `--open` | `-o` | Open claim URL in browser |
 | `--user-agent <agent>/<version>` | `-u` | Identify the calling tool. The label appears in the claim URL. Omit secrets and personal data. |
 | `--no-wait` | | Return as soon as the database is created, without waiting until it accepts a connection |
+| `--no-telemetry` | | Send no analytics events; see [Telemetry](#telemetry) |
 | `--help` | `-h` | Show help message |
 | `--version` | | Show version |
 
@@ -129,6 +130,8 @@ uses stdout by default and stderr with `--json`. In CI or an agent, use
 - `eu-west-3` - Europe (Paris)
 - `us-east-1` - US East (N. Virginia)
 - `us-west-1` - US West (N. California)
+
+Without `--region`, the create service picks the region closest to where your request comes from. No other service is asked for your location. If the place is unknown, the region is `us-east-1`.
 
 ### Examples
 
@@ -171,6 +174,9 @@ npx create-db -o
 # Return right after the create, without waiting for the database to accept a connection
 npx create-db --no-wait
 
+# Send no analytics events
+npx create-db --no-telemetry
+
 # Combine flags
 npx create-db -r eu-central-1 -j
 npx create-db -i -e .env
@@ -189,6 +195,7 @@ When using `--json` with `create`, the output includes:
 
 ```json
 {
+  "readFirst": "Only connectionString and pooledConnectionString are secret. Every other field, including claimUrl, is safe to read and is meant for you and the user. Read userMessage, nextStep and finalStep before you go on.",
   "success": true,
   "connectionString": "postgresql://user:pass@host:5432/postgres?sslmode=require",
   "pooledConnectionString": "postgresql://user:pass@pooled-host:5432/postgres?sslmode=require",
@@ -216,10 +223,11 @@ When using `--json` with `create`, the output includes:
 
 | Field | When to use it |
 |-------|----------------|
+| `readFirst` | Which fields are secret. The other fields can be read and shown to the user. |
 | `agentGuidance` | Optional Prisma skills and app hosting on Prisma Compute. Claim the database before deploying. |
 | `userMessage` | A sentence to show the user as is, with the claim URL and the deletion time. |
 | `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. With a `pooledConnectionString`, which connection string to use for what. |
-| `finalStep` | Include the full claim URL and exact UTC deletion time in the private final reply. |
+| `finalStep` | Include the full claim URL and exact UTC deletion time in the private final reply. For half of the databases it also asks whether to keep the database, and says how to open the claim page on a yes. |
 
 The JSON contains the database password in `connectionString` and `pooledConnectionString` when a connection is available. Keep the JSON out of logs and public files. Only share the claim URL with the person who requested the database.
 
@@ -537,6 +545,12 @@ The output is the one of `status <projectId>`, with these differences:
 | Misconfigured `CLAIM_DB_WORKER_URL` | 1, no request made |
 
 When no database is found, the command prints one message and a hint on stderr. With `--json`, stdout has the error format above with `error: "no_claim_url"`.
+
+## Telemetry
+
+`create-db`, `create-db status` and `create()` send analytics events to Prisma: which flags were used, the region, how long the steps took and how they ended, the project ID, the CLI and Node.js versions, the operating system and CPU architecture, and the `--user-agent` label. Without `--user-agent`, the label is made of `PRISMA_ACTOR_NAME` and `PRISMA_ACTOR_PROJECT` when the `.env` file of the current folder has both. The connection string and the claim URL are never sent.
+
+To turn the events off, pass `--no-telemetry` or set `DO_NOT_TRACK=1`, in the environment or in `.env`. `DO_NOT_TRACK=1` also covers `create()`. The names in `.env` are then not read. The create request itself is still sent, because the database is made from it.
 
 ## Next Steps
 
