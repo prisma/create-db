@@ -641,6 +641,21 @@ describe("claim link handoff", () => {
       }
     );
 
+    it.skipIf(process.platform === "win32")("but follows a link before a .. in the path", async () => {
+      // link/../config is real/config, not the missing config next to link.
+      fs.mkdirSync(path.join(workDir, "real", "nested"), { recursive: true });
+      fs.mkdirSync(path.join(workDir, "real", "config"));
+      fs.symlinkSync(path.join("real", "nested"), path.join(workDir, "link"));
+
+      const result = await runCli(["--env", "link/../config/.env", "--region", "us-east-1"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(createRequests).toBe(1);
+      expect(fs.readFileSync(path.join(workDir, "real", "config", ".env"), "utf8")).toContain(
+        CONNECTION_STRING
+      );
+    });
+
     it("checks without making the file", async () => {
       createFails = true;
       const result = await runCli(["--env", ".env.new", "--region", "us-east-1"]);

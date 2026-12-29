@@ -557,7 +557,9 @@ export function envPathProblem(envPath: string): string | undefined {
       fs.accessSync(envPath, fs.constants.R_OK | fs.constants.W_OK);
       return undefined;
     }
-    const folder = path.dirname(path.resolve(envPath));
+    // Not path.resolve(): it drops "link/.." from the path, where the file
+    // system follows the link first.
+    const folder = path.dirname(envPath);
     if (!fs.existsSync(folder)) return "its folder does not exist";
     if (!fs.statSync(folder).isDirectory()) return "its folder is a file";
     fs.accessSync(folder, fs.constants.W_OK | fs.constants.X_OK);
