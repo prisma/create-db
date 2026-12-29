@@ -6,7 +6,13 @@ import { sendAnalytics, flushAnalytics } from "../utils/analytics.js";
 import { isPlainOutput } from "../utils/agent-env.js";
 import { createDatabaseCore, type CreateDatabaseOptions } from "./database.js";
 import { MAX_WAIT_CAP_MS } from "./readiness.js";
-import { checkOnline, getClosestRegion, getRegions, validateRegion } from "./regions.js";
+import {
+  checkOnline,
+  getClosestRegion,
+  getRegions,
+  validateRegion,
+  type ServiceHealth,
+} from "./regions.js";
 
 // Which services to talk to comes only from the environment of the process,
 // so it is read before the .env file of the current folder is loaded.
@@ -53,10 +59,11 @@ export function sendAnalyticsEvent(
  * Check if the create-db worker is online. When it is not: with `json`, throw
  * a `service_unreachable` error for the CLI's JSON error output; otherwise
  * print the error and exit.
+ * @returns What the service says it can do
  */
-export async function ensureOnline(options: { json?: boolean } = {}) {
+export async function ensureOnline(options: { json?: boolean } = {}): Promise<ServiceHealth> {
   try {
-    await checkOnline(CREATE_DB_WORKER_URL);
+    return await checkOnline(CREATE_DB_WORKER_URL);
   } catch {
     await flushAnalytics();
     if (options.json) throw serviceUnreachableError();
@@ -139,7 +146,10 @@ export function createDatabase(
   source?: "programmatic" | "cli",
   ttlMs?: number,
   createdEventProperties?: Record<string, unknown>,
-  options: Pick<CreateDatabaseOptions, "wait" | "signal" | "onWaitStart" | "onWaitEnd"> = {}
+  options: Pick<
+    CreateDatabaseOptions,
+    "wait" | "signal" | "onWaitStart" | "onWaitEnd" | "idempotencyKeys"
+  > = {}
 ) {
   const waitCapMs = waitCapFromEnv();
   return createDatabaseCore(

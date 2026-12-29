@@ -302,6 +302,8 @@ describe("service errors", () => {
   const UNREACHABLE =
     "Cannot reach the Prisma Postgres API server.\n" +
     "Check the internet connection and https://www.prisma-status.com/, then retry.";
+  const NO_ANSWER =
+    "The create request was sent, but its result is not known. A database may have been created.\nRun the command again to get a new database. If the first one exists, it is deleted by itself, as nobody can claim it.";
   const REGIONS_FAILED =
     "Failed to fetch regions. Status: 503 Service Unavailable\nRetry in a few seconds.";
   const REGION_NOT_OFFERED =
@@ -340,13 +342,13 @@ describe("service errors", () => {
     failed("regions 503", REGION, REGIONS_FAILED),
     failed("regions 503", REGION, REGIONS_FAILED, true),
     failed("regions 503", ["regions"], REGIONS_FAILED),
-    failed("create dropped", [], UNREACHABLE),
-    failed("create dropped", REGION, UNREACHABLE),
-    failed("create dropped", ["--quiet", ...REGION], UNREACHABLE),
-    failed("create dropped", ["--env", ".env", ...REGION], UNREACHABLE),
-    failed("create dropped", ["--ttl", "1h", ...REGION], UNREACHABLE),
-    failed("create dropped", REGION, UNREACHABLE, true),
-    failed("create dropped", ["--quiet", ...REGION], UNREACHABLE, true),
+    failed("create dropped", [], NO_ANSWER),
+    failed("create dropped", REGION, NO_ANSWER),
+    failed("create dropped", ["--quiet", ...REGION], NO_ANSWER),
+    failed("create dropped", ["--env", ".env", ...REGION], NO_ANSWER),
+    failed("create dropped", ["--ttl", "1h", ...REGION], NO_ANSWER),
+    failed("create dropped", REGION, NO_ANSWER, true),
+    failed("create dropped", ["--quiet", ...REGION], NO_ANSWER, true),
     failed("region not offered", ["--region", "eu-west-3"], REGION_NOT_OFFERED),
     failed("region not offered", ["--region", "eu-west-3"], REGION_NOT_OFFERED, true),
   ])(

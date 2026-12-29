@@ -328,9 +328,9 @@ For errors with `success: false`, `error` says what failed, `retryable` says whe
 | `invalid_region` | `false` | An unknown or unavailable `--region` |
 | `invalid_ttl` | `false` | A `--ttl` outside `30m` or `1h` to `72h` |
 | `interactive_needs_tty` | `false` | `--interactive` without a terminal |
-| `service_unreachable` | `true` | The Prisma Postgres API can't be reached |
+| `service_unreachable` | `true` | The Prisma Postgres API can't be reached, or the result of the create request is not known. The message then says that a database may have been created; running the command again gives you another one |
 | `rate_limited` | `true` | Too many requests; `retryAfterSeconds` is included when the service says how long to wait |
-| `api_error` | `true` for a 5xx or missing HTTP status, otherwise `false` | The API refused the request or returned an unusable response |
+| `api_error` | `true` for a 5xx, a missing HTTP status or a create whose result is not known, otherwise `false` | The API refused the request or returned an unusable response |
 | `no_connection_string` | `false` | The database was created without a connection string; `claimUrl`, `deletionDate` and `projectId` are included |
 | `unexpected_error` | `false` | Anything else |
 
@@ -550,7 +550,7 @@ When no database is found, the command prints one message and a hint on stderr. 
 
 ## Telemetry
 
-`create-db`, `create-db status`, `create-db claim` and `create()` send analytics events to Prisma: which flags were used, the region, how long the steps took and how they ended, the project ID, the CLI and Node.js versions, the operating system and CPU architecture, and the `--user-agent` label. Without `--user-agent`, the label is made of `PRISMA_ACTOR_NAME` and `PRISMA_ACTOR_PROJECT` when the `.env` file of the current folder has both. The connection string and the claim URL are never sent.
+`create-db`, `create-db status`, `create-db claim` and `create()` send analytics events to Prisma: which flags were used, the region, how long the steps took and how they ended, how often the create request was repeated, the project ID, the CLI and Node.js versions, the operating system and CPU architecture, and the `--user-agent` label. Without `--user-agent`, the label is made of `PRISMA_ACTOR_NAME` and `PRISMA_ACTOR_PROJECT` when the `.env` file of the current folder has both. The connection string and the claim URL are never sent.
 
 To turn the events off, pass `--no-telemetry` or set `DO_NOT_TRACK=1`, in the environment or in `.env`. `DO_NOT_TRACK=1` also covers `create()`. The names in `.env` are then not read. The create request itself is still sent, because the database is made from it.
 
