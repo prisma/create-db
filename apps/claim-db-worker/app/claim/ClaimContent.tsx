@@ -94,15 +94,12 @@ export function ClaimContent({
 
   useClaimPageView(analytics, CLAIM_PAGE_VIEWED_CLIENT_EVENT, projectID, state, outcome, testedVariant);
 
-  // Asked for only when the server rendered the page without a time. The
-  // answer changes the notice alone, also for a database that turns out to be
-  // claimed or deleted, so the button never changes under the pointer.
+  // Asked for only when the server rendered the page without a time, or
+  // without saying which of claimed and deleted it was. The answer changes the
+  // notice alone, also for a database that turns out to be claimed or deleted,
+  // so the button never changes under the pointer.
   const late = useLateStatus(
-    deletionDate ||
-      state === "claimed_or_deleted" ||
-      pathname.includes("/test/")
-      ? null
-      : projectID
+    deletionDate || outcome || pathname.includes("/test/") ? null : projectID
   );
 
   // Back from sign-in restores this page from the bfcache with the button
@@ -243,9 +240,16 @@ export function ClaimContent({
           </PrismButton>
         </div>
 
-        <p className="mt-10 max-w-[48ch] text-pretty text-muted-foreground">
-          Or create a new database with{" "}
-          <code className="font-mono text-foreground">npx create-db@latest</code>
+        {/* Tall enough for a late notice, so it does not change the page's height. */}
+        <p className="mt-10 min-h-[2lh] max-w-[48ch] text-pretty text-muted-foreground max-[359px]:min-h-[3lh]">
+          {late?.gone && late.gone !== "unknown" ? (
+            GONE_NOTICES[late.gone]
+          ) : (
+            <>
+              Or create a new database with{" "}
+              <code className="font-mono text-foreground">npx create-db@latest</code>
+            </>
+          )}
         </p>
       </StatePanel>
     );

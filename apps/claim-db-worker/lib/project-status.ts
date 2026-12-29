@@ -39,7 +39,10 @@ const LOOKUP_TIMEOUT_MS = 1500;
 
 // The deletion time and the outcome are extras: the longest a state waits for
 // one. A caller with a deadline of its own passes the time it has left instead.
-const DETAIL_TIMEOUT_MS = 250;
+// The outcome gets longer: the database is gone, so no claim is held up, and
+// reading the record can take more than 250 ms.
+const DELETION_DATE_TIMEOUT_MS = 250;
+const OUTCOME_TIMEOUT_MS = 1000;
 
 // Prisma project ids, such as `proj_...` or a bare cuid.
 const PROJECT_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
@@ -51,23 +54,29 @@ export function isProjectId(value: unknown): value is string {
 /**
  * Looks the project up with create-db's own token. Never throws, never
  * returns the API's response text and defaults to a 1.5 s timeout (`unknown`).
- * An unclaimed database also gets its deletion time, and one that is gone its
- * outcome, when the create-db worker has it within `detailTimeoutMs` of this
- * call (250 ms at most).
+ * An unclaimed database also gets its deletion time, when the create-db worker
+ * has it within 250 ms of this call, and one that is gone its outcome, within
+ * 1 s. `detailTimeoutMs` shortens both.
  */
 export async function readProjectStatus(
   projectID: string,
   signal?: AbortSignal,
-  detailTimeoutMs: number = DETAIL_TIMEOUT_MS
+  detailTimeoutMs: number = Infinity
 ): Promise<ProjectStatus> {
   if (!isProjectId(projectID)) {
     return { state: "unknown" };
   }
 
   // Asked at the same time as the state, so they add no wait of their own.
-  const timeoutMs = Math.max(0, Math.min(detailTimeoutMs, DETAIL_TIMEOUT_MS));
-  const deletionDateLookup = readDeletionDate(projectID, timeoutMs);
-  const outcomeLookup = readOutcome(projectID, timeoutMs);
+  const timeLeftMs = Math.max(0, detailTimeoutMs);
+  const deletionDateLookup = readDeletionDate(
+    projectID,
+    Math.min(timeLeftMs, DELETION_DATE_TIMEOUT_MS)
+  );
+  const outcomeLookup = readOutcome(
+    projectID,
+    Math.min(timeLeftMs, OUTCOME_TIMEOUT_MS)
+  );
   const state = await readProjectState(projectID, signal);
   if (state === "claimed_or_deleted") {
     const outcome = await outcomeLookup;

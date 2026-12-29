@@ -265,10 +265,16 @@ describe("sends no request", () => {
       { ...known, renderedAt: SERVER_TIME + 3 * HOUR },
     ],
     [
-      "when the database may be claimed or deleted",
+      "when the server said that the database was claimed",
       "projectID=proj_a",
       "/claim",
-      { state: "claimed_or_deleted" },
+      { state: "claimed_or_deleted", outcome: "claimed" },
+    ],
+    [
+      "when the server said that the database was deleted",
+      "projectID=proj_a",
+      "/claim",
+      { state: "claimed_or_deleted", outcome: "deleted" },
     ],
     ["without a project id", "", "/claim", {}],
     ["with an empty project id", "projectID=", "/claim", {}],
@@ -344,6 +350,23 @@ describe("a database that turns out to be claimed or deleted", () => {
     expect(screen.getByRole("button", { name: "Claim database" })).toBe(button);
     expect(button).toBeEnabled();
     expect(document.querySelector("time")).toBeNull();
+  });
+
+  it.each([
+    ["claimed", { outcome: "claimed" }, CLAIMED],
+    ["deleted", { outcome: "deleted" }, DELETED],
+    ["still not known", {}, "Or create a new database with npx create-db@latest"],
+  ])("says which of the two when the server could not: %s", async (_, body, text) => {
+    fetchMock.mockResolvedValue(answer({ state: "claimed_or_deleted", ...body }));
+    render(<ClaimContent state="claimed_or_deleted" />);
+    const button = screen.getByRole("button", { name: "Sign in to check" });
+    expect(notice()).toBe("Or create a new database with npx create-db@latest");
+
+    await wait(10_000);
+    expect(notice()).toBe(text);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Sign in to check" })).toBe(button);
+    expect(button).toBeEnabled();
   });
 
   it("links a claimed one to the Console", async () => {
