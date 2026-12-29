@@ -209,10 +209,16 @@ describe('getProjectOutcome', () => {
 		await expect(createDbWorker().recordClaim('')).resolves.toBeUndefined();
 	});
 
-	it('is deleted after a deletion, also once the deletion time alarm has run', async () => {
+	it('is deleted after a deletion, also once the record has removed itself', async () => {
 		const projectID = newProject();
-		await open(projectID);
+		const deleteAt = inAnHour();
+		await open(projectID, deleteAt);
+
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(deleteAt + RECORD_GRACE_MS);
 		await runDurableObjectAlarm(stubFor(projectID));
+		clock.mockRestore();
+		expect(await stored(projectID)).toEqual({});
+
 		await recordDeletion(namespace, projectID);
 		expect(await createDbWorker().getProjectOutcome(projectID)).toBe('deleted');
 	});

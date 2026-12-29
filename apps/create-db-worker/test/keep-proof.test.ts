@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hashProof, proofHashes } from '../src/keep-proof';
 
-/** Made with Node.js for the password `p@ss/wörd` and this project. The CLI has the same pair in its tests. */
+/** Made with Node.js, not with this code, for the password `p@ss/wörd` and this project. Whoever makes a proof must get these values. */
 const PROJECT_ID = 'proj_cmexample0001';
 const PROOF = 'ctJZYs_eevxFHPnUSQPSEZClc7J6vWtTMYLgVlByCys';
 const PROOF_HASH = 'e5c5fd71720678fc1e4f9b5c81ec7a3eb0af6a6b4981915f5ff0aa2bb11f9e6e';
