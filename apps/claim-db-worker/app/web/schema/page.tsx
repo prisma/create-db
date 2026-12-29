@@ -36,10 +36,13 @@ import {
 } from "lucide-react";
 import styles from "../workspace.module.css";
 
-const Editor = dynamic(() => import("@monaco-editor/react"), {
-  ssr: false,
-  loading: () => null,
-});
+const Editor = dynamic(
+  () => import("@/components/prismaSchemaEditor/SchemaCodeEditor"),
+  {
+    ssr: false,
+    loading: () => null,
+  }
+);
 
 type Output = {
   kind: "idle" | "busy" | "ok" | "error";
