@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Inter, Sora } from "next/font/google";
-import Script from "next/script";
 import "./globals.css";
 import { Navbar } from "../components/Navbar";
 import { Footer } from "../components/Footer";
@@ -55,11 +54,6 @@ export default function RootLayout({
       style={{ colorScheme: "light" }}
     >
       <body className="min-h-screen w-full p-0">
-        <Script
-          async
-          src="https://cdn.tolt.io/tolt.js"
-          data-tolt="fda67739-7ed0-42d2-b716-6da0edbec191"
-        />
         <Toaster toastOptions={{ duration: 4000 }} />
         <PostHogProvider>
           <DropProvider>

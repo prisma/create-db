@@ -130,6 +130,13 @@ export function ClaimContent({
 
   const handleClaimClick = () => startSignIn();
 
+  // Sign-in came back to a browser that did not start it; see `redirectToClaim`.
+  const unfinishedNotice = searchParams.get("unfinished") === "1" && (
+    <p role="status" className="mt-6 max-w-[48ch] text-pretty font-semibold text-foreground">
+      Your database isn&apos;t claimed yet. Sign in once more here to finish.
+    </p>
+  );
+
   // Built from the props, never from the browser's clock or locale: the
   // server's HTML and the first render in the browser must be the same. A
   // late time only comes after that.
@@ -219,6 +226,7 @@ export function ClaimContent({
         <h1 className="text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06]">
           Sign up to keep your database
         </h1>
+        {unfinishedNotice}
 
         {/* Tall enough for the longest notice, so a late time moves nothing below it. */}
         <p className="mt-6 min-h-[2lh] max-w-[48ch] text-pretty text-muted-foreground max-[359px]:min-h-[3lh]">
@@ -296,6 +304,7 @@ export function ClaimContent({
         Claim your database
         <span className="text-muted-foreground">*</span>
       </h1>
+      {unfinishedNotice}
 
       <div className="mt-10">
         <PrismButton onClick={handleClaimClick} disabled={isLoading} size="lg">

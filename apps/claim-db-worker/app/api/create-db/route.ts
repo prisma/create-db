@@ -11,10 +11,8 @@ export async function POST() {
     return NextResponse.json(created);
   } catch (error) {
     console.error("Error:", error);
-    const errorMessage =
-      error instanceof Error ? error.message : "Unknown error";
     return NextResponse.json(
-      { error: "Failed to create database", details: errorMessage },
+      { error: "Failed to create database" },
       { status: 500 }
     );
   }

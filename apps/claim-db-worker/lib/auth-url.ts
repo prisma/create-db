@@ -24,10 +24,12 @@ const METHOD_PATHS: Partial<Record<SignInMethod, string>> = {
  * `first_acq_source`; only values on the fixed list pass. With a `method`, it
  * starts that way to sign in, which then returns to the same `/authorize`.
  * `variant` goes out as `exp_claim-page`, which the sign-up is recorded with.
+ * `state` must be remembered in the browser too; see `rememberState`.
  */
 export function buildAuthUrl(
   clientId: string,
   redirectUri: string,
+  state: string,
   utm?: unknown,
   source?: unknown,
   { method, variant }: { method?: SignInMethod; variant?: ClaimPageVariant } = {}
@@ -37,7 +39,7 @@ export function buildAuthUrl(
   searchParams.set("redirect_uri", redirectUri);
   searchParams.set("response_type", "code");
   searchParams.set("scope", "workspace:admin");
-  searchParams.set("state", generateState());
+  searchParams.set("state", state);
   for (const [key, value] of Object.entries(claimCampaign(utm))) {
     if (value) searchParams.set(key, value);
   }
@@ -57,11 +59,4 @@ export function buildAuthUrl(
   return path
     ? `${AUTH_ORIGIN}${path}?${new URLSearchParams({ returnTo: authorize })}`
     : `${AUTH_ORIGIN}${authorize}`;
-}
-
-function generateState(): string {
-  return (
-    Math.random().toString(36).substring(2, 15) +
-    Math.random().toString(36).substring(2, 15)
-  );
 }

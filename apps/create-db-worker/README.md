@@ -6,6 +6,7 @@ Cloudflare Worker that creates Prisma database projects via the Prisma API.
 
 - `POST /create` - Create a new database project
 - `GET /regions` - List available regions
+- `GET /regions/closest` - The region closest to the caller, `{"region":"eu-central-1"}`, or `{"region":null}` when Cloudflare does not know where the request came from
 
 For agents that can't run `npx create-db`. These answer only while the variable `AGENT_API` is `on`, and `405` otherwise:
 
@@ -15,7 +16,8 @@ For agents that can't run `npx create-db`. These answer only while the variable 
 ## Key Files
 
 - **Main Logic:** [`src/index.ts`](src/index.ts) - Handles routing, project creation, and rate limiting
-- **Delete Workflow:** [`src/delete-workflow.ts`](src/delete-workflow.ts) - Deletes an unclaimed database at its deletion time (72 hours after creation by default, sooner with a shorter `ttlMs`)
+- **Delete Workflow:** [`src/delete-workflow.ts`](src/delete-workflow.ts) - Deletes an unclaimed database at its deletion time (72 hours after creation by default, sooner with a shorter `ttlMs`). Leaves a claimed one alone
+- **Daily Sweep:** [`src/delete-stale-workflow.ts`](src/delete-stale-workflow.ts) - Deletes unclaimed databases that are still there 15 minutes after the longest lifetime, and sends a `create_db:sweep_finished` PostHog event with the counts. A rise in `deleted-projects` is a sign that delete workflows are failing
 - **Deletion Time:** [`src/project-expiry.ts`](src/project-expiry.ts) - `POST /create` returns the deletion time as `deletionDate` (ISO 8601 UTC) and keeps it per project for the claim page. After a claim or a deletion it keeps only which of the two it was, for 90 days
 - **Rate Limiter:** [`src/rate-limiter.ts`](src/rate-limiter.ts) - 100 requests/minute limit
 - **Agent API:** [`src/agent-api/`](src/agent-api/) - The MCP server and the `/v1` HTTP API. Both return the JSON of `create-db --json`; `packages/create-db/__tests__/agent-api-contract.test.ts` fails when the two differ. MCP creates have a limiter of their own (`MCP_RATE_LIMITER`), `/v1` uses `PROGRAMMATIC_RATE_LIMITER`

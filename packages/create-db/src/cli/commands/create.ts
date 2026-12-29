@@ -8,11 +8,12 @@ import { getCommandName } from "../../core/database.js";
 import { connectionHost, type WaitResult } from "../../core/readiness.js";
 import { isPlainOutput } from "../../utils/agent-env.js";
 import { readUserEnvFile } from "../../utils/env-utils.js";
-import { detectUserLocation, getRegionClosestToLocation } from "../../utils/geolocation.js";
+import { disableTelemetry, isTelemetryEnabled } from "../../utils/analytics.js";
 import {
   sendAnalyticsEvent,
   flushAnalytics,
   ensureOnline,
+  fetchClosestRegion,
   fetchRegions,
   validateRegionId,
   createDatabase,
@@ -173,8 +174,11 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     return exitWhenFlushed(1);
   }
 
+  if (!input.telemetry) disableTelemetry();
+
   let userAgent: string | undefined = input.userAgent;
-  if (!userAgent) {
+  // The names in .env are only for attribution, so an opt-out covers them too.
+  if (!userAgent && isTelemetryEnabled()) {
     const userEnvVars = readUserEnvFile();
     if (userEnvVars.PRISMA_ACTOR_NAME && userEnvVars.PRISMA_ACTOR_PROJECT) {
       userAgent = `${userEnvVars.PRISMA_ACTOR_NAME}/${userEnvVars.PRISMA_ACTOR_PROJECT}`;
@@ -207,8 +211,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   let region: RegionId = input.region ?? "us-east-1";
 
   if (!input.region) {
-    const userLocation = await detectUserLocation();
-    region = getRegionClosestToLocation(userLocation) ?? region;
+    region = (await fetchClosestRegion()) ?? region;
   }
 
   const envPath = input.env;

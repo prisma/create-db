@@ -188,22 +188,6 @@ async function closedPortUrl() {
   return `http://127.0.0.1:${port}`;
 }
 
-/**
- * Without --region the CLI first looks up the location on a public service.
- * Fail that lookup inside the CLI process, so the test stays offline.
- */
-function noLocationEnv() {
-  const shim = path.join(workDir, "no-location.cjs");
-  fs.writeFileSync(shim, `
-    const fetch = globalThis.fetch;
-    globalThis.fetch = (url, init) =>
-      String(url).startsWith("https://ipapi.co/")
-        ? Promise.reject(new TypeError("fetch failed"))
-        : fetch(url, init);
-  `);
-  return { NODE_OPTIONS: `--require="${shim}"` };
-}
-
 const HELPER_OUTPUT = "raw-helper-output";
 
 type Helper = "copy" | "open";
@@ -361,7 +345,7 @@ describe("service errors", () => {
       if (failure === "create dropped") droppedPath = "/create";
 
       const result = await runCli(args, {
-        ...(terminal ? terminalEnv() : args.includes("--region") ? {} : noLocationEnv()),
+        ...(terminal ? terminalEnv() : {}),
         ...(failure === "unreachable" ? { CREATE_DB_WORKER_URL: await closedPortUrl() } : {}),
       });
 
@@ -1338,7 +1322,8 @@ describe("pooled connection string", () => {
         connectionString: CONNECTION_STRING,
         pooledConnectionString: POOLED_CONNECTION_STRING,
       });
-      expect(Object.keys(json).slice(0, 4)).toEqual([
+      expect(Object.keys(json).slice(0, 5)).toEqual([
+        "readFirst",
         "success",
         "connectionString",
         "pooledConnectionString",

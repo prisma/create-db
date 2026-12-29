@@ -118,6 +118,17 @@ describe("the sign-up options page", () => {
     expect(screen.queryByText("Continue with Google")).not.toBeInTheDocument();
   });
 
+  it.each(["button", "sign-up-options"] as const)("says that the claim is not finished on the %s page, only after such a sign-in", (variant) => {
+    const { unmount } = render(<ClaimContent variant={variant} />);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    unmount();
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("projectID=proj_abc&unfinished=1") as unknown as ReturnType<typeof useSearchParams>
+    );
+    render(<ClaimContent variant={variant} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Sign in once more here to finish.");
+  });
+
   it("leaves the other half with the one button", () => {
     render(<ClaimContent variant="button" />);
     expect(screen.getAllByRole("button")).toHaveLength(1);
@@ -134,7 +145,7 @@ describe("buildAuthUrl with a method", () => {
     ["github", "/login/github"],
     ["email", "/sign-up"],
   ] as const)("%s opens %s and returns to the same authorize request", (method, path) => {
-    const url = new URL(buildAuthUrl("client-1", redirectUri, utm, { last: "chatgpt" }, { method, variant: "sign-up-options" }));
+    const url = new URL(buildAuthUrl("client-1", redirectUri, "state-1", utm, { last: "chatgpt" }, { method, variant: "sign-up-options" }));
     expect(url.origin + url.pathname).toBe(`https://auth.prisma.io${path}`);
     expect([...url.searchParams.keys()]).toEqual(["returnTo"]);
     const returnTo = url.searchParams.get("returnTo") ?? "";
@@ -151,7 +162,7 @@ describe("buildAuthUrl with a method", () => {
   });
 
   it.each([undefined, "login"] as const)("%s keeps the authorize URL", (method) => {
-    const url = new URL(buildAuthUrl("client-1", redirectUri, utm, undefined, { method, variant: "button" }));
+    const url = new URL(buildAuthUrl("client-1", redirectUri, "state-1", utm, undefined, { method, variant: "button" }));
     expect(url.pathname).toBe("/authorize");
     expect(url.searchParams.get("exp_claim-page")).toBe("button");
     expect(url.searchParams.get("redirect_uri")).toBe(redirectUri);
