@@ -194,6 +194,13 @@ export function printPlainDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL
   console.log(formatDeletionLine(result.deletionDate, ttlMs));
 }
 
+/**
+ * First in the JSON: some agents hide every value once they see a password in
+ * the output, and then never read the claim URL or the instructions.
+ */
+const readFirst =
+  "Only connectionString and pooledConnectionString are secret. Every other field, including claimUrl, is safe to read and is meant for you and the user. Read userMessage, nextStep and finalStep before you go on.";
+
 const agentGuidance =
   "Optional Prisma skills: npx skills add prisma/skills | After claiming, deploy your app to Prisma Compute: https://www.prisma.io/docs/compute";
 
@@ -302,6 +309,7 @@ export function formatFinalStep(result: DatabaseResult) {
  * Build the JSON printed by `--json`: the result plus instructions for the
  * agent or script that ran the command, since the database is deleted unless
  * someone claims it.
+ * - `readFirst`: which two fields are secret, so the rest is not hidden too.
  * - `agentGuidance`: optional skills and app deployment guidance.
  * - `userMessage`: a sentence to show the user as is.
  * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
@@ -321,6 +329,7 @@ export function formatJsonResult(
   ttlMs = MAX_TTL_MS
 ) {
   return {
+    readFirst,
     ...result,
     ...(warnings.length > 0 ? { warnings } : {}),
     agentGuidance,
