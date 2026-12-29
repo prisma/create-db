@@ -44,3 +44,37 @@ jobs:
         run: pnpm turbo run test --filter=./packages/create-db...
         env:
           NODE_ENV: test
+
+  # `create-db claim --open` with the machine's own browser and a local stand-in.
+  open-claim-page:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+          cache: "pnpm"
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build create-db
+        run: pnpm --filter create-db build
+
+      - name: Open the claim page in a real browser
+        run: pnpm --filter create-db exec vitest run --reporter=verbose __tests__/real-browser.test.ts
+        env:
+          REAL_BROWSER_TEST: "1"

@@ -54,7 +54,8 @@ for (const [name, [c, a, o]] of process.env.SHELLS ? Object.entries(shells) : []
   show(`REAL BROWSER via ${name}`, r, `browser asked for: ${h ? h.url + "\n  UA " + h.ua : "NOTHING"}\nfull link: ${h?.url === `/claim?projectID=${ID}&utm_source=create-db&utm_medium=cli`}`);
 }
 const ps = (s) => { const r = spawnSync("powershell", ["-NoProfile", "-Command", s], { encoding: "utf8" }); return (r.stdout + r.stderr).trim(); };
-if (win) {
+if (win) console.log("windows:", ps("Get-Process | ? { $_.MainWindowTitle } | % { $_.Name + ' :: ' + $_.MainWindowTitle }"));
+if (win && !process.env.SHELLS) {
   const cli = path.resolve("../packages/create-db/dist/cli.mjs");
   const claim = (env) => run("node", [cli, "claim", ID, "--open", "--json"], { env });
   for (const k of ["HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice", "HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice", "HKCR\\http\\shell\\open\\command", "HKCR\\https\\shell\\open\\command"])

@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -25,3 +25,8 @@ jobs:
         working-directory: packages/create-db
       - run: node probe.mjs
         working-directory: .probe
+        env:
+          SHELLS: "1"
+      - run: pnpm --filter create-db exec vitest run --reporter=verbose __tests__/real-browser.test.ts
+        env:
+          REAL_BROWSER_TEST: "1"

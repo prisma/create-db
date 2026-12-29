@@ -98,13 +98,37 @@ describe("openUrlInBrowser on Windows", () => {
     Object.defineProperty(process, "platform", { value: platform });
   });
 
-  it("passes the whole URL as one argument, without a shell that splits it at &", () => {
+  const { claimUrl } = result(QUESTION_ID);
+  /** Open the claim URL while each program that is started ends with the next status. */
+  const openWith = (...statuses: (number | null)[]) => {
     Object.defineProperty(process, "platform", { value: "win32" });
-    const { claimUrl } = result(QUESTION_ID);
-    expect(openUrlInBrowser(claimUrl)).toEqual({ success: true });
-    expect(vi.mocked(spawnSync).mock.lastCall?.slice(0, 2)).toEqual([
-      "rundll32",
-      ["url.dll,FileProtocolHandler", claimUrl],
-    ]);
+    vi.mocked(spawnSync).mockClear();
+    for (const status of statuses) {
+      vi.mocked(spawnSync).mockReturnValueOnce({ status } as ReturnType<typeof spawnSync>);
+    }
+    const opened = openUrlInBrowser(claimUrl);
+    return { opened, calls: vi.mocked(spawnSync).mock.calls };
+  };
+
+  it("hands PowerShell the whole URL outside the command, where nothing splits it at &", () => {
+    const { opened, calls } = openWith(0);
+    expect(opened).toEqual({ success: true });
+    expect(calls).toHaveLength(1);
+    const [command, args, options] = calls[0]!;
+    expect(command).toMatch(/powershell\.exe$/);
+    expect(args?.join(" ")).not.toContain("http");
+    expect(options?.env?.CREATE_DB_OPEN_URL).toBe(claimUrl);
+  });
+
+  it("reports a failure when Windows has no browser for the URL", () => {
+    const { opened, calls } = openWith(3);
+    expect(opened).toEqual({ success: false, error: "Windows could not open it in a browser." });
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([1, null])("opens the whole URL without PowerShell when it can't run (%s)", (status) => {
+    const { opened, calls } = openWith(status, 0);
+    expect(opened).toEqual({ success: true });
+    expect(calls[1]?.slice(0, 2)).toEqual(["rundll32", ["url.dll,FileProtocolHandler", claimUrl]]);
   });
 });
