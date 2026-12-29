@@ -99,9 +99,10 @@ export async function sendCreateRequest(
   const startedAt = performance.now();
   /** Set once a request may have made a database that no answer named. */
   let unknown = false;
+  /** The status of the last answer, kept when a later one is lost. */
+  let status: number | undefined;
   for (let repeats = 0; ; repeats++) {
     let delay = DEFAULT_REPEAT_DELAY_MS;
-    let status: number | undefined;
     let cause: unknown;
     try {
       const answer = await fetch(url, {
@@ -109,6 +110,7 @@ export async function sendCreateRequest(
         headers: { ...request.headers, "Idempotency-Key": key },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
+      status = answer.status;
       // Read here: an answer that breaks off halfway is lost as well.
       const response = new Response((await answer.text()) || null, {
         status: answer.status,
@@ -117,7 +119,6 @@ export async function sendCreateRequest(
       const unclear = await isUnclear(response);
       if (!unclear && (response.ok || !unknown)) return { response, repeats };
       unknown = true;
-      status = response.status;
       // A refusal, such as a rate limit, is about this request only. It does not
       // say what became of the first one, and another repeat won't either.
       delay = unclear ? repeatDelay(response) : Infinity;
@@ -131,5 +132,9 @@ export async function sendCreateRequest(
       throw new UnknownResultError(status, { cause });
     }
     await sleep(delay);
+    // A timer can fire late, for example after the machine was asleep.
+    if (performance.now() - startedAt > REPEAT_WINDOW_MS) {
+      throw new UnknownResultError(status, { cause });
+    }
   }
 }

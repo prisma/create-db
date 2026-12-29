@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execa } from "execa";
 import fs from "fs";
 import http from "http";
@@ -6,6 +6,7 @@ import type { AddressInfo, Socket } from "net";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
+import { sendCreateRequest } from "../src/core/create-request.js";
 
 // Repeating a create request whose answer was lost. The service is a local
 // stand-in that keeps one database per Idempotency-Key, as the create worker's
@@ -139,6 +140,9 @@ const runCli = (...args: string[]) =>
 const createdEvents = () =>
   events.filter((event) => event.eventName === "create_db:database_created");
 
+const failedEvents = () =>
+  events.filter((event) => event.eventName === "create_db:database_creation_failed");
+
 describe("a service that knows Idempotency-Key", () => {
   it("gets a random key, and one request when all goes well", async () => {
     const first = await runCli("--json");
@@ -202,6 +206,46 @@ describe("a service that knows Idempotency-Key", () => {
       message: expect.stringContaining("A database may have been created"),
     });
     expect(result.stdout + result.stderr).not.toContain("Idempotency-Key");
+    expect(failedEvents()).toHaveLength(1);
+    expect(failedEvents()[0]!.properties["error-type"]).toBe("result_unknown");
+    // No answer has no status.
+    if (given[0] === "drop") {
+      expect(failedEvents()[0]!.properties).not.toHaveProperty("status-code");
+    }
+  });
+
+  it("names the status of the last answer when the repeats after it are lost", async () => {
+    steps = [{ status: 503, error: "idempotency_unavailable", retryAfter: 1 }, "drop", "drop"];
+    const result = await runCli("--json");
+
+    expect(result.exitCode).toBe(1);
+    expect(requests).toHaveLength(3);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: "api_error",
+      message: expect.stringContaining("(HTTP 503)"),
+    });
+    expect(failedEvents()[0]!.properties).toMatchObject({ "status-code": 503 });
+  });
+
+  it("does not start a repeat after the window when the timer fires late", async () => {
+    let now = 1_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("{}", { status: 503 }));
+    try {
+      await expect(
+        sendCreateRequest("https://create.example.test/create", "{}", {
+          key: "test-key",
+          sleep: async () => {
+            now += 61_000;
+          },
+        })
+      ).rejects.toMatchObject({ name: "UnknownResultError", status: 503 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   // A repeat after that minute can only make a new database, as another run does.

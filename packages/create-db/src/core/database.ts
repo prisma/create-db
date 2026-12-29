@@ -187,16 +187,19 @@ export async function createDatabaseCore(
   ).catch(async (error: unknown) => {
     if (!isCli || !isLostAnswer(error)) throw error;
     const status = error instanceof UnknownResultError ? error.status : undefined;
-    if (status !== undefined) {
-      void sendAnalytics(
-        "create_db:database_creation_failed",
-        { region, "error-type": "result_unknown", "status-code": status, ...durations() },
-        runId,
-        createDbWorkerUrl
-      );
-      // The error ends the command.
-      await flushAnalytics();
-    }
+    void sendAnalytics(
+      "create_db:database_creation_failed",
+      {
+        region,
+        "error-type": "result_unknown",
+        ...(status === undefined ? {} : { "status-code": status }),
+        ...durations(),
+      },
+      runId,
+      createDbWorkerUrl
+    );
+    // The error ends the command.
+    await flushAnalytics();
     throw noAnswerError(error, status);
   });
 
