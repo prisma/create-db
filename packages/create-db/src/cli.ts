@@ -135,7 +135,7 @@ const agentHelp =
   "Create one database per task. Pass --user-agent <agent>/<version>.";
 const telemetryHelp =
   "Telemetry:\n" +
-  "  create and status send analytics events, never a connection string or claim URL.\n" +
+  "  create, status and claim send analytics events, never a connection string or claim URL.\n" +
   "  Turn them off with --no-telemetry or DO_NOT_TRACK=1.";
 const afterHelp = `${connectionHelp}\n\n${waitHelp}\n\n${telemetryHelp}\n\n${agentHelp}`;
 const createCommand = program.commands?.find((command) => command.name() === "create");
