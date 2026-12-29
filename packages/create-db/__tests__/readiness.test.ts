@@ -424,7 +424,7 @@ describe("waitUntilReady", () => {
   it("waits for the pooled connection string too, at the same time", async () => {
     const { probe, calls } = scripted({
       [DIRECT]: [NOT_READY, { ok: true }],
-      [POOLED]: [NOT_READY, NOT_READY, NOT_READY, { ok: true }],
+      [POOLED]: [NOT_READY, NOT_READY, { ok: true }],
     });
 
     const waiting = waitUntilReady(DIRECT, POOLED, { probe });
@@ -433,8 +433,8 @@ describe("waitUntilReady", () => {
 
     expect(result).toEqual({
       direct: { outcome: "ready", ms: 250, attempts: 2, lastFailure: "server_error" },
-      pooled: { outcome: "ready", ms: 1750, attempts: 4, lastFailure: "server_error" },
-      waitMs: 1750,
+      pooled: { outcome: "ready", ms: 750, attempts: 3, lastFailure: "server_error" },
+      waitMs: 750,
       capMs: DEFAULT_WAIT_CAP_MS,
     });
     // Both start at 0: the pooled one does not wait for the direct one.
@@ -444,16 +444,78 @@ describe("waitUntilReady", () => {
     ]);
   });
 
-  it("reports a pooled connection string that is not ready at the limit next to a ready direct one", async () => {
+  it("gives the pooled connection string one more second once the direct one has answered", async () => {
+    const { probe, calls } = scripted({ [DIRECT]: [NOT_READY, { ok: true }] });
+
+    const waiting = waitUntilReady(DIRECT, POOLED, { probe });
+    await vi.advanceTimersByTimeAsync(60_000);
+    const result = await waiting;
+
+    expect(result).toEqual({
+      direct: { outcome: "ready", ms: 250, attempts: 2, lastFailure: "server_error" },
+      pooled: { outcome: "pending", ms: 1250, attempts: 3, lastFailure: "server_error" },
+      waitMs: 1250,
+      capMs: DEFAULT_WAIT_CAP_MS,
+    });
+    // Nothing is tried after that, and no timer is left.
+    expect(calls.at(-1)!.at).toBeLessThan(1250);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("ends a pooled attempt that hangs, even one that ignores its signal", async () => {
+    let pooledSignal: AbortSignal | undefined;
+    const probe = vi.fn((target: string, _timeoutMs: number, signal?: AbortSignal) => {
+      if (target === DIRECT) return Promise.resolve<ProbeResult>({ ok: true });
+      pooledSignal = signal;
+      return new Promise<ProbeResult>(() => {});
+    });
+
+    const waiting = waitUntilReady(DIRECT, POOLED, { probe });
+    await vi.advanceTimersByTimeAsync(1000);
+    const result = await waiting;
+
+    expect(result.pooled).toEqual({ outcome: "pending", ms: 1000, attempts: 1 });
+    expect(pooledSignal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not give up on the direct connection string when the pooled one answers first", async () => {
+    const { probe } = scripted({
+      [DIRECT]: [NOT_READY, NOT_READY, NOT_READY, NOT_READY, { ok: true }],
+      [POOLED]: [{ ok: true }],
+    });
+
+    const waiting = waitUntilReady(DIRECT, POOLED, { probe });
+    await vi.advanceTimersByTimeAsync(60_000);
+    const result = await waiting;
+
+    expect(result.direct).toMatchObject({ outcome: "ready", ms: 2750 });
+    expect(result.pooled).toMatchObject({ outcome: "ready", ms: 0 });
+    expect(result.waitMs).toBe(2750);
+  });
+
+  it("keeps trying the pooled connection string to the limit when the direct one cannot be checked", async () => {
+    const { probe } = scripted({
+      [DIRECT]: [{ ok: false, reason: "unsupported", code: "auth_method" }],
+      [POOLED]: [NOT_READY, NOT_READY, NOT_READY, NOT_READY, { ok: true }],
+    });
+
+    const waiting = waitUntilReady(DIRECT, POOLED, { probe });
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect((await waiting).pooled).toMatchObject({ outcome: "ready", ms: 2750 });
+  });
+
+  it("stops at the limit when it comes before the extra second is over", async () => {
     const { probe } = scripted({ [DIRECT]: [{ ok: true }] });
 
-    const waiting = waitUntilReady(DIRECT, POOLED, { probe, capMs: 2000 });
+    const waiting = waitUntilReady(DIRECT, POOLED, { probe, capMs: 600 });
     await vi.advanceTimersByTimeAsync(60_000);
     const result = await waiting;
 
     expect(result.direct).toMatchObject({ outcome: "ready", ms: 0 });
-    expect(result.pooled).toMatchObject({ outcome: "timeout", ms: 2000 });
-    expect(result.waitMs).toBe(2000);
+    expect(result.pooled).toMatchObject({ outcome: "timeout", ms: 600 });
+    expect(result.waitMs).toBe(600);
   });
 
   it("treats a probe that throws as one failed attempt", async () => {
@@ -573,7 +635,7 @@ describe("waitUntilReady", () => {
       const controller = new AbortController();
 
       const waiting = waitUntilReady(DIRECT, POOLED, { probe, signal: controller.signal });
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(1000);
       controller.abort();
       const result = await waiting;
 
@@ -583,8 +645,9 @@ describe("waitUntilReady", () => {
         attempts: 2,
         lastFailure: "server_error",
       });
-      expect(result.pooled).toMatchObject({ outcome: "interrupted", ms: 2000 });
-      expect(result.waitMs).toBe(2000);
+      expect(result.pooled).toMatchObject({ outcome: "interrupted", ms: 1000 });
+      expect(result.waitMs).toBe(1000);
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it("changes nothing when it aborts after the wait has ended", async () => {

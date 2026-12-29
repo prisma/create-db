@@ -124,9 +124,11 @@ const connectionHelp =
   "  If the service returns no direct one, connectionString is the pooled one.";
 const waitHelp =
   "Waiting for the database:\n" +
-  "  The command returns once the database accepts a connection, after 30 s at most.\n" +
-  "  If it has not by then, the result is still printed, with a warning on stderr\n" +
-  "  and \"ready\": false in --json. Skip the wait with --no-wait or CREATE_DB_WAIT_MS=0.\n" +
+  "  The command returns once the direct connection works, after 30 s at most.\n" +
+  "  The pooled one can need up to 20 more seconds: a warning on stderr then says\n" +
+  "  so, and --json has \"pooledReady\": false. If the direct one does not work in\n" +
+  "  time, the result is still printed, with a warning and \"ready\": false.\n" +
+  "  Skip the wait with --no-wait or CREATE_DB_WAIT_MS=0.\n" +
   "  CREATE_DB_WAIT_MS=<milliseconds> sets another limit, 300000 (5 minutes) at most.\n" +
   "  Ctrl+C or SIGTERM during the wait prints the result first, with a warning,\n" +
   "  then exits with 130 or 143.";

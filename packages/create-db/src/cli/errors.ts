@@ -39,6 +39,7 @@ export type CliWarningCode =
   | "clipboard_unavailable"
   | "browser_open_failed"
   | "database_not_ready"
+  | "pooled_not_ready"
   | "database_unreachable"
   | "database_wait_interrupted"
   | "status_check_failed";
@@ -201,6 +202,13 @@ export function readinessWarning(
       message: directAnswered
         ? "The wait was stopped before the pooled connection string accepted a connection; the direct one did. Retry it in a few seconds, or use the direct connection string until then."
         : "The wait was stopped before the database accepted a connection. It was created and may need a few more seconds: retry the connection instead of creating another database.",
+    };
+  }
+  if (wait.pooled?.outcome === "pending") {
+    return {
+      code: "pooled_not_ready",
+      message:
+        "The pooled connection string does not accept connections yet; the direct one does. It usually needs up to 20 more seconds: retry it, or use the direct connection string until then. Do not create another database.",
     };
   }
   if (wait.direct.outcome === "timeout") {
