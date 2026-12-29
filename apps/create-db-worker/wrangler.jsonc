@@ -7,7 +7,7 @@
 	"keep_vars": true,
 	"vars": {
 		// "on" opens the MCP server and the /v1 HTTP API to everyone.
-		"AGENT_API": "off",
+		"AGENT_API": "on",
 	},
 	"observability": {
 		"enabled": true,
