@@ -16,7 +16,9 @@ import {
   reminderClaimUrl,
   type ProjectStatus,
 } from "../../core/status.js";
+import { disableTelemetry } from "../../utils/analytics.js";
 import type { CliJsonError, CliWarning } from "../errors.js";
+import { TelemetryFlag } from "../flags.js";
 import {
   exitWhenFlushed,
   formatDeletionLine,
@@ -44,6 +46,7 @@ export const StatusFlags = z.object({
     .default(false)
     .describe("Output machine-readable JSON")
     .meta({ alias: "j" }),
+  telemetry: TelemetryFlag,
 });
 
 export type StatusFlagsInput = z.infer<typeof StatusFlags>;
@@ -181,6 +184,7 @@ async function handleSavedStatus(input: StatusFlagsInput): Promise<void> {
  * Without a project id, see {@link handleSavedStatus}.
  */
 export async function handleStatus(input: StatusFlagsInput): Promise<void> {
+  if (!input.telemetry) disableTelemetry();
   if (input.projectId === undefined) {
     return handleSavedStatus(input);
   }

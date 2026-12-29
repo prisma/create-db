@@ -118,6 +118,7 @@ uses stdout by default and stderr with `--json`. In CI or an agent, use
 | `--open` | `-o` | Open claim URL in browser |
 | `--user-agent <agent>/<version>` | `-u` | Identify the calling tool. The label appears in the claim URL. Omit secrets and personal data. |
 | `--no-wait` | | Return as soon as the database is created, without waiting until it accepts a connection |
+| `--no-telemetry` | | Send no analytics events; see [Telemetry](#telemetry) |
 | `--help` | `-h` | Show help message |
 | `--version` | | Show version |
 
@@ -129,6 +130,8 @@ uses stdout by default and stderr with `--json`. In CI or an agent, use
 - `eu-west-3` - Europe (Paris)
 - `us-east-1` - US East (N. Virginia)
 - `us-west-1` - US West (N. California)
+
+Without `--region`, the create service picks the region closest to where your request comes from. No other service is asked for your location. If the place is unknown, the region is `us-east-1`.
 
 ### Examples
 
@@ -170,6 +173,9 @@ npx create-db -o
 
 # Return right after the create, without waiting for the database to accept a connection
 npx create-db --no-wait
+
+# Send no analytics events
+npx create-db --no-telemetry
 
 # Combine flags
 npx create-db -r eu-central-1 -j
@@ -539,6 +545,12 @@ The output is the one of `status <projectId>`, with these differences:
 | Misconfigured `CLAIM_DB_WORKER_URL` | 1, no request made |
 
 When no database is found, the command prints one message and a hint on stderr. With `--json`, stdout has the error format above with `error: "no_claim_url"`.
+
+## Telemetry
+
+`create-db`, `create-db status` and `create()` send analytics events to Prisma: which flags were used, the region, how long the steps took and how they ended, the project ID, the CLI and Node.js versions, the operating system and CPU architecture, and the `--user-agent` label. Without `--user-agent`, the label is made of `PRISMA_ACTOR_NAME` and `PRISMA_ACTOR_PROJECT` when the `.env` file of the current folder has both. The connection string and the claim URL are never sent.
+
+To turn the events off, pass `--no-telemetry` or set `DO_NOT_TRACK=1`, in the environment or in `.env`. `DO_NOT_TRACK=1` also covers `create()`. The names in `.env` are then not read. The create request itself is still sent, because the database is made from it.
 
 ## Next Steps
 

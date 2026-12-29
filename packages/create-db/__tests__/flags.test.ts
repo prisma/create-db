@@ -255,6 +255,7 @@ describe("CreateFlags schema", () => {
           open: true,
           userAgent: "test/2.0.0",
           wait: true,
+          telemetry: true,
         });
       }
     });

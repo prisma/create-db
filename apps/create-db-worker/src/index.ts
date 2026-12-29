@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import DeleteDbWorkflow from './delete-workflow';
 import DeleteStaleProjectsWorkflow from './delete-stale-workflow';
 import { PosthogEventCapture } from './analytics';
+import { closestRegion } from './closest-region';
 import { parseTtlMsInput, isTtlMsInRange, clampTtlMs } from './ttl';
 import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
 import { ProjectExpiry, type ProjectOutcome, toDeletionDate, withDeletionDate } from './project-expiry';
@@ -131,6 +132,13 @@ export const handler = {
 				status: regionsResponse.status,
 				headers: { 'Content-Type': 'application/json' },
 			});
+		}
+
+		// --- The region closest to the caller ---
+		// The CLI asks this when no region is given. The place is the one
+		// Cloudflare puts on the request; it is not stored or sent anywhere.
+		if (url.pathname === '/regions/closest' && request.method === 'GET') {
+			return Response.json({ region: closestRegion(request.cf as IncomingRequestCfProperties | undefined) }, { headers: { 'Cache-Control': 'no-store' } });
 		}
 
 		// --- Whether a workspace claimed a database from a Freebuff ad ---

@@ -87,13 +87,8 @@ afterEach(() => {
   fs.rmSync(workDir, { recursive: true, force: true });
 });
 
-// Mock IP geolocation and hold the first stdout write past the handler's
-// return. A premature process.exit() would lose the result on a slow pipe.
+// Hold the first stdout write past the handler's return. A premature process.exit() would lose the result on a slow pipe.
 const cliSetup = `data:text/javascript,${encodeURIComponent(`
-  const request = globalThis.fetch;
-  globalThis.fetch = (url, options) => url === "https://ipapi.co/json/"
-    ? Promise.resolve(Response.json({ latitude: 38.9, longitude: -77 }))
-    : request(url, options);
   const write = process.stdout.write;
   process.stdout.write = function (...args) {
     this.write = write;
