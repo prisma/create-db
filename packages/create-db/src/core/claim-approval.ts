@@ -7,7 +7,7 @@ import { isClaimWorkerUrl } from "./claim-url.js";
  * the status stays in this process and is never printed.
  */
 
-const RESULTS = ["kept", "cancelled", "already_claimed", "deleted", "gone", "expired"] as const;
+const RESULTS = ["kept", "cancelled", "already_claimed", "deleted", "gone", "expired", "uncertain"] as const;
 export type ApprovalResult = (typeof RESULTS)[number];
 
 export type ApprovalRequest = {

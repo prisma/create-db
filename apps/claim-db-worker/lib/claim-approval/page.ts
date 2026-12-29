@@ -7,11 +7,11 @@
 const NOTICES = {
   "sign-in-again": "This sign-in didn't start in this browser, or it took too long. Sign in once more to go on.",
   "sign-in-failed": "The sign-in didn't work. Please try again.",
-  "account-unreadable": "We couldn't read your account and workspace, so nothing was changed. Please sign in again.",
+  "account-unreadable": "We couldn't read your account and workspace. Please sign in again.",
   "account-changed": "You signed in with another account or workspace in the meantime. Check the details below and decide again.",
   "try-again": "We couldn't reach Prisma Postgres. Please try again.",
   "transfer-failed":
-    "The database couldn't be moved to this workspace, so nothing was changed. Try again, or choose another workspace.",
+    "The database couldn't be moved to this workspace. Try again, or choose another workspace.",
   busy: "Your database is being saved. Reload this page in a few seconds.",
 } as const;
 
@@ -40,8 +40,8 @@ export type ApprovalPage = {
   confirmation?: string;
   link?: { href: string; label: string };
   status?: number;
-  /** A `Set-Cookie` header. */
-  cookie?: string;
+  /** `Set-Cookie` headers. */
+  cookies?: string[];
 };
 
 export function escapeHtml(value: string): string {
@@ -129,11 +129,12 @@ ${page.link ? `<a class="button" href="${escapeHtml(page.link.href)}">${escapeHt
       "base-uri 'none'",
       "frame-ancestors 'none'",
     ].join("; "),
+    "Cross-Origin-Opener-Policy": "same-origin",
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     // `no-referrer` would send the form with `Origin: null`; see `isSameOrigin`.
     "Referrer-Policy": "same-origin",
   });
-  if (page.cookie) headers.set("Set-Cookie", page.cookie);
+  for (const cookie of page.cookies ?? []) headers.append("Set-Cookie", cookie);
   return new Response(html, { status: page.status ?? 200, headers });
 }

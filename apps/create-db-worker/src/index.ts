@@ -475,6 +475,10 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 		return (await this.claimRequest(id)?.view()) ?? null;
 	}
 
+	async bindClaimRequest(id: string, browser: string): Promise<boolean> {
+		return (await this.claimRequest(id)?.bind(browser)) ?? false;
+	}
+
 	async pollClaimRequest(id: string, pollTokenHash: string): Promise<{ status: ClaimRequestStatus; expiresAt: number } | null> {
 		return (await this.claimRequest(id)?.poll(pollTokenHash)) ?? null;
 	}

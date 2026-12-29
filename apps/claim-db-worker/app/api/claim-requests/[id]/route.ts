@@ -3,6 +3,7 @@ import {
   agentClaimEnabled,
   claimRequests,
   isRequestId,
+  settledStatus,
   sha256Hex,
 } from "@/lib/claim-approval/requests";
 import { getClientIP } from "@/lib/server/ratelimit";
@@ -45,12 +46,18 @@ export async function GET(
       id,
       await sha256Hex(token)
     );
-    return found
-      ? answer(200, {
-          status: found.status,
-          expiresAt: new Date(found.expiresAt).toISOString(),
-        })
-      : answer(404, { error: "not_found" });
+    if (!found) {
+      return answer(404, { error: "not_found" });
+    }
+    let { status } = found;
+    if (status === "expired" || status === "uncertain") {
+      const view = await claimRequests().readClaimRequest(id);
+      if (view) status = await settledStatus(view);
+    }
+    return answer(200, {
+      status,
+      expiresAt: new Date(found.expiresAt).toISOString(),
+    });
   } catch {
     console.error("Failed to read a claim request");
     return answer(503, { error: "unavailable" });

@@ -23,12 +23,16 @@ type WaitStatus = ApprovalResult | "use_claim_link" | "interrupted";
 
 const ENV_FILE = ".env";
 
-function nextStep(status: WaitStatus, projectId: string, databaseAnswers?: boolean): string {
+/**
+ * What the env file says about the database that was kept: its connection
+ * string answered or not, the file is of another database, or it can't tell.
+ */
+type SavedConnection = "answers" | "silent" | "other-database" | "unknown";
+
+function nextStep(status: WaitStatus, projectId: string, connection: SavedConnection): string {
   switch (status) {
     case "kept":
-      return databaseAnswers
-        ? `Tell the user the database is saved in their Prisma account. The connection string in ${ENV_FILE} still works. Go on with the task.`
-        : "Tell the user the database is saved in their Prisma account. Then run a query with the connection string the app already uses. If it doesn't answer, ask the user to copy the connection string from https://console.prisma.io.";
+      return `Tell the user the database ${projectId} is saved in their Prisma account. ${keptConnection(projectId, connection)}`;
     case "cancelled":
       return "The user chose not to keep the database. Go on with the task and don't ask again.";
     case "expired":
@@ -39,6 +43,8 @@ function nextStep(status: WaitStatus, projectId: string, databaseAnswers?: boole
       return "The database was deleted. Ask the user whether to create a new one.";
     case "gone":
       return "The database was claimed or deleted. Ask the user to look in their Prisma Console: https://console.prisma.io.";
+    case "uncertain":
+      return `The answer to the user's last try was lost, so the database may or may not be in their Prisma account. Don't say that it was saved or that nothing changed. In about 5 minutes check with: npx create-db@latest status ${projectId} --json`;
     case "interrupted":
       return `The user may still be deciding in the browser. Check later with: npx create-db@latest status ${projectId} --json`;
     case "use_claim_link":
@@ -46,22 +52,38 @@ function nextStep(status: WaitStatus, projectId: string, databaseAnswers?: boole
   }
 }
 
+function keptConnection(projectId: string, connection: SavedConnection): string {
+  const fromConsole =
+    "ask the user to copy its connection string from https://console.prisma.io.";
+  switch (connection) {
+    case "answers":
+      return `The connection string in ${ENV_FILE} still works. Go on with the task.`;
+    case "silent":
+      return `The connection string in ${ENV_FILE} didn't answer. Try it once more, and if it still doesn't, ${fromConsole}`;
+    case "other-database":
+      return `The ${ENV_FILE} file here belongs to another database, so its connection string is not the saved one's. To use ${projectId} in this app, ${fromConsole}`;
+    case "unknown":
+      return `Nothing in ${ENV_FILE} here says which database the app uses, so don't assume it is this one. If you don't have the connection string of ${projectId}, ${fromConsole}`;
+  }
+}
+
 /**
  * One query on the connection string the project already uses, to show that
  * it still works after the claim. Only for the env file `create-db --env`
  * wrote for this very database. The connection string is never printed.
- * @returns Whether it answered, or undefined when there was nothing to check
  */
-async function checkSavedConnection(projectId: string): Promise<boolean | undefined> {
+async function checkSavedConnection(projectId: string): Promise<SavedConnection> {
   const saved = readSavedDatabase(ENV_FILE);
   const connectionString = readEnvFile(ENV_FILE)?.DATABASE_URL;
-  if (!saved.success || saved.projectId !== projectId || !connectionString) return undefined;
+  if (!saved.success) return "unknown";
+  if (saved.projectId !== projectId) return "other-database";
+  if (!connectionString) return "unknown";
   for (let attempt = 0; attempt < 3; attempt++) {
     const probe = await probeConnection(connectionString, { timeoutMs: 5_000 });
-    if (probe.ok) return true;
-    if (probe.reason === "unsupported") return undefined;
+    if (probe.ok) return "answers";
+    if (probe.reason === "unsupported") return "unknown";
   }
-  return false;
+  return "silent";
 }
 
 /**
@@ -77,9 +99,12 @@ export async function handleClaimWait(projectId: string, json: boolean): Promise
 
   const report = async (
     status: WaitStatus,
-    { databaseAnswers, exitCode = 0 }: { databaseAnswers?: boolean; exitCode?: number } = {}
+    {
+      connection = "unknown",
+      exitCode = 0,
+    }: { connection?: SavedConnection; exitCode?: number } = {}
   ) => {
-    const step = nextStep(status, projectId, databaseAnswers);
+    const step = nextStep(status, projectId, connection);
     const claimUrl =
       status === "use_claim_link" ? projectClaimUrl(claimWorkerUrl, projectId) : undefined;
     if (json) {
@@ -87,7 +112,9 @@ export async function handleClaimWait(projectId: string, json: boolean): Promise
         success: true,
         projectId,
         status,
-        ...(databaseAnswers === undefined ? {} : { databaseAnswers }),
+        ...(connection === "answers" ? { databaseAnswers: true } : {}),
+        ...(connection === "silent" ? { databaseAnswers: false } : {}),
+        ...(connection === "other-database" ? { envFileIsForThisDatabase: false } : {}),
         ...(claimUrl ? { claimUrl } : {}),
         nextStep: step,
       });
@@ -107,7 +134,7 @@ export async function handleClaimWait(projectId: string, json: boolean): Promise
   if (!openUrlInBrowser(request.approvalUrl).success) return report("use_claim_link");
 
   console.error(
-    `Opened ${request.approvalUrl}\nThe page must show this code: ${request.code}\nWaiting until the user decides there, until ${request.expiresAt} at most.`
+    `Opened ${request.approvalUrl}\nThe page must show this code: ${request.code}\nand this database: ${projectId}\nWaiting until the user decides there, until ${new Date(request.expiresAt).toISOString()} at most.`
   );
 
   const interrupt = createWaitInterrupt();
@@ -130,20 +157,20 @@ export async function handleClaimWait(projectId: string, json: boolean): Promise
   }
   if (result !== "kept") return report(result);
 
-  const databaseAnswers = await checkSavedConnection(projectId);
-  if (databaseAnswers !== undefined) {
+  const connection = await checkSavedConnection(projectId);
+  if (connection === "answers" || connection === "silent") {
     void sendAnalyticsEvent(
       "create_db:claim_connection_checked",
       {
         "project-id": projectId,
         "claim-route": "approval",
         "approval-client": client,
-        "database-answers": databaseAnswers,
+        "database-answers": connection === "answers",
         "cli-version": version,
         platform: process.platform,
       },
       randomUUID()
     );
   }
-  return report("kept", { databaseAnswers });
+  return report("kept", { connection });
 }

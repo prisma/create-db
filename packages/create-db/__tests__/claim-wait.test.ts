@@ -134,10 +134,12 @@ describe.skipIf(process.platform === "win32")("create-db claim --wait", () => {
       success: true,
       projectId: "proj_1",
       status: "kept",
-      nextStep: expect.stringContaining("saved in their Prisma account"),
+      nextStep: expect.stringContaining("proj_1 is saved in their Prisma account"),
     });
     expect(fs.readFileSync(opened, "utf8")).toBe(`${serviceUrl}/keep/${ID}`);
-    expect(result.stderr).toContain("BCDF-2345");
+    // Without an env file it can't say which database the app uses.
+    expect(out.nextStep).toContain("don't assume");
+    expect(result.stderr).toContain("BCDF-2345\nand this database: proj_1\n");
     expect(asked.client).toBe("claude-code");
     expect(asked.authorization).toEqual([`Bearer ${POLL_TOKEN}`, `Bearer ${POLL_TOKEN}`]);
   }, 20_000);
@@ -154,6 +156,7 @@ describe.skipIf(process.platform === "win32")("create-db claim --wait", () => {
     ["already_claimed", "already claimed"],
     ["deleted", "was deleted"],
     ["gone", "claimed or deleted"],
+    ["uncertain", "Don't say that it was saved or that nothing changed"],
   ])("reports %s with exit code 0 and what to do next", async (status, text) => {
     checks = [status];
     const result = await run();
@@ -186,6 +189,11 @@ describe.skipIf(process.platform === "win32")("create-db claim --wait", () => {
     expect(JSON.parse((await run()).stdout).status).toBe("already_claimed");
     expect(fs.existsSync(opened)).toBe(false);
   });
+
+  it("prints the end of the wait as a time, whatever the service sends", async () => {
+    opening = { status: 201, body: { expiresAt: "Wed, 30 Dec 2026 10:00:00 GMT" } };
+    expect((await run()).stderr).toContain("until 2026-12-30T10:00:00.000Z at most");
+  }, 20_000);
 
   it("goes on after a failed check", async () => {
     checks = [503, 429, "kept"];
@@ -265,7 +273,11 @@ describe.skipIf(process.platform === "win32")("create-db claim --wait", () => {
 
     it("is left alone when the file belongs to another database", async () => {
       save("proj_other");
-      expect(JSON.parse((await run()).stdout)).not.toHaveProperty("databaseAnswers");
+      const out = JSON.parse((await run()).stdout);
+      expect(out).toMatchObject({ status: "kept", envFileIsForThisDatabase: false });
+      expect(out).not.toHaveProperty("databaseAnswers");
+      expect(out.nextStep).toContain("belongs to another database");
+      expect(out.nextStep).not.toMatch(/still works|proj_other/);
       expect(asked.events).toEqual([]);
     }, 20_000);
 

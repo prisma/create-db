@@ -1,4 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { readProjectStatus } from "@/lib/project-status";
 import type { ApprovalResult } from "./names";
 
 /**
@@ -16,8 +17,13 @@ export type ClaimRequestView = {
   client: string;
   expiresAt: number;
   status: ClaimRequestStatus;
-  /** Someone approved, whether or not the move worked. */
-  attempted: boolean;
+  /**
+   * Whether an attempt to move the database ended without a clear answer, and
+   * if so, whether it can still move it (`open`) or no longer (`past`).
+   */
+  attempt: "none" | "open" | "past";
+  /** The hash of the browser the request belongs to, once one has opened it. */
+  browser: string | null;
 };
 
 /** How long the person has to answer. */
@@ -39,6 +45,8 @@ type CreateDbWorker = {
     }
   ): Promise<boolean>;
   readClaimRequest(id: string): Promise<ClaimRequestView | null>;
+  /** Gives the request to the first browser that opens it. False for any other. */
+  bindClaimRequest(id: string, browser: string): Promise<boolean>;
   pollClaimRequest(
     id: string,
     pollTokenHash: string
@@ -78,7 +86,8 @@ export function newRequestId(): string {
   return crypto.randomUUID().replaceAll("-", "");
 }
 
-export function newPollToken(): string {
+/** 256 random bits: the poll token, and the value that marks a browser. */
+export function newSecret(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
     ""
@@ -108,4 +117,23 @@ export async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0")
   ).join("");
+}
+
+/**
+ * The status as it can be told now. `expired` and `cancelled` say that nothing
+ * was changed. After an attempt without a clear answer that needs a fresh look
+ * at the database, made when the attempt can no longer move it.
+ */
+export async function settledStatus({
+  status,
+  attempt,
+  projectID,
+}: ClaimRequestView): Promise<ClaimRequestStatus> {
+  if ((status !== "expired" && status !== "uncertain") || attempt === "none") {
+    return status;
+  }
+  if (attempt === "open") return "uncertain";
+  const { state } = await readProjectStatus(projectID);
+  if (state !== "unclaimed") return "uncertain";
+  return status === "expired" ? "expired" : "cancelled";
 }

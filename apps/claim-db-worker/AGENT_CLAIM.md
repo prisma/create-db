@@ -29,14 +29,14 @@ sequenceDiagram
 ```
 
 1. The user tells the agent they want to keep the database. The agent runs the command.
-2. The page says which agent asks and shows a code. The same code is in the terminal.
+2. The page says which agent the request names and shows a code and the database's project ID. Both are in the terminal too. From then on the request works only in this browser.
 3. The user signs in or signs up on the existing Prisma page. A browser that is already signed in skips the login and goes straight to the consent screen, where the user can switch the account and choose the workspace.
-4. Back on the page, the user sees the account's email, the workspace, the database and its deletion time. **Nothing has moved yet.** The database moves only when they press "Keep this database".
-5. The command ends and prints the decision. If `.env` belongs to this database, it first runs one query with the connection string that is already there.
+4. Back on the page, the user sees the account's email, the workspace, the project ID, when the database was created and when it is deleted. **Nothing has moved yet.** The database moves only when they press "Keep this database".
+5. The command ends and prints the decision. If `.env` belongs to this database, it first runs one query with the connection string that is already there. If it belongs to another one, the result says so.
 
 ## What the agent gets
 
-One JSON object with `status`, `nextStep` and, after a query, `databaseAnswers`. Exit code 0 for every decision, so that an agent doesn't repeat the command after a "no".
+One JSON object with `status` and `nextStep`. After `kept` it can also have `databaseAnswers`, the result of the query, or `envFileIsForThisDatabase: false`. Exit code 0 for every decision, so that an agent doesn't repeat the command after a "no".
 
 | `status` | Meaning |
 |---|---|
@@ -46,6 +46,7 @@ One JSON object with `status`, `nextStep` and, after a query, `databaseAnswers`.
 | `already_claimed` | Claimed another way. The answer is the same whoever claimed it |
 | `deleted` | Deleted at the end of its lifetime |
 | `gone` | Claimed or deleted, with no record of which |
+| `uncertain` | The answer to an attempt to move the database was lost, and it may or may not have moved. `create-db status` tells more after about 5 minutes |
 | `interrupted` | The command was stopped or lost the service. The user can still finish; `create-db status` tells the outcome |
 | `use_claim_link` | The user can't be asked from here. Comes with the ordinary `claimUrl` |
 
@@ -55,12 +56,14 @@ A failed transfer or sign-in isn't a decision: the page says so and the user can
 
 ## What protects the decision
 
-- **The agent can't consent.** The command only opens a request. The approval is a form on the page, and it needs a sign-in in the same browser.
+- **The command can't approve.** It only opens a request. The approval is a form on the page, and it needs a sign-in in the same browser. An agent that controls that browser is another matter; see below.
+- **A request belongs to one browser.** The first browser that opens the page gets a random value in a cookie, and the request stores a hash of it. Sign-in, Keep and Cancel work only there. The command opens the browser before it prints the address.
 - **The agent gets no secret.** The access token never leaves the server except inside an encrypted, `HttpOnly` cookie in the user's browser. The email, the workspace and the claim link aren't in the decision. The poll token stays in the command's memory and reads one status.
-- **The page can't be pressed from elsewhere.** It has no script, allows none, can't be framed, and takes a form only from its own origin.
+- **The page is for a person looking at it.** It has no script, allows none and can't be framed. It answers only a visit in a tab of its own and takes a form only from its own origin. Browsers say which it is in the `Sec-Fetch-*` headers; for one that sends none, the origin of the form decides.
+- **The page shows only what the service knows.** The project ID and the times come from Prisma. The database's name isn't shown.
 - **What the user saw is what they approve.** The form carries a value from the sign-in the page showed. After a sign-in with another account in a second tab, the page asks again.
-- **One attempt at a time.** A request is a Durable Object. It is locked for up to a minute before the transfer, so a double click or a second tab does nothing. When the answer to a transfer is lost, the page looks where the database is before it reports anything.
-- **A sign-in belongs to one request and one browser.** `state` is compared with the one in the cookie, and the cookie is bound to the request's id.
+- **One attempt at a time.** A request is a Durable Object. It is locked for up to a minute before the transfer, so a double click or a second tab does nothing. When there is no clear answer to a transfer, `cancelled` and `expired` are reported only after a fresh look at the database, at least 5 minutes after the attempt began. Before that the status is `uncertain`. The 5 minutes are a guess, because the API gives no limit.
+- **A sign-in belongs to one request and one browser.** `state` is compared with the one in the cookie, and the cookie is bound to the request's id. It is removed when the request has ended.
 - **Events carry no credentials, addresses or emails.** The same allowlist as for the other claim events applies.
 
 ## Limits of the agents
@@ -75,6 +78,8 @@ The pilot is **Claude Code**, because it lets a command wait. Read in the docume
 | Clients with MCP only | Not covered. MCP has a request for this, [elicitation in URL mode](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation): the client shows the address and asks the user before it opens it. It could open the same page later |
 
 An agent that controls the user's own signed-in browser can press the buttons there. This page can't tell it from the user.
+
+The move changes who owns the database, not who can use it: whoever has the connection string, the agent included, still has access. The page says so.
 
 ## Counting
 
@@ -93,10 +98,16 @@ To compare with the link alone, split new databases by project id before the age
 
 1. **Account access.** The consent screen gives the claim worker full access to the workspace, as for every claim. Is that right for a request an agent started, or do we need a permission that can only receive one database?
 2. **The access token between sign-in and "Keep".** It waits up to 10 minutes in an encrypted cookie, with a key derived from `CLIENT_SECRET`. Is that acceptable, or should it be stored on the server? Should it be revoked afterwards?
-3. **The right person.** The page is reached with a random address that works for 10 minutes, and the user compares a code. Is that enough to tie the browser to the terminal, or should the user type the code?
+3. **The right person.** The page is reached with a random address that works for 10 minutes and in one browser, and the user compares a code and the project ID. Is that enough to tie the browser to the terminal, or should the user type the code?
 4. **Agents that control a browser.** Do we accept that such an agent can press the buttons, or ask for something only a person can do?
-5. **The agent's name.** The caller says which agent it is, from a fixed list. Is it right to show that name on the page?
+5. **The agent's name.** The caller says which agent it is, from a fixed list. The page says "a tool that says it is Claude Code". Is that right, or should it show no name?
 6. **What the agent learns.** Is anything in the statuses above more than it should know?
+
+## Before it is switched on
+
+- Give the cookie a sealing key of its own, as a new secret, instead of one derived from `CLIENT_SECRET`.
+- Add `--no-telemetry` to `claim`, as `create` and `status` have it. `DO_NOT_TRACK` already works.
+- Ask the owners of the Management API how long a transfer can still go through after its request was cut off, and set `SETTLE_MS` to that.
 
 ## Not verified
 

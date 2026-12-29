@@ -19,7 +19,9 @@ type StoredRequest = {
   expiresAt: number;
   result?: string;
   lock?: string;
-  attempted?: boolean;
+  browser?: string;
+  settledAt?: number;
+  settledBefore?: number;
 };
 
 // The rules of the create-db worker's `ClaimRequest`, which has its own tests.
@@ -35,6 +37,8 @@ vi.mock("@opennextjs/cloudflare", () => {
   const all = store.requests as Map<string, StoredRequest>;
   const status = (r: StoredRequest) =>
     r.result ?? (r.expiresAt > Date.now() || r.lock ? "waiting" : "expired");
+  const attempt = (r: StoredRequest) =>
+    !r.settledAt ? "none" : r.settledAt > Date.now() ? "open" : "past";
   const worker = {
     openClaimRequest: async (id: string, request: StoredRequest) => {
       all.set(id, { ...request });
@@ -43,8 +47,14 @@ vi.mock("@opennextjs/cloudflare", () => {
     readClaimRequest: async (id: string) => {
       const r = all.get(id);
       return r
-        ? { projectID: r.projectID, code: r.code, client: r.client, expiresAt: r.expiresAt, status: status(r), attempted: r.attempted ?? false }
+        ? { projectID: r.projectID, code: r.code, client: r.client, expiresAt: r.expiresAt, status: status(r), attempt: attempt(r), browser: r.browser ?? null }
         : null;
+    },
+    bindClaimRequest: async (id: string, browser: string) => {
+      const r = all.get(id);
+      if (!r) return false;
+      r.browser ??= browser;
+      return r.browser === browser;
     },
     pollClaimRequest: async (id: string, hash: string) => {
       const r = all.get(id);
@@ -55,12 +65,15 @@ vi.mock("@opennextjs/cloudflare", () => {
     lockClaimRequest: async (id: string) => {
       const r = all.get(id);
       if (!r || r.lock || status(r) !== "waiting") return null;
-      r.attempted = true;
+      r.settledBefore = r.settledAt;
+      r.settledAt = Date.now() + 5 * 60_000;
       return (r.lock = crypto.randomUUID());
     },
     unlockClaimRequest: async (id: string, key: string) => {
       const r = all.get(id)!;
-      if (r.lock === key) r.lock = undefined;
+      if (r.lock !== key) return;
+      r.lock = undefined;
+      r.settledAt = r.settledBefore;
     },
     finishClaimRequest: async (id: string, result: string, key?: string) => {
       const r = all.get(id)!;
@@ -69,7 +82,7 @@ vi.mock("@opennextjs/cloudflare", () => {
           ? r.result !== "kept"
           : status(r) === "waiting" && (!r.lock || r.lock === key);
       if (allowed) {
-        r.result = result;
+        r.result = result === "cancelled" && attempt(r) === "open" ? "uncertain" : result;
         r.lock = undefined;
       }
       return { status: status(r), ended: allowed };
@@ -104,7 +117,9 @@ const BOB: Account = { email: "bob@example.com", workspace: "bob-space" };
 
 /** Where the database is: create-db's own, a workspace, or deleted. */
 let place: string;
-let transfer: "ok" | "refused" | "answer-lost" | "down";
+let transfer: "ok" | "refused" | "answer-lost" | "down" | "error" | "slow";
+/** Ends a `slow` transfer: it moves the database, and then answers. */
+let land: () => void;
 /** The person's own lookups fail this many times. */
 let lookupFailures: number;
 let transfers: number;
@@ -146,7 +161,16 @@ function fakeFetch(input: unknown, init: RequestInit = {}): Promise<Response> {
     const target = [ADA, BOB].find((a) => recipient === `token-of-${a.email}`)!;
     if (transfer === "down") return Promise.reject(new TypeError("fetch failed"));
     if (transfer === "refused") return json(409, { error: "limit reached in secret-detail" });
+    if (transfer === "error") return json(502, {});
     if (place !== "create-db") return json(404, { error: "not found" });
+    if (transfer === "slow") {
+      return new Promise((resolve) => {
+        land = () => {
+          place = target.workspace;
+          resolve(new Response(null, { status: 204 }));
+        };
+      });
+    }
     place = target.workspace;
     return transfer === "answer-lost"
       ? Promise.reject(new TypeError("fetch failed"))
@@ -159,7 +183,7 @@ function fakeFetch(input: unknown, init: RequestInit = {}): Promise<Response> {
     }
     const visible = user ? place === user.workspace : place === "create-db";
     return visible
-      ? json(200, { data: { id: PROJECT, name: "my-<db>", workspace: { id: `wksp_${place}` } } })
+      ? json(200, { data: { id: PROJECT, name: "my-<db>", createdAt: "2026-12-29T08:15:30.123Z", workspace: { id: `wksp_${place}` } } })
       : json(404, { error: "not found" });
   }
   if (url === `https://api.prisma.io/v1/projects/${PROJECT}/databases`) {
@@ -196,16 +220,21 @@ class Browser {
     return response;
   }
 
-  async visit(url: string) {
+  async visit(url: string, headers: Record<string, string> = {}) {
     const id = new URL(url).pathname.split("/").pop()!;
-    const response = await this.send((r) => show(r, { params: Promise.resolve({ id }) }), url);
+    const response = await this.send((r) => show(r, { params: Promise.resolve({ id }) }), url, { headers });
     return { response, html: await response.text() };
   }
 
   /** The hidden field of the page as this tab last showed it. */
   confirmation = "";
 
-  /** Presses a button. Keep is pressed on a page that was just loaded, unless told otherwise. */
+  /** Whether this browser has the access token of a sign-in. */
+  get holdsSession() {
+    return this.cookies.has("__Host-claim-approval");
+  }
+
+  /** Presses a button, on a page that was just loaded unless told otherwise. */
   async press(
     url: string,
     action: string,
@@ -213,7 +242,7 @@ class Browser {
     loadFirst = true
   ) {
     const id = new URL(url).pathname.split("/").pop()!;
-    if (action === "keep" && loadFirst) {
+    if (loadFirst) {
       const { html } = await this.visit(url);
       this.confirmation = /name="confirmation" value="([^"]+)"/.exec(html)?.[1] ?? "";
     }
@@ -329,7 +358,8 @@ describe("keeping the database", () => {
     const browser = new Browser();
     const first = await browser.visit(opened.approvalUrl);
     expect(first.html).toContain(opened.code);
-    expect(first.html).toContain("Claude Code");
+    expect(first.html).toContain(PROJECT);
+    expect(first.html).toContain("A tool that says it is Claude Code");
     expect(first.html).not.toContain('value="keep"');
 
     await browser.signIn(opened.approvalUrl, ADA);
@@ -340,7 +370,10 @@ describe("keeping the database", () => {
     const { html } = await browser.visit(opened.approvalUrl);
     expect(html).toContain("ada@example.com");
     expect(html).toContain("ada-space &lt;b&gt;");
-    expect(html).toContain("my-&lt;db&gt;");
+    expect(html).toContain(PROJECT);
+    expect(html).toContain("2026-12-29 08:15 UTC");
+    expect(html).not.toContain("my-");
+    expect(html).toContain("Whoever has the connection string");
     expect(html).toContain(DELETION_DATE.slice(0, 16).replace("T", " "));
     expect(html).toContain('value="keep"');
 
@@ -355,7 +388,7 @@ describe("keeping the database", () => {
     expect(done.html).toContain("https://console.prisma.io/ada-space/abc123/1");
     // Another browser with the link learns nothing about the account.
     const other = await new Browser().visit(opened.approvalUrl);
-    expect(other.html).not.toMatch(/ada|abc123/);
+    expect(other.html).not.toMatch(/ada|abc123|saved/);
   });
 
   it("moves it once for a double click and for a second tab", async () => {
@@ -383,6 +416,24 @@ describe("keeping the database", () => {
   });
 });
 
+describe("sign-in", () => {
+  it("is tagged as coming from an approval page, so sign-ups can be told apart", async () => {
+    const { body: opened } = await ask();
+    const started = await new Browser().press(opened.approvalUrl, "sign-in");
+    const { searchParams } = new URL(started.headers.get("location")!);
+    expect(Object.fromEntries(searchParams)).toEqual({
+      client_id: "client",
+      redirect_uri: `${ORIGIN}/api/auth/callback?approval=${opened.requestId}`,
+      response_type: "code",
+      scope: "workspace:admin",
+      state: expect.stringMatching(/^[a-f0-9]{32}$/),
+      utm_source: "create-db",
+      utm_medium: "cli",
+      utm_content: "approval",
+    });
+  });
+});
+
 describe("cancel", () => {
   it.each(["before", "after"])("changes nothing when pressed %s sign-in", async (when) => {
     const { body: opened } = await ask();
@@ -391,7 +442,7 @@ describe("cancel", () => {
     await browser.press(opened.approvalUrl, "cancel");
     expect(await status(opened)).toBe("cancelled");
     expect(transfers).toBe(0);
-    expect(browser.cookies.size).toBe(0);
+    expect(browser.holdsSession).toBe(false);
     expect((await browser.visit(opened.approvalUrl)).html).toContain("Nothing was changed");
   });
 
@@ -461,7 +512,7 @@ describe("retry", () => {
     expect(await status(opened)).toBe("waiting");
     requests.get(opened.requestId)!.lock = undefined;
     // Not even a cancel hides that the database moved.
-    await browser.press(opened.approvalUrl, "cancel");
+    await browser.press(opened.approvalUrl, "cancel", { origin: ORIGIN }, false);
     expect(await status(opened)).toBe("waiting");
     await browser.visit(opened.approvalUrl);
     expect(await status(opened)).toBe("kept");
@@ -505,6 +556,103 @@ describe("retry", () => {
     const reloaded = await browser.returnFromSignIn(address);
     expect(reloaded.headers.get("location")).toBe(opened.approvalUrl);
     expect((await browser.visit(opened.approvalUrl)).html).toContain("ada@example.com");
+  });
+});
+
+describe("a move without a clear answer", () => {
+  const MINUTE = 60_000;
+  /** Presses Keep, and leaves the answer open. */
+  async function unanswered(how: typeof transfer = "down") {
+    transfer = how;
+    const { body: opened } = await ask();
+    const browser = new Browser();
+    await browser.signIn(opened.approvalUrl, ADA);
+    await browser.press(opened.approvalUrl, "keep");
+    const request = requests.get(opened.requestId)!;
+    request.lock = undefined;
+    return { opened, browser, request };
+  }
+  const later = (minutes: number) =>
+    vi.useFakeTimers({ now: Date.now() + minutes * MINUTE, toFake: ["Date"] });
+
+  it("is not called cancelled while the database may still move", async () => {
+    const { opened, browser } = await unanswered();
+    await browser.press(opened.approvalUrl, "cancel");
+    expect(await status(opened)).toBe("uncertain");
+    const { html } = await browser.visit(opened.approvalUrl);
+    expect(html).toContain("can't tell yet".replace("'", "&#39;"));
+    expect(html).not.toContain("Nothing was changed");
+
+    // It did move. The page finds out, and then the agent can too.
+    place = "ada-space";
+    await browser.visit(opened.approvalUrl);
+    expect(await status(opened)).toBe("kept");
+  });
+
+  it("is cancelled once it can no longer move and the database is still here", async () => {
+    const { opened, browser } = await unanswered();
+    later(6);
+    await browser.press(opened.approvalUrl, "cancel");
+    expect(await status(opened)).toBe("cancelled");
+    expect(browser.holdsSession).toBe(false);
+  });
+
+  it("is called expired only after a fresh look at the database", async () => {
+    const { opened, request } = await unanswered();
+    request.expiresAt = Date.now() - 1;
+    expect(await status(opened)).toBe("uncertain");
+    later(6);
+    expect(await status(opened)).toBe("expired");
+    place = "somewhere";
+    expect(await status(opened)).toBe("uncertain");
+  });
+
+  it("finds the database in the account after the request has expired", async () => {
+    const { opened, browser, request } = await unanswered();
+    request.expiresAt = Date.now() - 1;
+    place = "ada-space";
+    await browser.visit(opened.approvalUrl);
+    expect(await status(opened)).toBe("kept");
+    expect(store.recordClaim).toHaveBeenCalledWith(PROJECT);
+  });
+
+  it("counts a server error as no answer, and a refusal as an answer", async () => {
+    const failed = await unanswered("error");
+    await failed.browser.press(failed.opened.approvalUrl, "cancel");
+    expect(await status(failed.opened)).toBe("uncertain");
+    const refused = await unanswered("refused");
+    await refused.browser.press(refused.opened.approvalUrl, "cancel");
+    expect(await status(refused.opened)).toBe("cancelled");
+  });
+
+  it("does not forget it after a later refusal", async () => {
+    const { opened, browser } = await unanswered();
+    transfer = "refused";
+    await browser.press(opened.approvalUrl, "keep");
+    await browser.press(opened.approvalUrl, "cancel");
+    expect(await status(opened)).toBe("uncertain");
+  });
+
+  it("reports an answer that comes after the page stopped waiting for it", async () => {
+    transfer = "slow";
+    const { body: opened } = await ask();
+    const browser = new Browser();
+    await browser.signIn(opened.approvalUrl, ADA);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const until = async (done: () => boolean) => {
+      while (!done()) await new Promise((resolve) => setImmediate(resolve));
+    };
+    const pressed = browser.press(opened.approvalUrl, "keep");
+    await until(() => transfers === 1);
+    vi.advanceTimersByTime(45_000);
+    expect((await pressed).headers.get("location")).toContain("notice=busy");
+    requests.get(opened.requestId)!.lock = undefined;
+    await browser.press(opened.approvalUrl, "cancel");
+    expect(await status(opened)).toBe("uncertain");
+    land();
+    await until(() => requests.get(opened.requestId)!.result === "kept");
+    expect(await status(opened)).toBe("kept");
+    expect(store.recordClaim).toHaveBeenCalledWith(PROJECT);
   });
 });
 
@@ -632,23 +780,116 @@ describe("who can decide", () => {
     await new Browser().signIn(opened.approvalUrl, ADA);
     const other = new Browser();
     const response = await other.press(opened.approvalUrl, "keep");
-    expect(response.headers.get("location")).toContain("notice=sign-in-again");
+    expect(response.status).toBe(403);
     expect(transfers).toBe(0);
+  });
+
+  it("belongs to the browser that opened it first, from start to end", async () => {
+    const { body: opened } = await ask();
+    const first = new Browser();
+    await first.visit(opened.approvalUrl);
+
+    const other = new Browser();
+    const page = await other.visit(opened.approvalUrl);
+    expect(page.response.status).toBe(403);
+    expect(page.html).toContain("belongs to another browser");
+    expect(page.html).not.toContain(opened.code);
+    expect(page.html).not.toContain("<form");
+    for (const action of ["sign-in", "keep", "cancel"]) {
+      expect((await other.press(opened.approvalUrl, action)).status).toBe(403);
+    }
+    // Not with a value of its own either.
+    other.cookies.set("__Host-claim-browser", "a".repeat(64));
+    expect((await other.press(opened.approvalUrl, "cancel")).status).toBe(403);
+    expect(await status(opened)).toBe("waiting");
+
+    await first.signIn(opened.approvalUrl, ADA);
+    await first.press(opened.approvalUrl, "keep");
+    expect(place).toBe("ada-space");
+    expect((await other.visit(opened.approvalUrl)).response.status).toBe(403);
+  });
+
+  it("goes to one of two browsers that open it at the same time", async () => {
+    const { body: opened } = await ask();
+    const pages = await Promise.all(
+      [new Browser(), new Browser()].map((browser) => browser.visit(opened.approvalUrl))
+    );
+    expect(pages.map(({ response }) => response.status).sort()).toEqual([200, 403]);
+  });
+
+  it("takes no form from a browser that never opened the page", async () => {
+    const { body: opened } = await ask();
+    const browser = new Browser();
+    const response = await browser.press(opened.approvalUrl, "cancel", { origin: ORIGIN }, false);
+    expect(response.status).toBe(403);
+    expect(requests.get(opened.requestId)!.browser).toBeUndefined();
+    expect(await status(opened)).toBe("waiting");
+  });
+
+  it("stores no value of the browser, and another hash for every request", async () => {
+    const { body: one } = await ask();
+    const { body: two } = await ask();
+    const browser = new Browser();
+    await browser.visit(one.approvalUrl);
+    await browser.visit(two.approvalUrl);
+    const value = browser.cookies.get("__Host-claim-browser")!;
+    const hashes = [one, two].map(({ requestId }) => requests.get(requestId)!.browser);
+    expect(new Set([value, ...hashes]).size).toBe(3);
+    // Both pages still work side by side.
+    expect((await browser.visit(one.approvalUrl)).response.status).toBe(200);
+  });
+
+  it.each([
+    { "sec-fetch-mode": "cors" },
+    { "sec-fetch-mode": "no-cors" },
+    { "sec-fetch-mode": "same-origin" },
+    { "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" },
+  ])("answers only a visit of the page: %o", async (headers) => {
+    const { body: opened } = await ask();
+    const browser = new Browser();
+    await browser.signIn(opened.approvalUrl, ADA);
+    const { html } = await browser.visit(opened.approvalUrl);
+    browser.confirmation = /name="confirmation" value="([^"]+)"/.exec(html)![1];
+
+    const page = await browser.visit(opened.approvalUrl, headers as Record<string, string>);
+    expect(page.response.status).toBe(403);
+    expect(page.html).toBe("Forbidden");
+    const response = await browser.press(
+      opened.approvalUrl,
+      "keep",
+      { origin: ORIGIN, "sec-fetch-site": "same-origin", ...headers } as Record<string, string>,
+      false
+    );
+    expect(response.status).toBe(403);
+    expect(transfers).toBe(0);
+  });
+
+  it("takes the form as browsers send it, and only from this site", async () => {
+    const { body: opened } = await ask();
+    const browser = new Browser();
+    await browser.signIn(opened.approvalUrl, ADA);
+    const visit = { origin: ORIGIN, "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+    for (const site of ["same-site", "cross-site", "none"]) {
+      const response = await browser.press(opened.approvalUrl, "keep", { ...visit, "sec-fetch-site": site });
+      expect(response.status).toBe(403);
+    }
+    await browser.press(opened.approvalUrl, "keep", { ...visit, "sec-fetch-site": "same-origin" });
+    expect(place).toBe("ada-space");
   });
 
   it("ignores a sign-in that another browser started, or with another state", async () => {
     const { body: opened } = await ask();
     let address = "";
-    const attacker = new Browser();
-    await attacker.signIn(opened.approvalUrl, BOB, (url) => {
+    const browser = new Browser();
+    await browser.signIn(opened.approvalUrl, BOB, (url) => {
       address = url.toString();
       url.searchParams.set("state", "0".repeat(32));
       return url;
     });
-    expect((await attacker.visit(opened.approvalUrl)).html).not.toContain("bob@");
-    const victim = new Browser();
-    const response = await victim.returnFromSignIn(address);
-    expect(response.headers.get("location")).toContain("notice=sign-in-again");
+    expect((await browser.visit(opened.approvalUrl)).html).not.toContain("bob@");
+    const other = new Browser();
+    expect((await other.returnFromSignIn(address)).status).toBe(403);
+    expect((await other.visit(opened.approvalUrl)).response.status).toBe(403);
   });
 
   it("does not take a sign-in for one request as a sign-in for another", async () => {
@@ -665,7 +906,8 @@ describe("who can decide", () => {
     const { body: opened } = await ask();
     const browser = new Browser();
     await browser.signIn(opened.approvalUrl, ADA);
-    const [name, value] = [...browser.cookies][0];
+    const name = "__Host-claim-approval";
+    const value = browser.cookies.get(name)!;
     browser.cookies.set(name, value.slice(0, -2) + (value.endsWith("AA") ? "BB" : "AA"));
     await browser.press(opened.approvalUrl, "keep");
     expect(transfers).toBe(0);
@@ -745,10 +987,41 @@ describe("secrets", () => {
 
   it("sends the cookie only over HTTPS and hides it from scripts", async () => {
     const { body: opened } = await ask();
-    const started = await new Browser().press(opened.approvalUrl, "sign-in");
-    const cookie = started.headers.get("set-cookie")!;
-    expect(cookie).toMatch(/^__Host-claim-approval=/);
-    expect(cookie).toMatch(/; HttpOnly; SameSite=Lax; Secure$/);
+    const browser = new Browser();
+    const { response } = await browser.visit(opened.approvalUrl);
+    const started = await browser.press(opened.approvalUrl, "sign-in");
+    const cookies = [response, started].map((r) => r.headers.get("set-cookie")!);
+    expect(cookies[0]).toMatch(/^__Host-claim-browser=/);
+    expect(cookies[1]).toMatch(/^__Host-claim-approval=/);
+    for (const cookie of cookies) {
+      expect(cookie).toMatch(/; Path=\/; .*HttpOnly; SameSite=Lax; Secure$/);
+    }
+  });
+
+  it.each([
+    ["deleted", "deleted"],
+    ["already_claimed", "claimed"],
+    ["gone", null],
+    ["expired", undefined],
+  ])("removes the sign-in from the browser when the request ended as %s", async (ended, outcome) => {
+    const { body: opened } = await ask();
+    const { body: another } = await ask();
+    const browser = new Browser();
+    await browser.signIn(opened.approvalUrl, ADA);
+    expect(browser.holdsSession).toBe(true);
+    if (outcome === undefined) {
+      requests.get(opened.requestId)!.expiresAt = Date.now() - 1;
+      requests.get(another.requestId)!.expiresAt = Date.now() - 1;
+    } else {
+      place = "elsewhere";
+      store.outcome = outcome;
+    }
+    // The page of another request leaves it alone.
+    await browser.visit(another.approvalUrl);
+    expect(browser.holdsSession).toBe(true);
+    await browser.visit(opened.approvalUrl);
+    expect(await status(opened)).toBe(ended);
+    expect(browser.holdsSession).toBe(false);
   });
 
   it("allows no script and no frame on the page", async () => {
@@ -759,6 +1032,7 @@ describe("secrets", () => {
     expect(policy).toContain("frame-ancestors 'none'");
     expect(policy).not.toContain("script-src");
     expect(html).not.toContain("<script");
+    expect(response.headers.get("cross-origin-opener-policy")).toBe("same-origin");
   });
 });
 

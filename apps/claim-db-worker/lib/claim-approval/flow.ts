@@ -16,6 +16,7 @@ import { getBaseUrl } from "@/lib/response-utils";
 import { checkStatusLimit } from "@/lib/server/status-limit";
 import { getClientIP } from "@/lib/server/ratelimit";
 import { readAccount } from "./account";
+import { browserCookie, browserHash, readBrowser } from "./browser";
 import type { ApprovalResult } from "./names";
 import {
   type ApprovalPage,
@@ -25,12 +26,20 @@ import {
   renderApprovalPage,
 } from "./page";
 import {
+  type ClaimRequestStatus,
   type ClaimRequestView,
   agentClaimEnabled,
   claimRequests,
   isRequestId,
+  newSecret,
+  settledStatus,
 } from "./requests";
-import { readSession, sealSession, sessionCookie } from "./session";
+import {
+  type ApprovalSession,
+  readSession,
+  sealSession,
+  sessionCookie,
+} from "./session";
 
 const CLIENT_NAMES: Record<string, string> = {
   "claude-code": "Claude Code",
@@ -46,8 +55,17 @@ const notFound = () =>
   renderApprovalPage({
     status: 404,
     title: "This page is no longer here",
-    text: "Ask your agent to try again. Nothing was changed.",
+    text: "Ask your agent to try again.",
   });
+
+const otherBrowser = () =>
+  renderApprovalPage({
+    status: 403,
+    title: "This request belongs to another browser",
+    text: "It works only in the browser that opened it first, with cookies allowed. Go on there, or ask your agent to run the command again.",
+  });
+
+const forbidden = () => new Response("Forbidden", { status: 403 });
 
 const unavailable = () =>
   renderApprovalPage({
@@ -88,7 +106,22 @@ function callbackUrl(request: NextRequest, id: string): string {
  * so a request without one is refused too.
  */
 function isSameOrigin(request: NextRequest): boolean {
-  return request.headers.get("origin") === getBaseUrl(request);
+  const site = request.headers.get("sec-fetch-site");
+  return (
+    request.headers.get("origin") === getBaseUrl(request) &&
+    (!site || site === "same-origin")
+  );
+}
+
+/**
+ * The page is for a person who looks at it in a tab of their own: a link or a
+ * form, never a script's request or a frame. A browser too old to say which it
+ * is sends neither header.
+ */
+function isPageVisit(request: NextRequest): boolean {
+  const mode = request.headers.get("sec-fetch-mode");
+  const dest = request.headers.get("sec-fetch-dest");
+  return (!mode || mode === "navigate") && (!dest || dest === "document");
 }
 
 function track(view: ClaimRequestView) {
@@ -105,12 +138,16 @@ function track(view: ClaimRequestView) {
     });
 }
 
-type Loaded = { id: string; view: ClaimRequestView };
+type Loaded = { id: string; view: ClaimRequestView; cookies: string[] };
 
-/** The request behind the page, or the answer to give without one. */
+/**
+ * The request behind the page, or the answer to give without one. Only for the
+ * browser the request belongs to. With `first`, a browser can become that one.
+ */
 async function load(
   request: NextRequest,
-  id: string | null
+  id: string | null,
+  { first = false } = {}
 ): Promise<Loaded | Response> {
   if (!agentClaimEnabled() || !isRequestId(id)) {
     return notFound();
@@ -124,25 +161,38 @@ async function load(
   }
   try {
     const view = await claimRequests().readClaimRequest(id);
-    return view ? { id, view } : notFound();
+    if (!view) return notFound();
+    const known = readBrowser(request);
+    const browser = known ?? (first ? newSecret() : undefined);
+    if (!browser) return otherBrowser();
+    const hash = await browserHash(id, browser);
+    const mine = view.browser
+      ? view.browser === hash
+      : first && (await claimRequests().bindClaimRequest(id, hash));
+    return mine
+      ? { id, view, cookies: [browserCookie(request, browser)] }
+      : otherBrowser();
   } catch {
     console.error("Failed to read a claim request");
     return unavailable();
   }
 }
 
-/** Ends the request, and counts it when this call is the one that ended it. */
+/**
+ * Ends the request, and counts it when this call is the one that ended it.
+ * Answers how it ended, or undefined when another call was first.
+ */
 async function finish(
   { id, view }: Loaded,
   result: ApprovalResult,
   key?: string
-): Promise<boolean> {
+): Promise<ClaimRequestStatus | undefined> {
   const finished = await claimRequests().finishClaimRequest(id, result, key);
-  if (!finished?.ended) return false;
+  if (!finished?.ended) return undefined;
   track(view)("create_db:claim_approval_finished", {
-    "approval-result": result,
+    "approval-result": finished.status,
   });
-  return true;
+  return finished.status;
 }
 
 /** How a database that create-db no longer has left it. Never by whom. */
@@ -152,12 +202,21 @@ async function goneResult(projectID: string): Promise<ApprovalResult> {
   return outcome === "deleted" ? "deleted" : "gone";
 }
 
-/** The CLI names a database after the time it was created, which reads better as one. */
-function databaseFact(name: string | undefined, projectID: string): Fact {
-  const created = parseDeletionDate(name);
-  return created === undefined
-    ? { label: "Database", value: name ?? projectID }
-    : { label: "Database created", value: formatUtcMinute(created) };
+/** The code and the database, both as the terminal shows them. */
+function requestFacts(view: ClaimRequestView): Fact[] {
+  return [
+    { label: "Code in your terminal", value: view.code },
+    { label: "Database", value: view.projectID },
+  ];
+}
+
+/** When Prisma created the database, by its own record. */
+function creationFact(project: unknown): Fact[] {
+  const { data } = (project ?? {}) as { data?: { createdAt?: unknown } };
+  const time = parseDeletionDate(data?.createdAt);
+  return time === undefined
+    ? []
+    : [{ label: "Created", value: formatUtcMinute(time) }];
 }
 
 async function deletionFact(projectID: string): Promise<Fact[]> {
@@ -174,6 +233,9 @@ export async function showApproval(
   request: NextRequest,
   requestId: string
 ): Promise<Response> {
+  if (request.method !== "GET" || !isPageVisit(request)) {
+    return forbidden();
+  }
   try {
     return await approvalPage(request, requestId);
   } catch {
@@ -187,34 +249,40 @@ async function approvalPage(
   request: NextRequest,
   requestId: string
 ): Promise<Response> {
-  const loaded = await load(request, requestId);
+  const loaded = await load(request, requestId, { first: true });
   if (loaded instanceof Response) return loaded;
-  const { id, view } = loaded;
+  const { id, view, cookies } = loaded;
   const notice = parseNotice(request.nextUrl.searchParams.get("notice"));
+  const session = await readSession(request, id);
 
   if (view.status !== "waiting") {
-    return renderApprovalPage(await resultPage(request, loaded));
+    // An attempt whose answer was lost may have moved the database after all.
+    if (
+      session?.step === "signed-in" &&
+      view.attempt !== "none" &&
+      (view.status === "expired" || view.status === "uncertain")
+    ) {
+      const owned = await findMovedProject(view.projectID, session.accessToken);
+      if (owned) return databaseKept(request, loaded, owned);
+    }
+    return endedPage(request, loaded, await settledStatus(view));
   }
-
-  const client = CLIENT_NAMES[view.client] ?? "An agent";
-  const code: Fact = { label: "Code in your terminal", value: view.code };
-  const session = await readSession(request, id);
 
   // This browser kept the database, but ending the request failed.
   if (session?.step === "kept") {
     await finish(loaded, "kept").catch(() => {});
-    return renderApprovalPage(
-      await resultPage(request, { id, view: { ...view, status: "kept" } })
-    );
+    return endedPage(request, loaded, "kept");
   }
 
   if (session?.step !== "signed-in") {
     track(view)("create_db:claim_approval_viewed");
+    const name = CLIENT_NAMES[view.client];
     return renderApprovalPage({
       title: "Keep this database?",
-      text: `${client} asks you to keep a temporary database in your Prisma account. It's free, and you need no card. Go on only if you asked for this and the code is the one in your terminal.`,
+      text: `${name ? `A tool that says it is ${name}` : "A tool"} asks you to keep a temporary database in your Prisma account. It's free, and you need no card. Go on only if you asked for this, and the code and the database are the ones in your terminal.`,
       notice,
-      facts: [code, ...(await deletionFact(view.projectID))],
+      cookies,
+      facts: [...requestFacts(view), ...(await deletionFact(view.projectID))],
       actions: [
         { action: "sign-in", label: "Sign in to go on", primary: true },
         { action: "cancel", label: "Don't keep it" },
@@ -222,15 +290,12 @@ async function approvalPage(
     });
   }
 
-  let name: string | undefined;
+  let project: unknown;
   try {
-    const project = (await validateProject(view.projectID)) as {
-      data?: { name?: unknown };
-    };
-    if (typeof project?.data?.name === "string") name = project.data.name;
+    project = await validateProject(view.projectID);
   } catch (error) {
     if (!isProjectGone(error)) return unavailable();
-    if (view.attempted) {
+    if (view.attempt !== "none") {
       // Keep was pressed, and the answer to it was lost.
       const owned = await findProjectInAccount(
         view.projectID,
@@ -241,21 +306,20 @@ async function approvalPage(
     // Claimed with the ordinary link in the meantime, or deleted.
     const result = await goneResult(view.projectID);
     await finish(loaded, result);
-    return renderApprovalPage(
-      await resultPage(request, { id, view: { ...view, status: result } })
-    );
+    return endedPage(request, loaded, result);
   }
 
   return renderApprovalPage({
     title: "Keep this database?",
-    text: "It moves to this workspace and is no longer temporary. Your agent learns that you kept it, and nothing about your account.",
+    text: "It moves to this workspace and is no longer temporary. Your agent learns that you kept it, and nothing about your account. Whoever has the connection string, your agent included, can still use the database.",
     notice,
+    cookies,
     facts: [
       { label: "Account", value: session.email },
       { label: "Workspace", value: session.workspaceName },
-      databaseFact(name, view.projectID),
+      ...requestFacts(view),
+      ...creationFact(project),
       ...(await deletionFact(view.projectID)),
-      code,
     ],
     confirmation: session.confirmation,
     actions: [
@@ -266,19 +330,49 @@ async function approvalPage(
   });
 }
 
-async function resultPage(
+/** Where the database is now, when it left create-db for this person's account. */
+async function findMovedProject(projectID: string, accessToken: string) {
+  try {
+    await validateProject(projectID);
+    return null;
+  } catch (error) {
+    if (!isProjectGone(error)) throw error;
+    return findProjectInAccount(projectID, accessToken);
+  }
+}
+
+/**
+ * The page of a request that has ended. The access token has no more use
+ * then, so its cookie is removed, unless the database may still move and a
+ * reload has to look for it.
+ */
+async function endedPage(
   request: NextRequest,
-  { id, view }: Loaded
-): Promise<ApprovalPage> {
-  switch (view.status) {
+  { id, view, cookies }: Loaded,
+  status: ClaimRequestStatus
+): Promise<Response> {
+  const session = await readSession(request, id);
+  const settled = status !== "uncertain" || view.attempt !== "open";
+  const remove = session && session.step !== "kept" && settled;
+  return renderApprovalPage({
+    ...resultPage(view.projectID, status, session),
+    cookies: remove ? [...cookies, sessionCookie(request, null)] : cookies,
+  });
+}
+
+function resultPage(
+  projectID: string,
+  status: ClaimRequestStatus,
+  session: ApprovalSession | undefined
+): ApprovalPage {
+  switch (status) {
     case "kept": {
       // The ids are in the browser that approved, and nowhere else.
-      const session = await readSession(request, id);
       const ids =
         session?.step === "kept"
           ? [
               session.workspaceId,
-              view.projectID.replace(/^proj_/, ""),
+              projectID.replace(/^proj_/, ""),
               session.databaseId,
             ]
           : [];
@@ -303,6 +397,12 @@ async function resultPage(
       return {
         title: "This request has expired",
         text: "Nothing was changed. Ask your agent to try again, or open the database's claim link.",
+      };
+    case "uncertain":
+      return {
+        title: "We can't tell yet if it was saved",
+        text: "The answer to your last try was lost. Reload this page in a few minutes, or look in your Console. If the database isn't there, it wasn't saved, and its claim link still works until it is deleted.",
+        link: { href: CONSOLE_URL, label: "Open Console" },
       };
     case "deleted":
       return {
@@ -330,8 +430,8 @@ export async function answerApproval(
   request: NextRequest,
   requestId: string
 ): Promise<Response> {
-  if (!isSameOrigin(request)) {
-    return new Response("Forbidden", { status: 403 });
+  if (!isSameOrigin(request) || !isPageVisit(request)) {
+    return forbidden();
   }
   const loaded = await load(request, requestId);
   if (loaded instanceof Response) return loaded;
@@ -346,7 +446,8 @@ export async function answerApproval(
       case "cancel":
         return await cancel(request, loaded);
       case "keep":
-        return await finishEvenIfClosed(
+        // The move goes on when the person closes the tab.
+        return await alsoAfterResponse(
           keep(request, loaded, form.get("confirmation"))
         );
       default:
@@ -364,19 +465,16 @@ async function startSignIn(
   { id, view }: Loaded
 ): Promise<Response> {
   const state = crypto.randomUUID().replaceAll("-", "");
-  const url = new URL(
-    buildAuthUrl(getEnv().CLIENT_ID, callbackUrl(request, id), {
-      utm_source: "create-db",
-      utm_medium: "cli",
-      utm_content: "approval",
-    })
-  );
-  url.searchParams.set("state", state);
+  const url = buildAuthUrl(getEnv().CLIENT_ID, callbackUrl(request, id), state, {
+    utm_source: "create-db",
+    utm_medium: "cli",
+    utm_content: "approval",
+  });
   track(view)("create_db:claim_sign_in_started");
   return new Response(null, {
     status: 303,
     headers: {
-      Location: url.toString(),
+      Location: url,
       "Cache-Control": "no-store",
       "Set-Cookie": sessionCookie(
         request,
@@ -388,7 +486,7 @@ async function startSignIn(
 
 async function cancel(request: NextRequest, loaded: Loaded): Promise<Response> {
   const { id, view } = loaded;
-  if (view.attempted) {
+  if (view.attempt !== "none") {
     // An earlier Keep may have worked after all. The page then finds out.
     try {
       await validateProject(view.projectID);
@@ -397,13 +495,20 @@ async function cancel(request: NextRequest, loaded: Loaded): Promise<Response> {
       throw error;
     }
   }
-  return (await finish(loaded, "cancelled"))
-    ? backToPage(request, id, { cookie: sessionCookie(request, null) })
-    : backToPage(request, id, { notice: "busy" });
+  // Not a plain no while that Keep can still move the database.
+  const result = view.attempt === "open" ? "uncertain" : "cancelled";
+  switch (await finish(loaded, result)) {
+    case "cancelled":
+      return backToPage(request, id, { cookie: sessionCookie(request, null) });
+    case "uncertain":
+      return backToPage(request, id);
+    default:
+      return backToPage(request, id, { notice: "busy" });
+  }
 }
 
-/** The move goes on when the person closes the tab. */
-function finishEvenIfClosed(work: Promise<Response>): Promise<Response> {
+/** Lets work go on after the response was sent, or was no longer wanted. */
+function alsoAfterResponse<T>(work: Promise<T>): Promise<T> {
   try {
     getCloudflareContext().ctx.waitUntil(work.catch(() => {}));
   } catch {
@@ -415,24 +520,34 @@ function finishEvenIfClosed(work: Promise<Response>): Promise<Response> {
 /** Below the create-db worker's `LOCK_MS`, so an attempt ends before its lock. */
 const TRANSFER_TIMEOUT_MS = 45 * 1000;
 
-/** `unknown`: the answer was lost, and the database may have moved. */
+/** `unknown`: there was no clear answer, and the database may have moved. */
+type TransferResult = "moved" | "refused" | "unknown";
+
 async function transfer(
   projectID: string,
   accessToken: string
-): Promise<"moved" | "refused" | "unknown"> {
+): Promise<TransferResult> {
+  try {
+    const { success, status = 500 } = await transferProject(
+      projectID,
+      accessToken
+    );
+    if (success) return "moved";
+    // A timeout or a server error doesn't say how far the move got.
+    return status < 500 && status !== 408 ? "refused" : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** The result, or `unknown` when it takes too long. */
+async function inTime(result: Promise<TransferResult>): Promise<TransferResult> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<"unknown">((resolve) => {
     timer = setTimeout(() => resolve("unknown"), TRANSFER_TIMEOUT_MS);
   });
   try {
-    return await Promise.race([
-      transferProject(projectID, accessToken).then(({ success }) =>
-        success ? ("moved" as const) : ("refused" as const)
-      ),
-      timeout,
-    ]);
-  } catch {
-    return "unknown";
+    return await Promise.race([result, timeout]);
   } finally {
     clearTimeout(timer);
   }
@@ -465,7 +580,22 @@ async function keep(
     return backToPage(request, id, { notice: "busy" });
   }
 
-  const result = await transfer(projectID, session.accessToken);
+  const moving = transfer(projectID, session.accessToken);
+  const result = await inTime(moving);
+  if (result === "unknown") {
+    // The answer may still come, and it is the truth whatever was said by then.
+    void alsoAfterResponse(
+      moving.then(async (late) => {
+        if (late !== "moved" || !(await finish(loaded, "kept"))) return;
+        await databaseKept(
+          request,
+          loaded,
+          { workspaceId: session.workspaceId, databaseId: "" },
+          true
+        );
+      })
+    ).catch(() => console.error("Failed to record a late transfer"));
+  }
   if (result === "moved") {
     recordClaim(projectID);
     await finish(loaded, "kept").catch(() =>
@@ -584,8 +714,7 @@ async function signInCompleted(request: NextRequest): Promise<Response> {
   });
 
   if (oauthError === "access_denied") {
-    await finish(loaded, "cancelled");
-    return backToPage(request, id, { cookie: sessionCookie(request, null) });
+    return cancel(request, loaded);
   }
   if (!code) {
     return backToPage(request, id, { notice: "sign-in-failed" });

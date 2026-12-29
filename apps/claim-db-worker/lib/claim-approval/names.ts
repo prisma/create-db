@@ -5,7 +5,8 @@
 
 /**
  * How a request ended. The create-db worker's `CLAIM_RESULTS` is the same
- * list; `gone` is a database that was claimed or deleted without a record.
+ * list; `gone` is a database that was claimed or deleted without a record, and
+ * `uncertain` one that may still move after an attempt without an answer.
  */
 export const APPROVAL_RESULTS = [
   "kept",
@@ -13,6 +14,7 @@ export const APPROVAL_RESULTS = [
   "already_claimed",
   "deleted",
   "gone",
+  "uncertain",
 ] as const;
 export type ApprovalResult = (typeof APPROVAL_RESULTS)[number];
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { env, createExecutionContext, runInDurableObject, runDurableObjectAlarm } from 'cloudflare:test';
 import CreateDbWorker from '../src/index';
-import { type ClaimRequest, LOCK_MS, RETENTION_MS } from '../src/claim-request';
+import { type ClaimRequest, LOCK_MS, RETENTION_MS, SETTLE_MS } from '../src/claim-request';
 
 const MINUTE_MS = 60 * 1000;
 const namespace = (env as unknown as { CLAIM_REQUEST: DurableObjectNamespace<ClaimRequest> }).CLAIM_REQUEST;
@@ -95,11 +95,46 @@ describe('claim requests', () => {
 		expect(await worker().lockClaimRequest(id)).toBeNull();
 	});
 
-	it('remembers that someone approved', async () => {
+	it('remembers an attempt without an answer, and for how long it may still move the database', async () => {
 		const id = await opened();
-		expect((await worker().readClaimRequest(id))?.attempted).toBe(false);
+		const attempt = async () => (await worker().readClaimRequest(id))?.attempt;
+		expect(await attempt()).toBe('none');
+		await worker().lockClaimRequest(id);
+		expect(await attempt()).toBe('open');
+		moveClock(SETTLE_MS + 1);
+		expect(await attempt()).toBe('past');
+	});
+
+	it('forgets an attempt that surely moved nothing, but not the one before it', async () => {
+		const id = await opened();
+		const attempt = async () => (await worker().readClaimRequest(id))?.attempt;
 		await worker().unlockClaimRequest(id, (await worker().lockClaimRequest(id))!);
-		expect((await worker().readClaimRequest(id))?.attempted).toBe(true);
+		expect(await attempt()).toBe('none');
+		await worker().lockClaimRequest(id);
+		moveClock(LOCK_MS + 1);
+		await worker().unlockClaimRequest(id, (await worker().lockClaimRequest(id))!);
+		expect(await attempt()).toBe('open');
+	});
+
+	it('does not call a request cancelled while the database may still move', async () => {
+		const [open, past] = [await opened(), await opened()];
+		await worker().lockClaimRequest(open);
+		await worker().lockClaimRequest(past);
+		const now = Date.now();
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(now + LOCK_MS + 1);
+		expect(await worker().finishClaimRequest(open, 'cancelled')).toEqual({ status: 'uncertain', ended: true });
+		clock.mockReturnValue(now + SETTLE_MS + 1);
+		expect(await worker().finishClaimRequest(past, 'cancelled')).toEqual({ status: 'cancelled', ended: true });
+	});
+
+	it('belongs to the first browser that opens it', async () => {
+		const id = await opened();
+		expect((await worker().readClaimRequest(id))?.browser).toBeNull();
+		const answers = await Promise.all(['one', 'two'].map((browser) => worker().bindClaimRequest(id, browser)));
+		expect(answers.filter(Boolean)).toHaveLength(1);
+		const { browser } = (await worker().readClaimRequest(id))!;
+		expect(await worker().bindClaimRequest(id, browser!)).toBe(true);
+		expect(await worker().bindClaimRequest(newId(), 'one')).toBe(false);
 	});
 
 	it('can be tried again after an attempt that moved nothing, or that never came back', async () => {

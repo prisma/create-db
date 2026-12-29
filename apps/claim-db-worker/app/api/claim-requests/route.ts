@@ -6,8 +6,8 @@ import {
   agentClaimEnabled,
   claimRequests,
   newMatchingCode,
-  newPollToken,
   newRequestId,
+  newSecret,
   sha256Hex,
 } from "@/lib/claim-approval/requests";
 import { parseApprovalClient } from "@/lib/claim-approval/names";
@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
   }
 
   const id = newRequestId();
-  const pollToken = newPollToken();
+  const pollToken = newSecret();
   const code = newMatchingCode();
   const client = parseApprovalClient(body?.client);
   // Never longer than the database lives.
