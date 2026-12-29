@@ -578,6 +578,14 @@ describe("readinessWarning", () => {
     });
   });
 
+  it("says that the direct connection string works while the pooled one is not ready yet", () => {
+    expect(readinessWarning(wait(target("ready"), target("pending", "timeout")), hosts)).toEqual({
+      code: "pooled_not_ready",
+      message:
+        "The pooled connection string does not accept connections yet; the direct one does. It usually needs up to 20 more seconds: retry it, or use the direct connection string until then. Do not create another database.",
+    });
+  });
+
   it("names the host and the error code when the machine cannot reach the database", () => {
     expect(
       readinessWarning(wait(target("unreachable", "ECONNREFUSED"), target("unreachable")), hosts)
@@ -647,6 +655,7 @@ describe("readinessWarning", () => {
     for (const result of [
       wait(target("timeout"), target("timeout")),
       wait(target("unreachable", "ECONNREFUSED")),
+      wait(target("ready"), target("pending")),
       wait(target("ready"), target("timeout")),
       wait(target("ready"), target("unreachable", "ENOTFOUND")),
       wait(target("interrupted"), target("interrupted")),

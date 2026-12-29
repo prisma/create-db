@@ -331,9 +331,17 @@ export function probeConnection(
 
 /**
  * How one connection string did in the wait. "interrupted": the caller
- * stopped the wait before this connection string had answered.
+ * stopped the wait before this connection string had answered. "pending":
+ * only for the pooled one, which had not answered yet when the wait ended
+ * because the direct one had.
  */
-export type WaitOutcome = "ready" | "timeout" | "unreachable" | "unsupported" | "interrupted";
+export type WaitOutcome =
+  | "ready"
+  | "pending"
+  | "timeout"
+  | "unreachable"
+  | "unsupported"
+  | "interrupted";
 
 export interface WaitTargetResult {
   outcome: WaitOutcome;
@@ -390,6 +398,13 @@ export const DEFAULT_WAIT_CAP_MS = 30_000;
  * hours on a database that never answers.
  */
 export const MAX_WAIT_CAP_MS = 300_000;
+/**
+ * How long the pooled connection may still take once the direct one has
+ * answered. In 19 creates on 2026-12-29 the pooled one answered within 1 s of
+ * the direct one in 14 and about 14 to 16 s after it in the other 5, so a
+ * longer wait would only slow the command down.
+ */
+export const POOLED_GRACE_MS = 1_000;
 /** One attempt: a new database can hold a connection open for seconds before it answers. */
 const ATTEMPT_TIMEOUT_MS = 5_000;
 const FIRST_RETRY_DELAY_MS = 250;
@@ -467,9 +482,11 @@ async function waitForOne(
 /**
  * Wait until a new database accepts a connection and answers a query, on each
  * connection string create-db returns. Both are tried at the same time under
- * one limit. It never throws: when the limit is reached, the database cannot
- * be reached from this machine, or `signal` stops the wait, the result says
- * so and the caller returns what it has.
+ * one limit. Once the direct one has answered, the pooled one gets
+ * {@link POOLED_GRACE_MS} more and is then reported as "pending". It never
+ * throws: when the limit is reached, the database cannot be reached from this
+ * machine, or `signal` stops the wait, the result says so and the caller
+ * returns what it has.
  */
 export async function waitUntilReady(
   connectionString: string,
@@ -487,20 +504,43 @@ export async function waitUntilReady(
   };
   const capMs = Math.min(options.capMs ?? DEFAULT_WAIT_CAP_MS, MAX_WAIT_CAP_MS);
   const { signal } = options;
+  // Ends the attempts on the pooled connection string alone.
+  const stopPooled = new AbortController();
   let onAbort: (() => void) | undefined;
   const stopped = signal
     ? new Promise<void>((resolve) => {
-        onAbort = () => resolve();
-        if (signal.aborted) resolve();
+        onAbort = () => {
+          stopPooled.abort();
+          resolve();
+        };
+        if (signal.aborted) onAbort();
         else signal.addEventListener("abort", onAbort, { once: true });
       })
     : undefined;
   const each = { ...resolved, signal, stopped };
   const startedAt = now();
-  const [direct, pooled] = await Promise.all([
-    waitForOne(connectionString, startedAt, capMs, each),
-    pooledConnectionString ? waitForOne(pooledConnectionString, startedAt, capMs, each) : undefined,
-  ]);
+  const directWait = waitForOne(connectionString, startedAt, capMs, each);
+  const pooledWait = pooledConnectionString
+    ? waitForOne(pooledConnectionString, startedAt, capMs, {
+        ...resolved,
+        signal: stopPooled.signal,
+        stopped: new Promise<void>((resolve) => {
+          if (stopPooled.signal.aborted) resolve();
+          else stopPooled.signal.addEventListener("abort", () => resolve(), { once: true });
+        }),
+      })
+    : undefined;
+  const direct = await directWait;
+  let gaveUp = false;
+  if (pooledWait && direct.outcome === "ready") {
+    const grace = new AbortController();
+    await Promise.race([pooledWait, pause(POOLED_GRACE_MS, grace.signal)]);
+    grace.abort();
+    gaveUp = !stopPooled.signal.aborted;
+    stopPooled.abort();
+  }
+  const pooled = await pooledWait;
+  if (gaveUp && pooled?.outcome === "interrupted") pooled.outcome = "pending";
   // A signal that outlives this wait must not keep a listener for it.
   if (onAbort) signal?.removeEventListener("abort", onAbort);
   return {

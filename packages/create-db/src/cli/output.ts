@@ -316,10 +316,11 @@ export function formatFinalStep(result: DatabaseResult) {
  * - `agentGuidance`: optional skills and app deployment guidance.
  * - `userMessage`: a sentence to show the user as is.
  * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
- *   With a `pooledConnectionString`, it also says which string is for what.
+ *   With a `pooledConnectionString`, it also says which string is for what,
+ *   and to retry the pooled one when only that is not ready yet.
  * - `finalStep`: what to do at the end of the task: show the claim URL again,
  *   or ask whether to keep the database.
- * - `warnings`: only when the database did not answer within the wait, or
+ * - `warnings`: only when a connection string did not answer within the wait, or
  *   `--copy` or `--open` failed; the database exists.
  * @param result - The successful database creation result
  * @param warnings - What failed after the database was created
@@ -337,7 +338,7 @@ export function formatJsonResult(
     ...(warnings.length > 0 ? { warnings } : {}),
     agentGuidance,
     userMessage: formatUserMessage(result, ttlMs),
-    nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. ${result.pooledConnectionString ? "Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. " : ""}Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
+    nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. ${result.pooledConnectionString ? "Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. " : ""}${result.ready && result.pooledReady === false ? "pooledConnectionString does not accept connections yet: retry it for up to 30 seconds before you treat that as an error, or use connectionString until then. " : ""}Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
     finalStep: formatFinalStep(result),
   };
 }
@@ -539,6 +540,33 @@ export function writeEnvFile(
       success: false,
       error: err instanceof Error ? err.message : String(err),
     };
+  }
+}
+
+/**
+ * Why `writeEnvFile` would fail for this path, checked before the database is
+ * created: a command that fails afterwards has already used up a create, and
+ * running it again makes a second database. It changes nothing on disk. A path
+ * that passes can still fail later, for example on a full disk.
+ * @param envPath - The path given with `--env`
+ * @returns The reason, or undefined when the path looks writable
+ */
+export function envPathProblem(envPath: string): string | undefined {
+  try {
+    if (fs.existsSync(envPath)) {
+      if (fs.statSync(envPath).isDirectory()) return "it is a folder, not a file";
+      fs.accessSync(envPath, fs.constants.R_OK | fs.constants.W_OK);
+      return undefined;
+    }
+    // Not path.resolve(): it drops "link/.." from the path, where the file
+    // system follows the link first.
+    const folder = path.dirname(envPath);
+    if (!fs.existsSync(folder)) return "its folder does not exist";
+    if (!fs.statSync(folder).isDirectory()) return "its folder is a file";
+    fs.accessSync(folder, fs.constants.W_OK | fs.constants.X_OK);
+    return undefined;
+  } catch {
+    return "this user has no permission to write it";
   }
 }
 
