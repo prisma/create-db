@@ -41,6 +41,11 @@ export function getClaimWorkerUrl() {
   return CLAIM_DB_WORKER_URL;
 }
 
+/** The create worker's base URL, for `claim` with `--email` or `--code`. */
+export function getCreateWorkerUrl() {
+  return CREATE_DB_WORKER_URL;
+}
+
 /**
  * Send an analytics event to the create-db worker.
  * @param eventName - Name of the event to track
@@ -148,7 +153,7 @@ export function createDatabase(
   createdEventProperties?: Record<string, unknown>,
   options: Pick<
     CreateDatabaseOptions,
-    "wait" | "signal" | "onWaitStart" | "onWaitEnd" | "idempotencyKeys"
+    "wait" | "signal" | "onWaitStart" | "onWaitEnd" | "onAgentOffer" | "idempotencyKeys"
   > = {}
 ) {
   const waitCapMs = waitCapFromEnv();

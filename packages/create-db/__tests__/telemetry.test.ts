@@ -108,6 +108,7 @@ describe("create_db:database_created", () => {
       "project-id": "proj_1",
       "claim-message-variant": "final",
       "agent-question-variant": agentQuestionVariant("proj_1"),
+      "agent-signup-variant": "off",
       agent: "none",
       "cli-version": PACKAGE_VERSION,
       platform: process.platform,

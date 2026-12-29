@@ -7,6 +7,7 @@ import path from "path";
 import {
   writeEnvFile,
   ENV_FILE_COMMENT,
+  envFileCommentWithOffer,
   formatUserMessage,
   withOutputMode,
   formatDeletionDate,
@@ -566,6 +567,77 @@ describe("writeEnvFile", () => {
       );
     });
   });
+
+  describe("for a database that the user can keep by email", () => {
+    const EXPIRES_AT = "2026-10-30T12:48:58Z";
+    const WITH_OFFER = envFileCommentWithOffer(".env");
+    const OTHER_FILE = envFileCommentWithOffer("a$&b.env");
+    const write = (comment?: string) =>
+      writeEnvFile(
+        envFilePath,
+        "postgresql://new",
+        "https://claim",
+        EXPIRES_AT,
+        undefined,
+        comment
+      );
+    const written = (comment: string, eol = "\n") =>
+      [
+        comment,
+        'DATABASE_URL="postgresql://new"',
+        'CLAIM_URL="https://claim"',
+        `DATABASE_EXPIRES_AT="${EXPIRES_AT}"`,
+        "",
+      ].join(eol);
+    const read = () => fs.readFileSync(envFilePath, "utf8");
+
+    it("says in a new file that the date can change", () => {
+      expect(write(WITH_OFFER)).toMatchObject({ success: true, replaced: [] });
+      expect(read()).toBe(written(WITH_OFFER));
+      expect(WITH_OFFER).toBe(
+        `${ENV_FILE_COMMENT} The date can change. To check it, run: npx create-db@latest status`
+      );
+    });
+
+    it.each([
+      ["\n", ENV_FILE_COMMENT, WITH_OFFER],
+      ["\r\n", ENV_FILE_COMMENT, WITH_OFFER],
+      ["\n", WITH_OFFER, ENV_FILE_COMMENT],
+      ["\r\n", WITH_OFFER, ENV_FILE_COMMENT],
+      ["\n", WITH_OFFER, WITH_OFFER],
+      ["\n", WITH_OFFER, OTHER_FILE],
+      ["\r\n", OTHER_FILE, ENV_FILE_COMMENT],
+    ])("has one comment, the one of this database (%j)", (eol, before, now) => {
+      fs.writeFileSync(
+        envFilePath,
+        [before, "DATABASE_URL=old", "CLAIM_URL=old", "DATABASE_EXPIRES_AT=old", ""].join(eol)
+      );
+      write(now === ENV_FILE_COMMENT ? undefined : now);
+      expect(read()).toBe(written(now, eol));
+    });
+
+    it.each(["a\nb.env", "a\r\nb.env", ".env\r"])(
+      "has one line of comment for a file name with a line break (%j)",
+      (name) => {
+        const comment = envFileCommentWithOffer(name);
+        write(comment);
+        write(comment);
+        expect(read()).toBe(written(`${WITH_OFFER} --env <this file>`));
+      }
+    );
+
+    it("puts its comment over the other one, also when the keys are new or somewhere else", () => {
+      fs.writeFileSync(envFilePath, `FOO=bar\n${ENV_FILE_COMMENT}\n`);
+      write(WITH_OFFER);
+      expect(read()).toBe(`FOO=bar\n${written(WITH_OFFER)}`);
+
+      fs.writeFileSync(envFilePath, `DATABASE_URL=old\n# mine\n${ENV_FILE_COMMENT}\nCLAIM_URL=old\n`);
+      write(WITH_OFFER);
+      expect(read()).toBe(
+        `DATABASE_URL="postgresql://new"\n# mine\n${WITH_OFFER}\nCLAIM_URL="https://claim"\nDATABASE_EXPIRES_AT="${EXPIRES_AT}"\n`
+      );
+    });
+  });
 });
 
 const sampleResult: DatabaseResult = {
@@ -648,6 +720,12 @@ describe("formatDeletionDate", () => {
 
 describe("formatDuration", () => {
   it.each([
+    [30 * 24 * HOUR, "30 days"],
+    [30 * 24 * HOUR - 1, "29 days"],
+    [96 * HOUR, "4 days"],
+    [72 * HOUR + 2 * MINUTE, "3 days"],
+    [72 * HOUR + 2 * MINUTE - 1, "72 h 1 min"],
+    [72 * HOUR + MINUTE - 1, "72 h"],
     [72 * HOUR, "72 h"],
     [2 * HOUR, "2 h"],
     [HOUR, "1 h"],
@@ -678,6 +756,14 @@ describe("formatDeletionTime", () => {
       expect(formatDeletionTime(DATE, remainingMs)).toBe(DATE);
     }
   );
+
+  it("knows how long this database can live", () => {
+    const longest = 30 * 24 * HOUR;
+    expect(formatDeletionTime(DATE, longest, longest)).toBe(`${DATE} (in 30 days)`);
+    expect(formatDeletionTime(DATE, longest + MINUTE, longest)).toBe(`${DATE} (in 30 days)`);
+    expect(formatDeletionTime(DATE, longest + MINUTE + 1, longest)).toBe(DATE);
+    expect(formatDeletionTime(DATE, 0, longest)).toBe(DATE);
+  });
 });
 
 describe("formatDeletionLine", () => {

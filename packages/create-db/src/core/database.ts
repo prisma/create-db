@@ -1,12 +1,18 @@
 import { randomUUID } from "crypto";
 import { version } from "../../package.json";
 import { noAnswerError } from "../cli/errors.js";
-import type { ApiResponse, Connection, CreateDatabaseResult } from "../types.js";
+import type {
+  AgentOffer,
+  ApiResponse,
+  Connection,
+  CreateDatabaseResult,
+} from "../types.js";
 import { flushAnalytics, sendAnalytics } from "../utils/analytics.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
 import { agentName } from "../utils/agent-env.js";
 import { agentQuestionVariant } from "../utils/agent-question-variant.js";
+import { isProjectId } from "../utils/project-id.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
 import { isLostAnswer, sendCreateRequest, UnknownResultError } from "./create-request.js";
 import { waitUntilReady, type WaitResult } from "./readiness.js";
@@ -31,6 +37,11 @@ export interface CreateDatabaseOptions {
   onWaitStart?: () => void;
   /** Called once with how the wait ended, for a warning. */
   onWaitEnd?: (wait: WaitResult) => void;
+  /**
+   * Called when the service has something for an agent to offer its user. Left
+   * out by a run that can't show the question.
+   */
+  onAgentOffer?: (offer: AgentOffer) => void;
   /**
    * The service knows `Idempotency-Key`: send one, and repeat the create
    * request when its answer is lost. See {@link sendCreateRequest}.
@@ -321,6 +332,17 @@ export async function createDatabaseCore(
     utmSource: userAgent || getCommandName(),
   });
 
+  // The question has a command for an agent to run, which needs the connection
+  // string. The id goes into that command, so it has to be a plain one.
+  const offer =
+    options.onAgentOffer &&
+    connectionString &&
+    isProjectId(projectId) &&
+    (result.agentOffer === "email" || result.agentOffer === "link")
+      ? result.agentOffer
+      : undefined;
+  if (offer) options.onAgentOffer?.(offer);
+
   const ttlMsToUse =
     typeof ttlMs === "number" && Number.isFinite(ttlMs) && ttlMs > 0
       ? Math.floor(ttlMs)
@@ -343,8 +365,10 @@ export async function createDatabaseCore(
       utm_source: getCommandName(),
       "project-id": projectId,
       "claim-message-variant": "final",
-      // Which `finalStep` a `--json` run printed; other output has none.
+      // Which `finalStep` a `--json` run without an offer printed; other output has none.
       "agent-question-variant": agentQuestionVariant(projectId),
+      // Which question this run printed, when the service made an offer.
+      "agent-signup-variant": offer ?? "off",
       agent: agentName(),
       "cli-version": version,
       platform: process.platform,

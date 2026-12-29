@@ -40,6 +40,15 @@ describe("argumentErrorToJson", () => {
         .error
     ).toBe("invalid_flag");
   });
+
+  it("names the help of claim, which has flags of its own", () => {
+    const hint = (message: string, command?: string) => argumentErrorToJson(message, command).hint;
+    const unknown = "unknown option '--bogus'";
+    expect(hint(unknown, "claim")).toBe("Run create-db claim --help to see the flags.");
+    expect(hint(unknown, "create")).toBe(hint(unknown));
+    const ttl = "option '-t, --ttl [duration]' argument '1w' is invalid.";
+    expect(hint(ttl, "claim")).toBe(hint(ttl));
+  });
 });
 
 describe("databaseErrorToJson", () => {

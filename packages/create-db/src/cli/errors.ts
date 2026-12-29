@@ -5,6 +5,7 @@ import { TTL_ALLOWED_VALUES_TEXT } from "../utils/ttl.js";
 /**
  * The `error` values `--json` can print. An agent decides what to do from
  * `error` and `retryable`, and shows `hint` to the person when it has one.
+ * `claim` with `--email` or `--code` has more of them; see `KeepError`.
  */
 export type CliErrorCode =
   | "invalid_project_id"
@@ -29,11 +30,16 @@ export interface CliJsonError {
   status?: number;
   retryAfterSeconds?: number;
   rateLimitInfo?: DatabaseError["rateLimitInfo"];
+  /** How many more wrong codes `claim --code` takes. */
+  attemptsLeft?: number;
+  /** Next to a hint that names the claim link. */
+  claimUrl?: string;
 }
 
 /**
  * The `code` values in `warnings`: of a successful `create --json`, and
- * `status_check_failed` of `status --json` without a project id.
+ * `status_check_failed` and `deletion_date_unknown` of `status --json` without
+ * a project id.
  */
 export type CliWarningCode =
   | "clipboard_unavailable"
@@ -42,7 +48,8 @@ export type CliWarningCode =
   | "pooled_not_ready"
   | "database_unreachable"
   | "database_wait_interrupted"
-  | "status_check_failed";
+  | "status_check_failed"
+  | "deletion_date_unknown";
 
 /**
  * A step that failed while the command still exits with 0: after the database
@@ -64,6 +71,7 @@ export const HINTS = {
   no_claim_url:
     "Pass the project id: create-db status <projectId>. Or create a database and save its claim link: npx create-db@latest --env .env",
   invalid_flag: "Run create-db --help to see the flags.",
+  invalid_claim_flag: "Run create-db claim --help to see the flags.",
   invalid_region: `Use one of: ${REGION_IDS.join(", ")}. Or leave out --region to use the nearest one.`,
   invalid_ttl: `Use --ttl 24h. Allowed values are ${TTL_ALLOWED_VALUES_TEXT}.`,
   interactive_needs_tty:
@@ -321,8 +329,9 @@ export function databaseErrorToJson(err: DatabaseError): CliJsonError {
  * Turn an argument error from the CLI parser into a `--json` error. The parser
  * names the option in its message, for example
  * `option '-r, --region [value]' argument 'mars-1' is invalid`.
+ * @param command - The command that was run; `claim` has flags of its own
  */
-export function argumentErrorToJson(message: string): CliJsonError {
+export function argumentErrorToJson(message: string, command?: string): CliJsonError {
   // Match only the option declaration. Unknown flags can include a real
   // option name in a suggestion, and arguments can contain flag names too.
   const option = /^option '(?:-\w, )?(--[\w-]+)(?=[ '])/.exec(message)?.[1];
@@ -336,7 +345,8 @@ export function argumentErrorToJson(message: string): CliJsonError {
     // The TTL message ends with a list of examples for people; the hint has one.
     message: message.split(/\n\s*\n/)[0]!.trim(),
     retryable: false,
-    hint: HINTS[code],
+    hint:
+      code === "invalid_flag" && command === "claim" ? HINTS.invalid_claim_flag : HINTS[code],
   };
 }
 

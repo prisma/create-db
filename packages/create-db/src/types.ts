@@ -131,8 +131,16 @@ export interface ApiResponse {
    * such as `2026-10-30T12:48:58Z`. Absent from older services.
    */
   deletionDate?: string;
+  /** An {@link AgentOffer}, when the service makes one. */
+  agentOffer?: string;
   error?: ApiErrorInfo;
 }
+
+/**
+ * What an agent offers its user when the task is done: to keep the database
+ * with an emailed code, or to open the claim page.
+ */
+export type AgentOffer = "email" | "link";
 
 export interface ApiErrorInfo {
   message?: string;

@@ -3,6 +3,8 @@ import fs from "fs";
 import { HINTS, type CliJsonError } from "../cli/errors.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { readEnvFile } from "../utils/env-utils.js";
+import { isProjectId } from "../utils/project-id.js";
+import { MAX_TTL_MS } from "../utils/ttl.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
 import { getCommandName } from "./database.js";
 
@@ -40,7 +42,21 @@ export type ProjectStatus = {
    * `deletionDate` or a readable header.
    */
   remainingMs?: number;
+  /**
+   * When the public claim link ends, in the form of `deletionDate`. Only for a
+   * database that somebody asked to keep by email: it lives longer than the link.
+   */
+  claimLinkEndsAt?: string;
+  /** Set once the claim link has ended. */
+  claimLinkEnded?: true;
 };
+
+const MAX_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The longest a database can live: longer once somebody asked to keep it by email. */
+export function maxLifetime(status?: ProjectStatus): number {
+  return status?.claimLinkEndsAt ? MAX_KEPT_MS : MAX_TTL_MS;
+}
 
 export type StatusError = CliJsonError & {
   error: "invalid_project_id" | "rate_limited" | "service_unreachable" | "api_error";
@@ -48,13 +64,6 @@ export type StatusError = CliJsonError & {
 };
 
 export type StatusLookup = { success: true; status: ProjectStatus } | StatusError;
-
-// Prisma project ids, such as `proj_...` or a bare cuid.
-const PROJECT_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
-
-export function isProjectId(value: string): boolean {
-  return PROJECT_ID_PATTERN.test(value);
-}
 
 /** Use the same command attribution as create, without an output mode. */
 export function projectClaimUrl(claimWorkerUrl: string, projectId: string): string {
@@ -79,6 +88,8 @@ export type SavedDatabase = {
   projectId: string;
   /** `DATABASE_EXPIRES_AT` of the file, ISO 8601 UTC, when it holds a time. */
   deletionDate?: string;
+  /** Set when the comment in the file says so: the user could keep the database by email. */
+  dateCanChange?: true;
 };
 
 export type SavedDatabaseError = CliJsonError & { error: "no_claim_url"; hint: string };
@@ -99,8 +110,8 @@ export function readSavedDatabase(envPath: string): SavedDatabase | SavedDatabas
     hint: HINTS.no_claim_url,
   });
 
-  const env = readEnvFile(envPath);
-  if (!env) {
+  const file = readEnvFile(envPath);
+  if (!file) {
     // A folder, or a file this user may not read, is there but is no env file.
     return fail(
       fs.existsSync(envPath)
@@ -108,6 +119,7 @@ export function readSavedDatabase(envPath: string): SavedDatabase | SavedDatabas
         : `No project id was given, and no env file was found at ${envPath}.`
     );
   }
+  const env = file.variables;
   if (!env.CLAIM_URL) {
     return fail(`No project id was given, and ${envPath} has no CLAIM_URL.`);
   }
@@ -127,6 +139,7 @@ export function readSavedDatabase(envPath: string): SavedDatabase | SavedDatabas
     success: true,
     projectId,
     ...(deletionTime === undefined ? {} : { deletionDate: toDeletionDate(deletionTime) }),
+    ...(file.dateCanChange ? { dateCanChange: true } : {}),
   };
 }
 
@@ -144,16 +157,11 @@ function apiError(status: number, message: string): StatusError {
   };
 }
 
-/**
- * Asks the claim worker where a database stands. Never throws. An invalid id
- * makes no request. Any answer other than a 200 with a known `state` is an
- * error, never a state.
- */
-export async function lookupProjectStatus(
+/** Why no claim link can be made, found without a request. */
+export function claimLinkProblem(
   claimWorkerUrl: string,
-  projectId: string,
-  fetchImpl: typeof fetch = fetch
-): Promise<StatusLookup> {
+  projectId: string
+): StatusError | undefined {
   if (!isProjectId(projectId)) {
     return {
       success: false,
@@ -173,12 +181,35 @@ export async function lookupProjectStatus(
       hint: HINTS.invalid_claim_url,
     };
   }
+  return undefined;
+}
+
+/**
+ * Asks the claim worker where a database stands. Never throws. An invalid id
+ * makes no request. Any answer other than a 200 with a known `state` is an
+ * error, never a state.
+ */
+export async function lookupProjectStatus(
+  claimWorkerUrl: string,
+  projectId: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<StatusLookup> {
+  const problem = claimLinkProblem(claimWorkerUrl, projectId);
+  if (problem) return problem;
 
   const url = new URL(`${claimWorkerUrl.replace(/\/+$/, "")}/api/status`);
   url.searchParams.set("projectID", projectId);
 
   let response: Response;
-  let body: { state?: unknown; deletionDate?: unknown; outcome?: unknown } | undefined;
+  let body:
+    | {
+        state?: unknown;
+        deletionDate?: unknown;
+        outcome?: unknown;
+        claimLinkEndsAt?: unknown;
+        claimLinkEnded?: unknown;
+      }
+    | undefined;
   try {
     response = await fetchImpl(url, {
       headers: { Accept: "application/json" },
@@ -218,6 +249,8 @@ export async function lookupProjectStatus(
     const deletionTime =
       body.state === "unclaimed" ? parseDeletionDate(body.deletionDate) : undefined;
     const answeredAt = Date.parse(response.headers.get("date") ?? "");
+    const claimLinkEnd =
+      body.state === "unclaimed" ? parseDeletionDate(body.claimLinkEndsAt) : undefined;
     return {
       success: true,
       status: {
@@ -231,6 +264,12 @@ export async function lookupProjectStatus(
         ...(deletionTime === undefined || !Number.isFinite(answeredAt)
           ? {}
           : { remainingMs: deletionTime - answeredAt }),
+        ...(claimLinkEnd === undefined
+          ? {}
+          : {
+              claimLinkEndsAt: toDeletionDate(claimLinkEnd),
+              ...(body.claimLinkEnded === true ? { claimLinkEnded: true } : {}),
+            }),
       },
     };
   }

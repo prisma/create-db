@@ -3,10 +3,10 @@ import { select, isCancel } from "@clack/prompts";
 import { randomUUID } from "crypto";
 
 import type { CreateFlagsInput } from "../flags.js";
-import type { RegionId, DatabaseResult } from "../../types.js";
+import type { AgentOffer, RegionId, DatabaseResult } from "../../types.js";
 import { getCommandName } from "../../core/database.js";
 import { connectionHost, type WaitResult } from "../../core/readiness.js";
-import { isPlainOutput } from "../../utils/agent-env.js";
+import { agentName, isPlainOutput } from "../../utils/agent-env.js";
 import { readUserEnvFile } from "../../utils/env-utils.js";
 import { disableTelemetry, isTelemetryEnabled } from "../../utils/analytics.js";
 import {
@@ -29,7 +29,9 @@ import {
   type CliWarning,
 } from "../errors.js";
 import { createWaitInterrupt } from "../interrupt.js";
+import { formatPlainQuestion } from "../question.js";
 import {
+  envFileCommentWithOffer,
   exitWhenFlushed,
   flushOutput,
   showIntro,
@@ -270,6 +272,12 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
     const { idempotencyKeys } = await ensureOnline({ json: input.json });
     let wait: WaitResult | undefined;
+    let offer: AgentOffer | undefined;
+    // An agent asks the user, so plain output has the question only when one
+    // reads it. In CI there is nobody to ask.
+    const canAsk =
+      process.env.CI === undefined &&
+      (input.json || (agentName() !== "none" && !input.quiet));
     // SIGINT and SIGTERM stop the wait, not the process: see createWaitInterrupt.
     const interrupt = createWaitInterrupt();
     const created = await createDatabase(
@@ -285,11 +293,13 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         signal: interrupt.signal,
         onWaitStart: interrupt.listen,
         onWaitEnd: (ended) => (wait = ended),
+        ...(canAsk ? { onAgentOffer: (made: AgentOffer) => (offer = made) } : {}),
       }
     ).finally(interrupt.release);
     const stopCode = interrupt.exitCode();
     // After a signal the result is printed first; the events follow it.
     if (stopCode === undefined) await flushAnalytics();
+    const envComment = offer && envPath && envFileCommentWithOffer(envPath);
 
     if (input.json) {
       if (!created.success) {
@@ -304,7 +314,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
             result.connectionString,
             result.claimUrl,
             result.deletionDate,
-            result.pooledConnectionString
+            result.pooledConnectionString,
+            envComment
           )
         : null;
 
@@ -318,7 +329,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
           (writeResult && !writeResult.success) || stopCode !== undefined
             ? notReady
             : [...notReady, ...(await applyCopyAndOpen(input, result, "json"))];
-        printJson(formatJsonResult(result, warnings, ttlMs));
+        const writtenTo = writeResult?.success ? envPath : undefined;
+        printJson(formatJsonResult(result, warnings, ttlMs, offer, writtenTo));
       } else {
         printJson({
           ...noConnectionStringError().toJson(),
@@ -349,6 +361,9 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
     const mode = input.quiet ? "quiet" : envEnabled ? "env" : "default";
     const result = withOutputMode(created, mode);
+    const printQuestion = (writtenTo?: string) => {
+      if (offer) console.log(formatPlainQuestion(result, offer, writtenTo));
+    };
 
     if (envEnabled) {
       const writeResult = writeEnvFile(
@@ -356,7 +371,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         result.connectionString,
         result.claimUrl,
         result.deletionDate,
-        result.pooledConnectionString
+        result.pooledConnectionString,
+        envComment
       );
       if (!writeResult.success) {
         if (input.quiet) {
@@ -368,6 +384,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
             console.log(formatPooledLine(result.pooledConnectionString));
           }
           printClaimReminder(result, "stdout", ttlMs);
+          printQuestion();
         }
         for (const warning of waitWarnings(result, wait)) printWarning(warning.message);
         printError(`Failed to write environment variables to ${envPath}: ${writeResult.error}`);
@@ -394,6 +411,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
           printError(keptPooledUrlNote(envPath!));
         }
         printClaimReminder(result, "stdout", ttlMs);
+        printQuestion(envPath);
       } else if (writeResult.kept.includes("DATABASE_URL")) {
         // --quiet keeps stdout for the connection string; the note still has
         // to be said, as the file now mixes two databases.
@@ -408,6 +426,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       printClaimReminder(result, "stderr", ttlMs);
     } else if (!envEnabled) {
       printPlainDatabaseResult(result, ttlMs);
+      printQuestion();
     }
 
     for (const warning of waitWarnings(result, wait)) printWarning(warning.message);

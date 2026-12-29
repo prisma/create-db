@@ -351,6 +351,13 @@ describe("create-db status without a project id", () => {
     expect(result.stdout + result.stderr).not.toMatch(/elsewhere|someone|pw@/);
   });
 
+  it.each(["", " "])("reads .env when --env is %j, as an unset variable leaves it", async (file) => {
+    writeEnv("proj_fresh");
+    const result = await runCli(["status", "--env", file, "--json"]);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ projectId: "proj_fresh", state: "unclaimed" });
+  });
+
   it("leaves status <projectId> as it was, env file or not", async () => {
     writeEnv("proj_gone", inHours(2));
     const result = await runCli(["status", "proj_fresh", "--env", ".env"]);
