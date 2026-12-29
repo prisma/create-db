@@ -2,23 +2,29 @@
 
 import { useEffect, useState } from "react";
 import { type DeletionNotice, describeDeletion } from "@/lib/deletion-time";
+import type { ProjectOutcome } from "@/lib/project-status";
 
 // The status API gives its own lookup 1.5 s; the rest is for the network.
 const GIVE_UP_MS = 3000;
 
+export type LateStatus = {
+  /** When an unclaimed database is deleted. */
+  deletion?: DeletionNotice;
+  /** Set when the database is no longer waiting to be claimed; `unknown` when there is no record of why. */
+  gone?: ProjectOutcome | "unknown";
+};
+
 /**
- * The deletion time of `projectID`, asked for once from the browser after
- * hydration, for a page the server had to render without it. Pass null to ask
- * nothing. Undefined until there is an answer, and for good when the request
- * fails, is too slow or has no time: nothing is retried or reported.
+ * The deletion time of `projectID`, or that it was claimed or deleted already,
+ * asked for once from the browser after hydration, for a page the server had
+ * to render without it. Pass null to ask nothing. Undefined until there is an
+ * answer, and for good when the request fails or is too slow: nothing is
+ * retried or reported.
  */
-export function useLateDeletion(
+export function useLateStatus(
   projectID: string | null
-): DeletionNotice | undefined {
-  const [late, setLate] = useState<{
-    projectID: string;
-    deletion?: DeletionNotice;
-  }>();
+): LateStatus | undefined {
+  const [late, setLate] = useState<LateStatus & { projectID: string }>();
 
   useEffect(() => {
     if (!projectID) return;
@@ -32,9 +38,16 @@ export function useLateDeletion(
           { signal: controller.signal }
         );
         if (!response.ok) return;
-        const { deletionDate } = (await response.json()) as {
+        const { state, outcome, deletionDate } = (await response.json()) as {
+          state?: string;
+          outcome?: string;
           deletionDate?: string;
         };
+        if (state === "claimed_or_deleted") {
+          const known = outcome === "claimed" || outcome === "deleted";
+          setLate({ projectID, gone: known ? outcome : "unknown" });
+          return;
+        }
         // The time left is counted from the response's own Date header: the
         // browser's clock can be wrong. Without the header, nothing is shown.
         const now = Date.parse(response.headers.get("date") ?? "");
@@ -51,5 +64,5 @@ export function useLateDeletion(
     };
   }, [projectID]);
 
-  return late?.projectID === projectID ? late?.deletion : undefined;
+  return late?.projectID === projectID ? late : undefined;
 }

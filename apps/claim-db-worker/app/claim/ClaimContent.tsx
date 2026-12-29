@@ -21,8 +21,41 @@ import type { ClaimPageVariant } from "@/lib/claim-page-variant";
 import type { SignInMethod } from "@/lib/sign-in-method";
 import { startClaimSignIn } from "@/lib/start-sign-in";
 import { describeDeletion } from "@/lib/deletion-time";
-import { useLateDeletion } from "@/lib/use-late-deletion";
+import { type LateStatus, useLateStatus } from "@/lib/use-late-status";
 import type { ProjectOutcome, ProjectState } from "@/lib/project-status";
+
+/**
+ * In place of the deletion notice, when the page learns only in the browser
+ * that there is nothing left to claim. At most two lines, like the notice.
+ */
+const GONE_NOTICES: Record<NonNullable<LateStatus["gone"]>, React.ReactNode> = {
+  claimed: (
+    <>
+      <strong className="font-semibold text-foreground">
+        This database is already claimed.
+      </strong>{" "}
+      <a href="https://console.prisma.io/" className="underline underline-offset-4">
+        Open the Console
+      </a>
+    </>
+  ),
+  deleted: (
+    <>
+      <strong className="font-semibold text-foreground">
+        This database was deleted.
+      </strong>{" "}
+      Sign in to create a new one.
+    </>
+  ),
+  unknown: (
+    <>
+      <strong className="font-semibold text-foreground">
+        This database may already be claimed or expired.
+      </strong>{" "}
+      Sign in to check.
+    </>
+  ),
+};
 
 export function ClaimContent({
   analytics,
@@ -62,9 +95,9 @@ export function ClaimContent({
   useClaimPageView(analytics, CLAIM_PAGE_VIEWED_CLIENT_EVENT, projectID, state, outcome, testedVariant);
 
   // Asked for only when the server rendered the page without a time. The
-  // answer changes the notice alone: a database that turns out to be claimed
-  // or deleted keeps this page, so the button never changes under the pointer.
-  const lateDeletion = useLateDeletion(
+  // answer changes the notice alone, also for a database that turns out to be
+  // claimed or deleted, so the button never changes under the pointer.
+  const late = useLateStatus(
     deletionDate ||
       state === "claimed_or_deleted" ||
       pathname.includes("/test/")
@@ -140,7 +173,8 @@ export function ClaimContent({
   // Built from the props, never from the browser's clock or locale: the
   // server's HTML and the first render in the browser must be the same. A
   // late time only comes after that.
-  const deletion = describeDeletion(deletionDate, renderedAt) ?? lateDeletion;
+  const deletion = describeDeletion(deletionDate, renderedAt) ?? late?.deletion;
+  const goneNotice = late?.gone && GONE_NOTICES[late.gone];
 
   if (state === "claimed_or_deleted" && outcome === "claimed") {
     return (
@@ -230,7 +264,7 @@ export function ClaimContent({
 
         {/* Tall enough for the longest notice, so a late time moves nothing below it. */}
         <p className="mt-6 min-h-[2lh] max-w-[48ch] text-pretty text-muted-foreground max-[359px]:min-h-[3lh]">
-          {deletion ? (
+          {goneNotice || (deletion ? (
             <>
               Deleted on{" "}
               <time
@@ -249,7 +283,7 @@ export function ClaimContent({
               </strong>{" "}
               unless you sign up or log in here.
             </>
-          )}
+          ))}
         </p>
 
         <div className="mt-8 flex w-full max-w-sm flex-col gap-3">
@@ -315,7 +349,9 @@ export function ClaimContent({
 
       {/* Tall enough for the longest notice, so a late time moves nothing below it. */}
       <p className="mt-10 min-h-[2lh] max-w-[48ch] text-pretty text-muted-foreground max-[359px]:min-h-[3lh]">
-        {deletion ? (
+        {goneNotice ? (
+          <>*{goneNotice}</>
+        ) : deletion ? (
           <>
             *Deleted on{" "}
             <time
