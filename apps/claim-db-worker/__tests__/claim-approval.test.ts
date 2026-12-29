@@ -580,7 +580,7 @@ describe("a move without a clear answer", () => {
     await browser.press(opened.approvalUrl, "cancel");
     expect(await status(opened)).toBe("uncertain");
     const { html } = await browser.visit(opened.approvalUrl);
-    expect(html).toContain("can't tell yet".replace("'", "&#39;"));
+    expect(html).toContain("tell yet if it was saved");
     expect(html).not.toContain("Nothing was changed");
 
     // It did move. The page finds out, and then the agent can too.
