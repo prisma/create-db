@@ -1,0 +1,27 @@
+name: Probe open
+on:
+  push:
+    branches: [greg/check-open-on-windows]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter create-db build
+      - run: npm pack --pack-destination ../../.probe
+        working-directory: packages/create-db
+      - run: node probe.mjs
+        working-directory: .probe
