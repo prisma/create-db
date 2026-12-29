@@ -26,9 +26,11 @@ describe('GET /health', () => {
 		const res = await worker.fetch(makeRequest('/health'), mockEnv as any, ctx);
 		await waitOnExecutionContext(ctx);
 		expect(res.status).toBe(200);
-		const body = await res.json<{ status: string; service: string }>();
+		const body = await res.json<{ status: string; service: string; idempotencyKeys: boolean }>();
 		expect(body.status).toBe('ok');
 		expect(body.service).toBe('create-db');
+		// The CLI reads this to decide whether to send an Idempotency-Key.
+		expect(body.idempotencyKeys).toBe(true);
 	});
 });
 
@@ -220,7 +222,7 @@ describe('POST /create', () => {
 
 		it('creates the database and schedules its deletion when the time cannot be kept for the claim page', async () => {
 			const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-			const failing = { store: () => Promise.reject(new Error('unavailable')) };
+			const failing = { open: () => Promise.reject(new Error('unavailable')) };
 
 			const { res, params } = await create(
 				{},
@@ -254,6 +256,15 @@ describe('rate limiting', () => {
 		const res = await worker.fetch(makeRequest('/create', { method: 'POST' }), rateLimitedEnv as any, ctx);
 		await waitOnExecutionContext(ctx);
 		expect(res.status).toBe(429);
+	});
+});
+
+describe('the limiters in wrangler.jsonc', () => {
+	it('have a counter of their own each', () => {
+		const numbers = [...wranglerConfig.matchAll(/"namespace_id": "(\d+)"/g)].map(([, number]) => number);
+		expect(wranglerConfig).toContain('"name": "KEEP_RATE_LIMITER"');
+		expect(numbers).toHaveLength(5);
+		expect(new Set(numbers).size).toBe(5);
 	});
 });
 

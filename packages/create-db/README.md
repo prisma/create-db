@@ -40,7 +40,7 @@ To keep the database, open the link and claim it with a free Prisma account befo
 - Run `npx create-db@latest --json` and read the one JSON object on stdout.
 - Give the user the full `claimUrl` and exact UTC `deletionDate` in your private final reply. Keep the connection string out of chat and logs.
 - Create one database per task and reuse it; don't run the command again to retry a later step.
-- The command returns once the database accepts a connection, so you can connect right away. Check the field for the connection string you use: `ready` for `connectionString`, `pooledReady` for `pooledConnectionString`. If it is `false`, the database exists but that connection string did not answer in time: try the connection again after a few seconds, and don't create another database. See [Waiting for the database](#waiting-for-the-database).
+- The command returns once the direct connection works, so you can connect with `connectionString` right away. The pooled connection can need up to 20 more seconds. Check the field for the connection string you use: `ready` for `connectionString`, `pooledReady` for `pooledConnectionString`. If it is `false`, the database exists but that connection string had not answered yet: try it again for up to 30 seconds, and don't create another database. See [Waiting for the database](#waiting-for-the-database).
 - If a time limit stops the command during the wait (SIGTERM or SIGINT), the complete result is still on stdout and in the env file, and the exit code is 143 or 130. If the env file could not be written, the exit code is 1, and stdout still has the result. Use that result; don't run the command again.
 - `--env .env` writes `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT`, the UTC deletion time. If `connectionString` is null, the CLI still writes `CLAIM_URL` and `DATABASE_EXPIRES_AT` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
 - `connectionString` (and `DATABASE_URL`) is a Postgres connection string, `postgresql://…`, for Prisma ORM, `psql` or any Postgres driver: the direct endpoint, or the pooled one if the service returns no direct endpoint.
@@ -89,10 +89,11 @@ The pooler runs in transaction mode, so work that needs one session, such as mig
 
 ### Waiting for the database
 
-A new database turns connections away for its first seconds: the create service answers before the database accepts connections. So `create-db` waits until each connection string it returns has accepted a connection and answered a query (`SELECT 1`), and only then prints the result. You can connect as soon as the command returns.
+A new database turns connections away for its first seconds: the create service answers before the database accepts connections. So `create-db` waits until the direct connection string has accepted a connection and answered a query (`SELECT 1`), and only then prints the result. You can connect with it as soon as the command returns.
 
-- The wait ends when both the direct and the pooled connection string have answered, or after 30 seconds. In 8 creates measured on 2026-12-23, the direct connection string answered within 3.4 seconds. The pooled one did too in 5 of them and took about 16 to 17 seconds in the other 3, so expect a create to take about 2 to 3 seconds longer than without the wait, and sometimes about 17.
-- The wait never fails the command. If the database has not answered after 30 seconds, the result is printed as usual and the exit code is 0. One line on stderr says so, and the JSON output has a `database_not_ready` entry in `warnings` and `false` in the field of the connection string that did not answer: `ready` for `connectionString`, `pooledReady` for `pooledConnectionString`. A direct connection string that answered keeps `"ready": true` when only the pooled one did not. The database exists: try the connection again after a few seconds instead of creating another one.
+- The pooled connection string is checked at the same time. Once the direct one has answered, it gets one more second, and then the command returns without it. In 19 creates measured on 2026-12-29, the direct connection string answered within about 5 seconds. The pooled one answered within a second of it in 14 of them and took 15 to 18 seconds in the other 5.
+- When the pooled connection string has not answered yet, the result has `"ready": true` and `"pooledReady": false`, a `pooled_not_ready` entry in `warnings`, and a line on stderr that says so. Retry it for up to 30 seconds, or use the direct one until then. The exit code is 0.
+- The wait never fails the command. If the direct connection string has not answered after 30 seconds, the result is printed as usual and the exit code is 0. One line on stderr says so, and the JSON output has a `database_not_ready` entry in `warnings` and `"ready": false`. The database exists: try the connection again after a few seconds instead of creating another one.
 - If this machine cannot reach the database host at all, for example because the network blocks port 5432, the wait stops after two attempts. The warning is then `database_unreachable` and names the host and the error code.
 - Stopping the command during the wait does not lose the database. On Ctrl+C (SIGINT) or SIGTERM, for example when a tool's time limit ends the command, the wait stops at once and the result is printed, and the env file written, as usual. The warning is `database_wait_interrupted`, and `ready` or `pooledReady` is `false` for a connection string that had not answered yet. The command then exits with code 130 for SIGINT or 143 for SIGTERM, the codes a shell reports for a command ended by that signal. If the `--env` file can't be written, the exit code is 1 instead, and the result is still printed. `--copy` and `--open` are not run. Before the create request has answered, a signal is handled as without the wait: outside a terminal it ends the command with no output. SIGKILL cannot be handled, so it always ends the command with no output.
 - `--no-wait` skips the wait: the command returns as soon as the database is created, and the output has no `ready` field. `CREATE_DB_WAIT_MS=0` in the environment does the same, for a setup where you can't change the flags. Any other whole number of milliseconds replaces the 30-second limit, up to 300000 (5 minutes): a larger value is treated as 300000.
@@ -215,7 +216,7 @@ When using `--json` with `create`, the output includes:
 
 `pooledConnectionString` is the pooled connection string, for the app at runtime; `connectionString` is then the direct one, for migrations and Prisma Studio. When the service returns no pooled endpoint next to the direct one, the object has no `pooledConnectionString` key and `nextStep` has no sentence about it.
 
-`ready` says whether `connectionString` accepted a connection and answered a query before the command returned, and `pooledReady` says the same for `pooledConnectionString`. `true` means you can connect now. `false` means it had not answered when the wait ended, at its limit or because the command was stopped; the object then also has a warning (see below). `pooledReady` is there only next to a `pooledConnectionString`. With `--no-wait` the object has neither key and is the same as before the wait existed. See [Waiting for the database](#waiting-for-the-database).
+`ready` says whether `connectionString` accepted a connection and answered a query before the command returned, and `pooledReady` says the same for `pooledConnectionString`. `true` means you can connect now. `false` means it had not answered when the wait ended; the object then also has a warning (see below). `pooledReady` can be `false` next to `"ready": true`, because the command does not wait for the pooled connection once the direct one works. `pooledReady` is there only next to a `pooledConnectionString`. With `--no-wait` the object has neither key and is the same as before the wait existed. See [Waiting for the database](#waiting-for-the-database).
 
 `deletionDate` is ISO 8601 UTC to the second: the time the service has scheduled the deletion for. An older service returns none, and the CLI then counts the lifetime from its own clock.
 
@@ -226,12 +227,12 @@ When using `--json` with `create`, the output includes:
 | `readFirst` | Which fields are secret. The other fields can be read and shown to the user. |
 | `agentGuidance` | Optional Prisma skills and app hosting on Prisma Compute. Claim the database before deploying. |
 | `userMessage` | A sentence to show the user as is, with the claim URL and the deletion time. |
-| `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. With a `pooledConnectionString`, which connection string to use for what. |
+| `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. With a `pooledConnectionString`, which connection string to use for what, and to retry the pooled one if it is not ready yet. |
 | `finalStep` | Include the full claim URL and exact UTC deletion time in the private final reply. For half of the databases it also asks whether to keep the database, and says how to open the claim page on a yes. |
 
 The JSON contains the database password in `connectionString` and `pooledConnectionString` when a connection is available. Keep the JSON out of logs and public files. Only share the claim URL with the person who requested the database.
 
-Add `--env <path>` to also write `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and leaves any existing `DATABASE_URL` unchanged. If the file can't be written, the JSON is still printed and the command exits with code 1.
+Add `--env <path>` to also write `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and leaves any existing `DATABASE_URL` unchanged. A path that can't be written is an error before anything is created. If the write fails later, the JSON is still printed and the command exits with code 1.
 
 `--copy` and `--open` also work with `--json`. If the clipboard or the browser can't be used, the database still exists, so the command exits with code 0 and the object lists what failed in `warnings`:
 
@@ -246,7 +247,7 @@ Add `--env <path>` to also write `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_U
 
 `code` is `clipboard_unavailable` or `browser_open_failed`. There is no `warnings` key when nothing failed. Each warning is also one line on stderr. A clipboard or browser command that has not returned after 5 seconds is stopped and reported the same way. Without `--json`, the same failures print the warning line on stderr and the exit code is also 0.
 
-The same `warnings` list says when the database did not answer within the wait. The command still exits with code 0, and `ready` or `pooledReady` is `false`:
+The same `warnings` list says when a connection string had not answered by the end of the wait. The command still exits with code 0, and `ready` or `pooledReady` is `false`:
 
 ```json
 "ready": false,
@@ -260,7 +261,8 @@ The same `warnings` list says when the database did not answer within the wait. 
 
 | `code` | When | What to do |
 |--------|------|------------|
-| `database_not_ready` | A connection string did not answer within the wait. The message says whether it is the database or only the pooled connection string. | Try the connection again after a few seconds. Don't create another database. |
+| `pooled_not_ready` | The direct connection string works and the pooled one does not yet. New databases do this in about 1 of 4 creates. | Retry the pooled connection string for up to 30 seconds, or use the direct one until then. Don't create another database. |
+| `database_not_ready` | The database did not answer within the limit of the wait. | Try the connection again after a few seconds. Don't create another database. |
 | `database_unreachable` | This machine could not open a connection to the database host. The message names the host and the error code. | Check that the network allows outgoing connections to port 5432, or connect from one that does. |
 | `database_wait_interrupted` | The command was stopped during the wait, with Ctrl+C (SIGINT) or SIGTERM, before a connection string had answered. The result is complete; the exit code is 130 or 143, not 0. | Use the result. Try the connection again after a few seconds. Don't create another database. |
 
@@ -303,7 +305,7 @@ Keep your database for free: https://create-db.prisma.io/claim?projectID=... . D
 
 With `--json`, a failed command exits with code 1 and prints one JSON object on stdout. Interactive prompts go to stderr. Check the exit code as well as `success`.
 
-If the database was created with a connection string but `--env` could not write the file, stdout still contains the success object with `success: true`, `connectionString` and `claimUrl`. The file error goes to stderr. Save the returned values yourself. Running the command again creates another database.
+A path for `--env` that can't be written, such as one in a folder that doesn't exist, is an `invalid_flag` error, and no database is created. If the write fails only after the database was created, for example on a full disk, stdout still contains the success object with `success: true`, `connectionString` and `claimUrl`. The file error goes to stderr. Save the returned values yourself. Running the command again creates another database.
 
 If the service created a project without a connection string, use `claimUrl` to claim that project and get its connection string. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which still points to the previous database.
 
@@ -321,15 +323,15 @@ For errors with `success: false`, `error` says what failed, `retryable` says whe
 
 | `error` | `retryable` | When |
 |---------|-------------|------|
-| `invalid_flag` | `false` | An unknown flag or argument |
+| `invalid_flag` | `false` | An unknown flag or argument, or an `--env` path that can't be written |
 | `no_claim_url` | `false` | `status` without a project ID found no env file, or no usable `CLAIM_URL` in it |
 | `invalid_region` | `false` | An unknown or unavailable `--region` |
 | `invalid_ttl` | `false` | A `--ttl` outside `30m` or `1h` to `72h` |
 | `interactive_needs_tty` | `false` | `--interactive` without a terminal |
-| `service_unreachable` | `true` | The Prisma Postgres API can't be reached |
+| `service_unreachable` | `true` | The Prisma Postgres API can't be reached, or the result of the create request is not known. The message then says that a database may have been created; running the command again gives you another one |
 | `rate_limited` | `true` | Too many requests; `retryAfterSeconds` is included when the service says how long to wait |
-| `api_error` | `true` for a 5xx or missing HTTP status, otherwise `false` | The API refused the request or returned an unusable response |
-| `no_connection_string` | `true` | The database was created without a connection string; `claimUrl`, `deletionDate` and `projectId` are included |
+| `api_error` | `true` for a 5xx, a missing HTTP status or a create whose result is not known, otherwise `false` | The API refused the request or returned an unusable response |
+| `no_connection_string` | `false` | The database was created without a connection string; `claimUrl`, `deletionDate` and `projectId` are included |
 | `unexpected_error` | `false` | Anything else |
 
 ## Programmatic API
@@ -358,7 +360,7 @@ if (!result.success) {
 const { connectionString, pooledConnectionString, claimUrl, deletionDate } = result;
 ```
 
-`create()` resolves once the database accepts a connection, after 30 seconds at most, so you can connect right away. `result.ready` is `true` when `connectionString` answered a query and `false` when it had not by the end of the wait; `result.pooledReady` says the same for `pooledConnectionString`. A database that is not ready in time is still a success: `create()` never fails because of the wait. Pass `wait: false` to get the result as soon as the database is created, without `ready`:
+`create()` resolves once the direct connection works, after 30 seconds at most, so you can connect with `connectionString` right away. `result.ready` is `true` when `connectionString` answered a query and `false` when it had not by the end of the wait. `result.pooledReady` says the same for `pooledConnectionString`, which can need up to 20 more seconds: when it is `false`, retry that connection before you treat it as an error. A database that is not ready in time is still a success: `create()` never fails because of the wait. Pass `wait: false` to get the result as soon as the database is created, without `ready`:
 
 ```typescript
 const result = await create({ region: "us-east-1", wait: false });
@@ -384,7 +386,7 @@ Give the database owner the `claimUrl` and `deletionDate` privately. Pass `poole
 | `region` | `RegionId` | AWS region for the database (optional, defaults to `us-east-1`) |
 | `userAgent` | `string` | Custom user agent string for tracking (optional) |
 | `ttl` | `string` | TTL string (`30m`, `1h` ... `72h`) |
-| `wait` | `boolean` | Wait until the database accepts a connection before resolving, for at most 30 seconds (optional, defaults to `true`) |
+| `wait` | `boolean` | Wait until the direct connection works before resolving, for at most 30 seconds (optional, defaults to `true`) |
 | `signal` | `AbortSignal` | Stops the wait when it aborts; the database is still returned, with `ready: false` if it had not answered (optional) |
 
 ### `regions()`
@@ -548,7 +550,7 @@ When no database is found, the command prints one message and a hint on stderr. 
 
 ## Telemetry
 
-`create-db`, `create-db status` and `create()` send analytics events to Prisma: which flags were used, the region, how long the steps took and how they ended, the project ID, the CLI and Node.js versions, the operating system and CPU architecture, and the `--user-agent` label. Without `--user-agent`, the label is made of `PRISMA_ACTOR_NAME` and `PRISMA_ACTOR_PROJECT` when the `.env` file of the current folder has both. The connection string and the claim URL are never sent.
+`create-db`, `create-db status`, `create-db claim` and `create()` send analytics events to Prisma: which flags were used, the region, how long the steps took and how they ended, how often the create request was repeated, the project ID, the CLI and Node.js versions, the operating system and CPU architecture, whether Claude Code, Cursor or Codex ran it, and the `--user-agent` label. Without `--user-agent`, the label is made of `PRISMA_ACTOR_NAME` and `PRISMA_ACTOR_PROJECT` when the `.env` file of the current folder has both. The connection string and the claim URL are never sent.
 
 To turn the events off, pass `--no-telemetry` or set `DO_NOT_TRACK=1`, in the environment or in `.env`. `DO_NOT_TRACK=1` also covers `create()`. The names in `.env` are then not read. The create request itself is still sent, because the database is made from it.
 

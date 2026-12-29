@@ -1,4 +1,4 @@
-import { recordDeletion, type ProjectExpiry } from './project-expiry';
+import { projectRecord, recordDeletion, type ProjectExpiry } from './project-expiry';
 
 type Env = {
 	INTEGRATION_TOKEN: string;
@@ -9,20 +9,22 @@ type Env = {
  * What became of a project whose time is over:
  * - `deleted`: this call deleted it.
  * - `claimed`: a claim is on record, so it was left alone.
+ * - `postponed`: its deletion time was moved, or a confirm is running, so it was
+ *   left alone.
  * - `gone`: the Management API no longer finds it: deleted before, or claimed
  *   without a record.
  */
-export type DeletionResult = 'deleted' | 'claimed' | 'gone';
+export type DeletionResult = 'deleted' | 'claimed' | 'postponed' | 'gone';
 
 /**
- * Deletes a project unless it was claimed. Throws when the claim record cannot
- * be read or the deletion fails, so call it inside a workflow step: the step is
- * tried again, and each try reads the record first.
+ * Deletes a project unless it was claimed or its deletion has to wait. Throws
+ * when the record cannot be read or the deletion fails, so call it inside a
+ * workflow step: the step is tried again, and each try reads the record first.
  */
 export async function deleteUnclaimedProject(env: Env, projectID: string): Promise<DeletionResult> {
-	const outcome = await env.PROJECT_EXPIRY.get(env.PROJECT_EXPIRY.idFromName(projectID)).readOutcome();
-	if (outcome === 'claimed') {
-		return 'claimed';
+	const decision = await projectRecord(env.PROJECT_EXPIRY, projectID).startDeletion();
+	if (decision !== 'delete') {
+		return decision;
 	}
 
 	const res = await fetch(`https://api.prisma.io/v1/projects/${projectID}`, {

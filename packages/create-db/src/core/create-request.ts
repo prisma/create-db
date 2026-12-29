@@ -1,0 +1,140 @@
+/** A create request is repeated at most this many times. */
+const MAX_REPEATS = 2;
+/**
+ * How long one request with a key may take. The service gives up on its own
+ * upstream call after 55 seconds, so it has answered by then.
+ */
+const REQUEST_TIMEOUT_MS = 60_000;
+/** The wait before a repeat when the service names none. */
+const DEFAULT_REPEAT_DELAY_MS = 1_000;
+/**
+ * The longest wait before a repeat. The service asks for longer, up to 60
+ * seconds, when it does not know the result of a create itself: a repeat can
+ * then only make a new database, as running the command again does.
+ */
+const MAX_REPEAT_DELAY_MS = 10_000;
+/** No repeat starts later than this after the first request, so the command ends within about 2 minutes. */
+const REPEAT_WINDOW_MS = 60_000;
+
+/** Error codes of failures after the request may have reached the service. */
+const LOST_ANSWER_CODES = new Set([
+  "ECONNRESET",
+  "EPIPE",
+  "ETIMEDOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+
+/** A database may have been made, and no repeat could find out. */
+export class UnknownResultError extends Error {
+  override name = "UnknownResultError";
+
+  /** @param status - The status of the last answer, when there was one */
+  constructor(
+    readonly status?: number,
+    options?: ErrorOptions
+  ) {
+    super(status ? `HTTP ${status}` : "No answer", options);
+  }
+}
+
+/**
+ * Whether a failed create request may still have reached the service. Then a database
+ * may exist that this machine knows nothing about.
+ */
+export function isLostAnswer(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  if (cause.name === "TimeoutError" || cause instanceof UnknownResultError) return true;
+  const code = (cause as { cause?: { code?: unknown } }).cause?.code;
+  return typeof code === "string" && LOST_ANSWER_CODES.has(code);
+}
+
+/**
+ * Whether an answer leaves open if a database was made. Any 5xx does: the
+ * service's own upstream can fail after it made one.
+ */
+async function isUnclear(response: Response): Promise<boolean> {
+  if (response.status !== 409) return response.status >= 500;
+  const body = (await response.clone().json().catch(() => null)) as { error?: unknown } | null;
+  return body?.error === "create_in_progress";
+}
+
+/** The wait that `Retry-After` asks for, or the default one. */
+function repeatDelay(response: Response): number {
+  const seconds = Number(response.headers.get("retry-after") ?? NaN);
+  return seconds > 0 ? seconds * 1000 : DEFAULT_REPEAT_DELAY_MS;
+}
+
+export interface CreateRequestOptions {
+  /**
+   * Sent as `Idempotency-Key`. The service then makes one database for all
+   * requests with this key, so the request can be repeated. Only for a
+   * service that says it knows such keys: any other would make a database for
+   * each request. The key is a password for the database: never print, log or
+   * store it.
+   */
+  key?: string;
+  /** For tests. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * Send the create request. With a key, it is repeated when its answer is lost
+ * or says that the result is not known, and it throws an
+ * {@link UnknownResultError} when no repeat can find that out soon. Without a
+ * key it is sent once.
+ * @param url - The create endpoint
+ * @param body - The JSON body
+ * @returns The answer, and how often the request was repeated
+ */
+export async function sendCreateRequest(
+  url: string,
+  body: string,
+  { key, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }: CreateRequestOptions = {}
+): Promise<{ response: Response; repeats: number }> {
+  const request = { method: "POST", headers: { "Content-Type": "application/json" }, body };
+  if (!key) return { response: await fetch(url, request), repeats: 0 };
+
+  const startedAt = performance.now();
+  /** Set once a request may have made a database that no answer named. */
+  let unknown = false;
+  /** The status of the last answer, kept when a later one is lost. */
+  let status: number | undefined;
+  for (let repeats = 0; ; repeats++) {
+    let delay = DEFAULT_REPEAT_DELAY_MS;
+    let cause: unknown;
+    try {
+      const answer = await fetch(url, {
+        ...request,
+        headers: { ...request.headers, "Idempotency-Key": key },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      status = answer.status;
+      // Read here: an answer that breaks off halfway is lost as well.
+      const response = new Response((await answer.text()) || null, {
+        status: answer.status,
+        headers: answer.headers,
+      });
+      const unclear = await isUnclear(response);
+      if (!unclear && (response.ok || !unknown)) return { response, repeats };
+      unknown = true;
+      // A refusal, such as a rate limit, is about this request only. It does not
+      // say what became of the first one, and another repeat won't either.
+      delay = unclear ? repeatDelay(response) : Infinity;
+    } catch (error) {
+      if (isLostAnswer(error)) unknown = true;
+      else if (!unknown) throw error;
+      cause = error;
+    }
+    const repeatAt = performance.now() - startedAt + delay;
+    if (repeats === MAX_REPEATS || delay > MAX_REPEAT_DELAY_MS || repeatAt > REPEAT_WINDOW_MS) {
+      throw new UnknownResultError(status, { cause });
+    }
+    await sleep(delay);
+    // A timer can fire late, for example after the machine was asleep.
+    if (performance.now() - startedAt > REPEAT_WINDOW_MS) {
+      throw new UnknownResultError(status, { cause });
+    }
+  }
+}

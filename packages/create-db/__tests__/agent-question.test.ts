@@ -69,6 +69,13 @@ describe("the question at the end of the task", () => {
     expect(question).toContain(`npx create-db@latest status ${QUESTION_ID} --json`);
   });
 
+  it("has the agent run the claim command after every yes, wherever it runs", () => {
+    expect(question).toContain(
+      `If the user says yes, run npx create-db@latest claim ${QUESTION_ID} --open.`
+    );
+    expect(question).toContain("Then give them the claim URL again");
+  });
+
   it("leaves signing up to the user and asks only once", () => {
     expect(question).toContain("never do that for them");
     expect(question).toContain("Ask once per task");
@@ -98,13 +105,40 @@ describe("openUrlInBrowser on Windows", () => {
     Object.defineProperty(process, "platform", { value: platform });
   });
 
-  it("passes the whole URL as one argument, without a shell that splits it at &", () => {
+  const { claimUrl } = result(QUESTION_ID);
+  /** Open the claim URL while each program that is started ends with the next status. */
+  const openWith = (...statuses: (number | null)[]) => {
     Object.defineProperty(process, "platform", { value: "win32" });
-    const { claimUrl } = result(QUESTION_ID);
-    expect(openUrlInBrowser(claimUrl)).toEqual({ success: true });
-    expect(vi.mocked(spawnSync).mock.lastCall?.slice(0, 2)).toEqual([
-      "rundll32",
-      ["url.dll,FileProtocolHandler", claimUrl],
-    ]);
+    vi.mocked(spawnSync).mockClear();
+    for (const status of statuses) {
+      vi.mocked(spawnSync).mockReturnValueOnce({ status } as ReturnType<typeof spawnSync>);
+    }
+    const opened = openUrlInBrowser(claimUrl);
+    return { opened, calls: vi.mocked(spawnSync).mock.calls };
+  };
+
+  it("hands PowerShell the whole URL outside the command, where nothing splits it at &", () => {
+    const { opened, calls } = openWith(0);
+    expect(opened).toEqual({ success: true });
+    expect(calls).toHaveLength(1);
+    const [command, args, options] = calls[0]!;
+    expect(command).toMatch(/powershell\.exe$/);
+    expect(args?.join(" ")).not.toContain("http");
+    expect(options?.env?.CREATE_DB_OPEN_URL).toBe(claimUrl);
+  });
+
+  it("reports a failure when the default browser is missing", () => {
+    const { opened, calls } = openWith(3);
+    expect(opened).toEqual({ success: false, error: "Windows could not open it in a browser." });
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([1, null])("opens the whole URL without PowerShell when it can't run (%s)", (status) => {
+    const { opened, calls } = openWith(status, 0);
+    expect(opened).toEqual({ success: true });
+    expect(calls[1]?.[0]).toMatch(/rundll32\.exe$/);
+    expect(calls[1]?.[1]).toEqual(["url.dll,FileProtocolHandler", claimUrl]);
+    // rundll32 would pass it on, and the browser would open hidden.
+    expect(calls[1]?.[2]).not.toHaveProperty("windowsHide");
   });
 });

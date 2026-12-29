@@ -2,7 +2,7 @@ import { WorkflowEntrypoint, WorkflowEvent, WorkflowStep } from 'cloudflare:work
 import { MAX_TTL_MS } from './ttl';
 import { PosthogEventCapture } from './analytics';
 import { deleteUnclaimedProject, type DeletionResult } from './delete-project';
-import type { ProjectExpiry } from './project-expiry';
+import { isPostponed, projectRecord, type ProjectExpiry } from './project-expiry';
 
 type Params = Record<string, never>;
 
@@ -31,6 +31,27 @@ const PROJECTS_PAGE_SIZE = 1000;
 
 /** Time for a project's own workflow to delete it, tries included, before the sweep does. */
 const SWEEP_GRACE_MS = 15 * 60 * 1000;
+
+/** How many deletion times one step reads. */
+const TIMES_PER_STEP = 500;
+
+/**
+ * The projects among these whose deletion time was moved. One whose record
+ * cannot be read is not among them: its own step reads the record again before
+ * it deletes anything.
+ */
+async function findPostponed(expiry: DurableObjectNamespace<ProjectExpiry>, projectIDs: string[]): Promise<string[]> {
+	const postponed = await Promise.all(
+		projectIDs.map(async (id) => {
+			try {
+				return isPostponed(await projectRecord(expiry, id).read());
+			} catch {
+				return false;
+			}
+		}),
+	);
+	return projectIDs.filter((_, index) => postponed[index]);
+}
 
 export class DeleteStaleProjectsWorkflow extends WorkflowEntrypoint<Env, Params> {
 	async run(event: WorkflowEvent<Params>, step: WorkflowStep): Promise<void> {
@@ -87,9 +108,22 @@ export class DeleteStaleProjectsWorkflow extends WorkflowEntrypoint<Env, Params>
 
 		console.log(`Total projects: ${projects.length}, Stale projects: ${staleProjects.length}`);
 
-		const counts: Record<DeletionResult | 'failed', number> = { deleted: 0, claimed: 0, gone: 0, failed: 0 };
+		// A project with a later deletion time comes back every night until then.
+		// Its time is read together with others, so it costs no step of its own.
+		const postponed = new Set<string>();
+		for (let start = 0; start < staleProjects.length; start += TIMES_PER_STEP) {
+			const ids = staleProjects.slice(start, start + TIMES_PER_STEP).map(({ id }) => id);
+			try {
+				const later = await step.do(`read-deletion-times-${start / TIMES_PER_STEP}`, () => findPostponed(this.env.PROJECT_EXPIRY, ids));
+				later.forEach((id) => postponed.add(id));
+			} catch (error) {
+				console.error('Could not read deletion times, so each project is checked in its own step:', error);
+			}
+		}
 
-		for (const project of staleProjects) {
+		const counts: Record<DeletionResult | 'failed', number> = { deleted: 0, claimed: 0, postponed: postponed.size, gone: 0, failed: 0 };
+
+		for (const project of staleProjects.filter(({ id }) => !postponed.has(id))) {
 			try {
 				counts[await step.do(`delete-project-${project.id}`, () => deleteUnclaimedProject(this.env, project.id))] += 1;
 			} catch (error) {
@@ -111,6 +145,7 @@ export class DeleteStaleProjectsWorkflow extends WorkflowEntrypoint<Env, Params>
 					'stale-projects': staleProjects.length,
 					'deleted-projects': counts.deleted,
 					'claimed-projects': counts.claimed,
+					'postponed-projects': counts.postponed,
 					'gone-projects': counts.gone,
 					'failed-projects': counts.failed,
 				}),

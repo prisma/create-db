@@ -208,8 +208,21 @@ describe("telemetry", () => {
     expect(events(result.requests).length > 0).toBe(sent);
   });
 
+  it.each([
+    [[], {}, 1],
+    [["--no-telemetry"], {}, 0],
+    [["--json", "--no-telemetry"], {}, 0],
+    [[], { DO_NOT_TRACK: "1" }, 0],
+  ])("covers claim (%j %j)", async (flags, env, sent) => {
+    const result = await runCli(["claim", "proj_1", ...flags], { ...services(), ...env });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("/claim?projectID=proj_1");
+    expect(events(result.requests)).toHaveLength(sent);
+  });
+
   it("is in the help", async () => {
-    for (const args of [["--help"], ["create", "--help"], ["status", "--help"]]) {
+    for (const args of [["--help"], ["create", "--help"], ["status", "--help"], ["claim", "--help"]]) {
       const { stdout } = await runCli(args);
       expect(stdout).toContain("--no-telemetry");
       expect(stdout).not.toMatch(/^\s+--telemetry/m);

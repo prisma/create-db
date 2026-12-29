@@ -43,11 +43,12 @@ npx create-db --interactive
 # Output in JSON format
 npx create-db --json
 
-# The command returns once the database accepts a connection (30 s at most).
-# If it has not by then, the result is still printed, with a warning on stderr
-# and "ready": false in the JSON output ("pooledReady": false when only the
-# pooled connection string has not answered). Ctrl+C or SIGTERM during the
-# wait prints the result first, then exits with 130 or 143. Skip the wait:
+# The command returns once the direct connection works (30 s at most). The
+# pooled one can need up to 20 more seconds: a warning on stderr then says so,
+# and the JSON output has "pooledReady": false. If the direct one does not work
+# in time, the result is still printed, with a warning and "ready": false.
+# Ctrl+C or SIGTERM during the wait prints the result first, then exits with
+# 130 or 143. Skip the wait:
 npx create-db --no-wait
 
 # Show help
@@ -285,7 +286,7 @@ Both workers implement rate limiting:
 The system tracks usage via PostHog:
 
 - Database creation events. `create_db:database_created` and `create_db:database_creation_failed` from the CLI carry `create-duration-ms` (the create request) and `total-duration-ms` (from the start of the process, so it includes any time spent answering prompts). The programmatic `create()` sends only the first
-- The wait for a new database (`create_db:database_wait_finished`), sent by the CLI and `create()` when the wait ends, with the `project-id`, `wait-ms`, `wait-cap-ms` and `wait-outcome` (`ready`, `timeout`, `unreachable`, `unsupported`, or `interrupted` when the command or the caller of `create()` stopped the wait), and per connection string `direct-wait-*` and `pooled-wait-*`: outcome, milliseconds, attempts and the error code of the last failed attempt. It never carries a connection string, a host or a server message. `create_db:database_created` is still sent before the wait, so its durations do not include it. `create_db:cli_command_ran` has `has-no-wait-flag`
+- The wait for a new database (`create_db:database_wait_finished`), sent by the CLI and `create()` when the wait ends, with the `project-id`, `wait-ms`, `wait-cap-ms` and `wait-outcome` (`ready`, `pending` when only the pooled connection string had not answered yet, `timeout`, `unreachable`, `unsupported`, or `interrupted` when the command or the caller of `create()` stopped the wait), and per connection string `direct-wait-*` and `pooled-wait-*`: outcome, milliseconds, attempts and the error code of the last failed attempt. It never carries a connection string, a host or a server message. `create_db:database_created` is still sent before the wait, so its durations do not include it. `create_db:cli_command_ran` has `has-no-wait-flag`
 - Claim reminders (`create_db:claim_reminder_shown`), sent by the CLI when `create-db status` without a project ID prints a claim link, with the `project-id`, the `claim-state` (`unclaimed`, or `unknown` when the state could not be checked), `has-json-flag`, the command, the CLI version and the platform. Join it to `create_db:claim_successful` by `project-id` to count claims that followed a reminder. The reminder's claim link ends in `utm_content=reminder`, and the claim page passes that value on to sign-in
 - Claim attempts and successes
 - Claims of a replacement for an expired database (`create_db:claim_expired_recovered`)
