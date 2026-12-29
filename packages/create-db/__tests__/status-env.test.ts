@@ -680,6 +680,7 @@ describe("the create_db:claim_command_ran event", () => {
           command: "create-db",
           "project-id": "proj_fresh",
           "agent-question-variant": agentQuestionVariant("proj_fresh"),
+          agent: "none",
           "claim-state": "unclaimed",
           "has-open-flag": false,
           opened: false,
@@ -716,6 +717,13 @@ describe("the create_db:claim_command_ran event", () => {
       "project-id": projectId,
       "claim-state": state,
     });
+  });
+
+  it("names the agent that ran the command", async () => {
+    await runCli(["claim", "proj_fresh"], { CODEX_THREAD_ID: "private-thread-id" });
+    expect(analytics).toHaveLength(1);
+    expect(analytics[0]!.properties.agent).toBe("codex");
+    expect(JSON.stringify(analytics)).not.toContain("private-thread-id");
   });
 
   it("is not sent for an invalid project id", async () => {

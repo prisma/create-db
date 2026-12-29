@@ -1,6 +1,7 @@
 import { PosthogEventCapture } from './analytics';
 import { type FreebuffClick, clickObjectName } from './freebuff-click';
-import type { ProjectExpiry } from './project-expiry';
+import { proofHashes } from './keep-proof';
+import { projectRecord, type ProjectExpiry } from './project-expiry';
 import { clampTtlMs } from './ttl';
 
 /** The bindings a create needs, in the worker and in the `IdempotentCreate` object. */
@@ -63,15 +64,19 @@ export async function createProject(
 }
 
 /**
- * Keeps a project's deletion time for the claim page. Never throws: a failure
- * costs that page the exact time and nothing else.
+ * Opens the record of a new project: its deletion time, and the proofs its
+ * connection strings can make. Never throws: without a record, the project is
+ * deleted on time and the claim page cannot show when.
  */
-async function storeDeletionTime(env: CreateEnv, projectID: unknown, deleteAt: number): Promise<void> {
+async function openRecord(env: CreateEnv, projectID: unknown, deleteAt: number, connections: unknown): Promise<void> {
 	if (typeof projectID !== 'string' || !projectID) {
 		return;
 	}
 	try {
-		await env.PROJECT_EXPIRY.get(env.PROJECT_EXPIRY.idFromName(projectID)).store(deleteAt);
+		await projectRecord(env.PROJECT_EXPIRY, projectID).open({
+			deleteAt,
+			proofHashes: await proofHashes(projectID, connections),
+		});
 	} catch {
 		console.error('Error storing the deletion time');
 	}
@@ -116,7 +121,7 @@ export async function recordUpstreamCall(
 
 /**
  * The work after a create that its answer does not wait for: the delete
- * workflow, the deletion time, the data point and the PostHog event. Never
+ * workflow, the project's record, the data point and the PostHog event. Never
  * throws. Does nothing when the upstream answer is not JSON.
  */
 export async function finishCreate(
@@ -127,13 +132,14 @@ export async function finishCreate(
 	const { ok, text, deleteAt } = created;
 	try {
 		const response = JSON.parse(text);
-		const projectID = response.data ? response.data.id : response.id;
+		const project = response.data ?? response;
+		const projectID = project.id;
 
 		const workflowPromise = env.DELETE_DB_WORKFLOW.create({
 			params: { projectID, ttlMs, deleteAt },
 		});
 
-		const expiryPromise = ok ? storeDeletionTime(env, projectID, deleteAt) : Promise.resolve();
+		const expiryPromise = ok ? openRecord(env, projectID, deleteAt, project.database?.connections) : Promise.resolve();
 
 		await Promise.all([workflowPromise, expiryPromise, recordUpstreamCall(env, created, { region, analytics })]);
 	} catch (e) {

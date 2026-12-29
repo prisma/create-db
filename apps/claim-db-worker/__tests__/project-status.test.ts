@@ -325,13 +325,40 @@ describe("outcome of a claimed or deleted database", () => {
     await expect(readProjectStatus("proj_a")).resolves.toEqual({ state: "unknown" });
   });
 
-  it("stops waiting for a slow answer after 250 ms, and keeps the state", async () => {
+  it("waits for an answer that takes longer than 250 ms", async () => {
+    vi.useFakeTimers();
+    try {
+      getProjectOutcome.mockReturnValue(
+        new Promise((resolve) => setTimeout(() => resolve("claimed"), 900))
+      );
+      const result = readProjectStatus("proj_a");
+      await vi.advanceTimersByTimeAsync(900);
+      await expect(result).resolves.toEqual({
+        state: "claimed_or_deleted",
+        outcome: "claimed",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["after 1 s", undefined, 1000],
+    ["when the caller's time is up", 300, 300],
+    ["at once when the caller has no time left", -5, 0],
+  ])("stops waiting for a slow answer %s, and keeps the state", async (_, timeLeft, ms) => {
     vi.useFakeTimers();
     try {
       getProjectOutcome.mockReturnValue(new Promise(() => {}));
-      const result = readProjectStatus("proj_a");
-      await vi.advanceTimersByTimeAsync(250);
-      await expect(result).resolves.toEqual({ state: "claimed_or_deleted" });
+      const settled = vi.fn();
+      const result = readProjectStatus("proj_a", undefined, timeLeft);
+      void result.then(settled);
+      if (ms > 0) {
+        await vi.advanceTimersByTimeAsync(ms - 1);
+        expect(settled).not.toHaveBeenCalled();
+      }
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledWith({ state: "claimed_or_deleted" });
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
