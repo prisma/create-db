@@ -95,8 +95,8 @@ export async function requestKeep(
 	}
 
 	const answer = await requestAccount(env, { projectId, email, agent, keepUntil: toDeletionDate(kept.deleteAt), caller });
-	const refused = !answer.ok && answer.refused === true;
-	const deleteAt = await askTwice(() => record.settleKeep(kept.requestId, { refused }));
+	const settled = { answeredAt: Date.now(), refused: !answer.ok && answer.refused === true };
+	const deleteAt = await askTwice(() => record.settleKeep(kept.requestId, settled));
 	if (deleteAt && deleteAt < kept.deleteAt) {
 		// The workflow that waited for this time may be over.
 		scheduleDeletion(context, projectId, deleteAt);
@@ -116,7 +116,8 @@ export async function requestKeep(
 		success: true,
 		state: 'code_sent',
 		projectId,
-		deletionDate: toDeletionDate(kept.deleteAt),
+		// An earlier one when the user has already pressed "This wasn't me".
+		deletionDate: toDeletionDate(deleteAt ?? kept.deleteAt),
 		...(kept.claimLinkEndsAt && { claimLinkEndsAt: toDeletionDate(kept.claimLinkEndsAt) }),
 		codeExpiresAt: answer.codeExpiresAt,
 	};

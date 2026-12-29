@@ -91,6 +91,8 @@ type StoredRecord = {
 	keepRequests?: KeepRequests;
 	/** The deletion time without them. It comes back when none is left. */
 	deleteAtBefore?: number;
+	/** When "This wasn't me" was last pressed. */
+	declinedAt?: number;
 	/** A deletion waits until then, because a confirm has started. */
 	confirmingUntil?: number;
 	/** When the last deletion started. */
@@ -106,6 +108,7 @@ const REPLACED_BY_OUTCOME = [
 	'keepUntil',
 	'keepRequests',
 	'deleteAtBefore',
+	'declinedAt',
 	'confirmingUntil',
 	'deletingAt',
 ] satisfies Array<keyof StoredRecord>;
@@ -211,21 +214,23 @@ export class ProjectExpiry extends DurableObject {
 	}
 
 	/**
-	 * What the platform answered to a request. A refused one is taken out, and
-	 * after the last one the project has its earlier deletion time again. Without
-	 * a clear answer the platform may have sent the email, so such a request is
-	 * not refused. Returns the deletion time from now on, or null without one.
+	 * What the platform answered to a request, and when. A refused one is taken
+	 * out, and so is one that `decline` has ended since. After the last one the
+	 * project has its earlier deletion time again. Without a clear answer the
+	 * platform may have sent the email, so such a request is not refused. A repeat
+	 * with the same time changes nothing. Returns the deletion time from now on,
+	 * or null without one.
 	 */
-	async settleKeep(requestId: string, { refused }: { refused: boolean }): Promise<number | null> {
-		const { deleteAt, deleteAtBefore, keepRequests = {} } = await this.#load();
+	async settleKeep(requestId: string, { answeredAt, refused }: { answeredAt: number; refused: boolean }): Promise<number | null> {
+		const { deleteAt, deleteAtBefore, declinedAt = 0, keepRequests = {} } = await this.#load();
 		if (deleteAt === undefined || deleteAtBefore === undefined || !(requestId in keepRequests)) {
 			return deleteAt ?? null;
 		}
-		const now = Date.now();
 		const { [requestId]: _, ...others } = keepRequests;
+		const hasEnded = refused || answeredAt <= declinedAt;
 		// The platform has one request per project, so this one takes the place of those from before.
-		const left = refused ? others : { ...answeredAfter(now, others), [requestId]: now };
-		return this.#keepFor(left, { deleteAt, deleteAtBefore });
+		const left = hasEnded ? others : { ...answeredAfter(answeredAt, others), [requestId]: answeredAt };
+		return this.#keepFor(left, deleteAt, { deleteAtBefore });
 	}
 
 	/**
@@ -247,17 +252,20 @@ export class ProjectExpiry extends DurableObject {
 
 	/**
 	 * "This wasn't me", pressed at this time. It ends the requests that the
-	 * platform had answered by then. One that came later goes on, and so does one
-	 * without an answer yet, because its email names the later time. Without any,
-	 * the deletion time moves to `latest`, unless it is earlier already. Returns
-	 * the deletion time from now on, or null without one.
+	 * platform had answered by then. One that came later goes on, because its email
+	 * names the later time. One whose answer is not here yet waits for it. Without
+	 * any, the deletion time moves to `latest`, unless it is earlier already.
+	 * Returns the deletion time from now on, or null without one.
 	 */
 	async decline({ pressedAt, latest }: { pressedAt: number; latest: number }): Promise<number | null> {
-		const { deleteAt, keepRequests = {} } = await this.#load();
+		const { deleteAt, declinedAt = 0, keepRequests = {} } = await this.#load();
 		if (deleteAt === undefined) {
 			return null;
 		}
-		return this.#keepFor(answeredAfter(pressedAt, keepRequests), { deleteAt, deleteAtBefore: Math.min(deleteAt, latest) });
+		return this.#keepFor(answeredAfter(pressedAt, keepRequests), deleteAt, {
+			deleteAtBefore: Math.min(deleteAt, latest),
+			declinedAt: Math.max(declinedAt, pressedAt),
+		});
 	}
 
 	/**
@@ -313,9 +321,9 @@ export class ProjectExpiry extends DurableObject {
 	}
 
 	/** Leaves the deletion time as it is for these requests. Without any, it becomes `deleteAtBefore`. Returns the one it is then. */
-	async #keepFor(keepRequests: KeepRequests, { deleteAt, deleteAtBefore }: { deleteAt: number; deleteAtBefore: number }): Promise<number> {
-		const next = Object.keys(keepRequests).length > 0 ? deleteAt : deleteAtBefore;
-		await this.#moveTo(next, { keepRequests, deleteAtBefore });
+	async #keepFor(keepRequests: KeepRequests, deleteAt: number, changes: StoredRecord & { deleteAtBefore: number }): Promise<number> {
+		const next = Object.keys(keepRequests).length > 0 ? deleteAt : changes.deleteAtBefore;
+		await this.#moveTo(next, { ...changes, keepRequests });
 		return next;
 	}
 

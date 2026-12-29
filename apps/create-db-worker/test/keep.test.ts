@@ -563,7 +563,10 @@ describe('asking for a code', () => {
 		type Settle = Awaited<ReturnType<typeof newProject>>['record']['settleKeep'];
 
 		/** A request where the first `failures` tries to store the platform's answer fail, before or after they are stored. */
-		async function requestWith(failures: number, { stored, answer }: { stored: boolean; answer: () => Response }) {
+		async function requestWith(
+			failures: number,
+			{ stored, answer, meanwhile }: { stored: boolean; answer: () => Response; meanwhile?: (projectId: string) => Promise<void> },
+		) {
 			const project = await newProject();
 			const { record } = project;
 			let tries = 0;
@@ -578,15 +581,16 @@ describe('asking for a code', () => {
 							return deleteAt;
 						}
 					}
+					await meanwhile?.(project.id);
 					throw new Error('unavailable');
 				},
 				readDates: () => record.readDates(),
 			};
 			testEnv = makeEnv({ PROJECT_EXPIRY: { idFromName: String, get: () => failing } });
 			services.platform.request = answer;
-			const { status } = await requestKeep(project, testEnv);
+			const { status, json } = await requestKeep(project, testEnv);
 			expect(services.errors()).toEqual(Array(failures).fill('[keep] no answer from the record of a project'));
-			return { project, status, deleteAt: await project.record.read(), keepUntil: (await project.stored()).keepUntil };
+			return { project, status, body: json(), deleteAt: await project.record.read(), keepUntil: (await project.stored()).keepUntil };
 		}
 		const refused = () => platformError('rate-limit-exceeded', 429);
 
@@ -608,6 +612,28 @@ describe('asking for a code', () => {
 			expect(status).toBe(expected);
 			expect(deleteAt).toBe(keepUntil);
 			expect(workflows(testEnv)).toEqual([[project.id, keepUntil]]);
+		});
+
+		it.each([
+			['did not store it', false],
+			['stored it', true],
+		])('leaves the database three days when "This wasn\'t me" is pressed after a try that %s', async (_, stored) => {
+			const now = Math.floor(Date.now() / 1000) * 1000;
+			const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+			const { project, status, body, deleteAt } = await requestWith(1, {
+				stored,
+				answer: codeSent,
+				meanwhile: async (projectId) => {
+					clock.mockReturnValue(now + 1000);
+					services.platform.decline = () => declined(projectId);
+					expect(await callFromPage('declineKeepLink', makeEnv())).toBe('declined');
+					clock.mockReturnValue(now + 2000);
+				},
+			});
+			expect(status).toBe(202);
+			expect(deleteAt).toBe(now + 1000 + 3 * DAY_MS);
+			expect(body.deletionDate).toBe(toIso(now + 1000 + 3 * DAY_MS));
+			expect(workflows(testEnv)).toEqual([[project.id, deleteAt]]);
 		});
 	});
 

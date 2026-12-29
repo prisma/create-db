@@ -302,7 +302,7 @@ describe('POST /create with an Idempotency-Key', () => {
 		expect(repeat.deletionDate).toBe(toDeletionDate(deleteAt));
 		expect(Date.parse(repeat.deletionDate)).toBeGreaterThan(Date.parse(first.deletionDate) + 26 * 24 * HOUR_MS);
 
-		await projectRecord(expiries, first.data.id).settleKeep(requestId, { refused: true });
+		await projectRecord(expiries, first.data.id).settleKeep(requestId, { answeredAt: Date.now(), refused: true });
 		expect((await send(key)).json().deletionDate).toBe(first.deletionDate);
 	});
 
