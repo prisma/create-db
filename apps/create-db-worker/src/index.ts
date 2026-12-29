@@ -5,6 +5,7 @@ import { PosthogEventCapture } from './analytics';
 import { parseTtlMsInput, isTtlMsInRange, clampTtlMs } from './ttl';
 import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
 import { ProjectExpiry, type ProjectOutcome, toDeletionDate, withDeletionDate } from './project-expiry';
+import { handleAgentApi } from './agent-api';
 
 /** A workspace id without its `wksp_` prefix. */
 const WORKSPACE_PATH_PATTERN = /^\/freebuff\/workspaces\/([a-z0-9]{1,64})$/;
@@ -15,12 +16,15 @@ interface Env {
 	DELETE_STALE_WORKFLOW: Workflow;
 	CREATE_DB_RATE_LIMITER: RateLimit;
 	PROGRAMMATIC_RATE_LIMITER: RateLimit;
+	MCP_RATE_LIMITER: RateLimit;
 	CREATE_DB_DATASET: AnalyticsEngineDataset;
 	FREEBUFF_CLICK: DurableObjectNamespace<FreebuffClick>;
 	PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry>;
 	FREEBUFF_CONVERSION_API_KEY?: string;
 	POSTHOG_API_KEY?: string;
 	POSTHOG_API_HOST?: string;
+	/** `on` opens the MCP endpoint and the `/v1` HTTP API. Anything else, or nothing, keeps them closed. */
+	AGENT_API?: string;
 }
 
 export { DeleteDbWorkflow, DeleteStaleProjectsWorkflow, FreebuffClick, ProjectExpiry };
@@ -92,6 +96,30 @@ export const handler = {
 					},
 				},
 			);
+		}
+
+		// --- MCP endpoint and versioned HTTP API, for agents that can't run npx ---
+		// Both create and list through the routes below, as the same caller.
+		const callRoute = (path: string, body?: Record<string, unknown>) =>
+			handler.fetch(
+				new Request(new URL(path, url), {
+					method: body ? 'POST' : 'GET',
+					headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': clientIP },
+					body: body && JSON.stringify(body),
+				}),
+				env,
+				ctx,
+			);
+		const agentResponse = await handleAgentApi(request, {
+			env,
+			ctx,
+			clientIP,
+			userAgent: request.headers.get('user-agent'),
+			createProject: (body) => callRoute('/create', body),
+			listRegions: () => callRoute('/regions'),
+		});
+		if (agentResponse) {
+			return agentResponse;
 		}
 
 		// --- Test endpoint for rate limit testing ---
@@ -176,7 +204,7 @@ export const handler = {
 				name?: string;
 				analytics?: { eventName?: string; properties?: Record<string, unknown> };
 				userAgent?: string;
-				source?: 'programmatic' | 'cli';
+				source?: 'programmatic' | 'cli' | 'mcp' | 'api';
 				ttlMs?: unknown;
 				freebuffClickId?: unknown;
 			};

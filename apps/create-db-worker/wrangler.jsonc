@@ -71,6 +71,15 @@
 					"period": 60,
 				},
 			},
+			{
+				"name": "MCP_RATE_LIMITER",
+				"type": "ratelimit",
+				"namespace_id": "1007",
+				"simple": {
+					"limit": 20,
+					"period": 60,
+				},
+			},
 		],
 	},
 }

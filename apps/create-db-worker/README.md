@@ -7,12 +7,18 @@ Cloudflare Worker that creates Prisma database projects via the Prisma API.
 - `POST /create` - Create a new database project
 - `GET /regions` - List available regions
 
+For agents that can't run `npx create-db`. These answer only while the variable `AGENT_API` is `on`, and `405` otherwise:
+
+- `POST /mcp` - MCP server over Streamable HTTP, without sign-in and without sessions
+- `POST /v1/databases`, `GET /v1/regions` - Versioned HTTP API, described in [`HTTP_API.md`](HTTP_API.md)
+
 ## Key Files
 
 - **Main Logic:** [`src/index.ts`](src/index.ts) - Handles routing, project creation, and rate limiting
 - **Delete Workflow:** [`src/delete-workflow.ts`](src/delete-workflow.ts) - Deletes an unclaimed database at its deletion time (72 hours after creation by default, sooner with a shorter `ttlMs`)
 - **Deletion Time:** [`src/project-expiry.ts`](src/project-expiry.ts) - `POST /create` returns the deletion time as `deletionDate` (ISO 8601 UTC) and keeps it per project for the claim page. After a claim or a deletion it keeps only which of the two it was, for 90 days
 - **Rate Limiter:** [`src/rate-limiter.ts`](src/rate-limiter.ts) - 100 requests/minute limit
+- **Agent API:** [`src/agent-api/`](src/agent-api/) - The MCP server and the `/v1` HTTP API. Both return the JSON of `create-db --json`; `packages/create-db/__tests__/agent-api-contract.test.ts` fails when the two differ. MCP creates have a limiter of their own (`MCP_RATE_LIMITER`), `/v1` uses `PROGRAMMATIC_RATE_LIMITER`
 - **Configuration:** [`wrangler.jsonc`](wrangler.jsonc) - KV namespace and deployment settings
 
 ## Development
@@ -21,6 +27,15 @@ Cloudflare Worker that creates Prisma database projects via the Prisma API.
 npm install
 npx wrangler dev
 ```
+
+To try the MCP server, set `AGENT_API`, then add it to a client:
+
+```bash
+npx wrangler dev --var AGENT_API:on
+claude mcp add --transport http create-db http://localhost:8787/mcp
+```
+
+Every create through a local worker with a real `INTEGRATION_TOKEN` makes a real database.
 
 ## Secrets
 
