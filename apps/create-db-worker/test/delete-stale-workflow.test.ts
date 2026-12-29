@@ -19,9 +19,14 @@ function page(data: { id: string; createdAt: string }[], nextCursor: string | nu
 }
 
 const storeOutcome = vi.fn().mockResolvedValue(undefined);
-const expiry = { idFromName: (name: string) => name, get: (id: string) => ({ storeOutcome: (outcome: string) => storeOutcome(id, outcome) }) };
+const readOutcome = vi.fn();
+const expiry = {
+	idFromName: (name: string) => name,
+	get: (id: string) => ({ storeOutcome: (outcome: string) => storeOutcome(id, outcome), readOutcome: () => readOutcome(id) }),
+};
+const POSTHOG = { POSTHOG_API_HOST: 'https://posthog.example.test', POSTHOG_API_KEY: 'phc_test' };
 
-async function runWorkflow() {
+async function runWorkflow(extraEnv: Record<string, unknown> = {}) {
 	const stepNames: string[] = [];
 	const step = {
 		do: async (name: string, callback: () => Promise<unknown>) => {
@@ -31,7 +36,7 @@ async function runWorkflow() {
 	};
 	// workerd only constructs a WorkflowEntrypoint itself, so run the method on a stand-in `this`
 	await DeleteStaleProjectsWorkflow.prototype.run.call(
-		{ env: { INTEGRATION_TOKEN: 'test-token', PROJECT_EXPIRY: expiry } } as any,
+		{ env: { INTEGRATION_TOKEN: 'test-token', PROJECT_EXPIRY: expiry, ...extraEnv } } as any,
 		{} as any,
 		step as any,
 	);
@@ -46,6 +51,8 @@ describe('DeleteStaleProjectsWorkflow', () => {
 	}
 
 	beforeEach(() => {
+		storeOutcome.mockClear();
+		readOutcome.mockReset().mockResolvedValue(null);
 		fetchMock = vi.fn();
 		vi.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
 	});
@@ -85,6 +92,24 @@ describe('DeleteStaleProjectsWorkflow', () => {
 		expect(new Set(stepNames).size).toBe(stepNames.length);
 	});
 
+	it("leaves a project that has just expired to its own workflow", async () => {
+		fetchMock
+			.mockResolvedValueOnce(
+				page(
+					[
+						{ id: 'just-expired', createdAt: hoursAgo(MAX_TTL_HOURS + 0.2) },
+						{ id: 'left-behind', createdAt: hoursAgo(MAX_TTL_HOURS + 0.3) },
+					],
+					null,
+				),
+			)
+			.mockImplementation(async () => new Response(null, { status: 200 }));
+
+		await runWorkflow();
+
+		expect(requestsTo('DELETE').map((url) => url.pathname)).toEqual(['/v1/projects/left-behind']);
+	});
+
 	it('stops after one page when there are no more projects', async () => {
 		fetchMock.mockResolvedValueOnce(page([{ id: 'fresh-1', createdAt: hoursAgo(1) }], null));
 
@@ -121,5 +146,64 @@ describe('DeleteStaleProjectsWorkflow', () => {
 		fetchMock.mockResolvedValueOnce(new Response(null, { status: 500, statusText: 'Server Error' }));
 
 		await expect(runWorkflow()).rejects.toThrow('Failed to fetch projects');
+	});
+
+	/** Three stale projects: one is deleted, one is claimed, and `bad` cannot be deleted. */
+	function mixedSweep(bad = 500) {
+		readOutcome.mockImplementation(async (id: string) => (id === 'claimed-1' ? 'claimed' : null));
+		fetchMock.mockImplementation(async (url: string | URL, init?: RequestInit) => {
+			const { host, pathname } = new URL(url);
+			if (host === 'posthog.example.test') return new Response(null, { status: 200 });
+			if (init?.method === 'GET') {
+				return page(
+					['bad', 'claimed-1', 'stale-1'].map((id) => ({ id, createdAt: hoursAgo(MAX_TTL_HOURS + 1) })),
+					null,
+				);
+			}
+			return new Response(null, { status: pathname.endsWith('/bad') ? bad : 200 });
+		});
+	}
+
+	function sweepEvent() {
+		const call = fetchMock.mock.calls.find(([url]) => String(url).startsWith(POSTHOG.POSTHOG_API_HOST));
+		return call && JSON.parse(call[1].body);
+	}
+
+	it('goes on after a project that cannot be deleted, then fails', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		mixedSweep();
+
+		await expect(runWorkflow(POSTHOG)).rejects.toThrow('Failed to delete 1 of 3 stale projects');
+
+		expect(requestsTo('DELETE').map((url) => url.pathname)).toEqual(['/v1/projects/bad', '/v1/projects/stale-1']);
+		expect(storeOutcome.mock.calls).toEqual([['stale-1', 'deleted']]);
+		expect(sweepEvent()).toMatchObject({
+			event: 'create_db:sweep_finished',
+			properties: {
+				'total-projects': 3,
+				'stale-projects': 3,
+				'deleted-projects': 1,
+				'claimed-projects': 1,
+				'gone-projects': 0,
+				'failed-projects': 1,
+			},
+		});
+	});
+
+	it('counts a project that is already gone, and does not fail', async () => {
+		mixedSweep(404);
+
+		await runWorkflow(POSTHOG);
+
+		expect(sweepEvent().properties).toMatchObject({ 'gone-projects': 1, 'failed-projects': 0 });
+	});
+
+	it('finishes when the sweep cannot be reported', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		fetchMock.mockImplementation(async (url: string | URL) =>
+			String(url).startsWith(POSTHOG.POSTHOG_API_HOST) ? new Response(null, { status: 503 }) : page([], null),
+		);
+
+		await expect(runWorkflow(POSTHOG)).resolves.toBeDefined();
 	});
 });
