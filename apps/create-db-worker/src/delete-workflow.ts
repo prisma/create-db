@@ -1,6 +1,7 @@
 import { WorkflowEntrypoint, WorkflowEvent, WorkflowStep } from 'cloudflare:workers';
 import { parseTtlMsInput, clampTtlMs } from './ttl';
-import { recordDeletion, type ProjectExpiry } from './project-expiry';
+import { deleteUnclaimedProject } from './delete-project';
+import type { ProjectExpiry } from './project-expiry';
 
 type Params = {
 	projectID: string;
@@ -47,19 +48,9 @@ export class DeleteDbWorkflow extends WorkflowEntrypoint<Env, Params> {
 			await step.sleep(`wait ${effectiveTtlSeconds} seconds`, `${effectiveTtlSeconds} seconds`);
 		}
 
-		const res = await fetch(`https://api.prisma.io/v1/projects/${projectID}`, {
-			method: 'DELETE',
-			headers: {
-				'Content-Type': 'application/json',
-				Authorization: `Bearer ${this.env.INTEGRATION_TOKEN}`,
-			},
-		});
-
-		if (!res.ok) {
-			throw new Error(`Failed to delete project: ${res.statusText}`);
-		}
-
-		await recordDeletion(this.env.PROJECT_EXPIRY, projectID);
+		// A step is tried again when it fails. If every try fails, the daily sweep
+		// deletes the project.
+		await step.do('delete the project unless it was claimed', () => deleteUnclaimedProject(this.env, projectID));
 	}
 }
 

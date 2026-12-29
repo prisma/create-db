@@ -1,3 +1,4 @@
+import { agentQuestionVariant } from "../src/utils/agent-question-variant.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import path from "path";
@@ -72,6 +73,7 @@ describe("create_db:database_created", () => {
       utm_source: "create-db",
       "project-id": "proj_1",
       "claim-message-variant": "final",
+      "agent-question-variant": agentQuestionVariant("proj_1"),
       "cli-version": PACKAGE_VERSION,
       platform: process.platform,
       "has-json-flag": true,

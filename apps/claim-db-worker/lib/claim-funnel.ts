@@ -17,6 +17,7 @@
 
 /** The callback step that failed, on `create_db:claim_failed`. */
 export const FAILURE_STEPS = [
+  "state-check",
   "token-exchange",
   "project-check",
   "transfer",

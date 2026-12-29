@@ -1338,7 +1338,8 @@ describe("pooled connection string", () => {
         connectionString: CONNECTION_STRING,
         pooledConnectionString: POOLED_CONNECTION_STRING,
       });
-      expect(Object.keys(json).slice(0, 4)).toEqual([
+      expect(Object.keys(json).slice(0, 5)).toEqual([
+        "readFirst",
         "success",
         "connectionString",
         "pooledConnectionString",

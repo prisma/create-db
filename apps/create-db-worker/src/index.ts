@@ -9,6 +9,9 @@ import { ProjectExpiry, type ProjectOutcome, toDeletionDate, withDeletionDate } 
 /** A workspace id without its `wksp_` prefix. */
 const WORKSPACE_PATH_PATTERN = /^\/freebuff\/workspaces\/([a-z0-9]{1,64})$/;
 
+/** The limit of `PROGRAMMATIC_RATE_LIMITER` in wrangler.jsonc, for the error message. */
+const PROGRAMMATIC_LIMIT_PER_MINUTE = 5;
+
 interface Env {
 	INTEGRATION_TOKEN: string;
 	DELETE_DB_WORKFLOW: Workflow;
@@ -214,11 +217,11 @@ export const handler = {
 						return new Response(
 							JSON.stringify({
 								error: 'RATE_LIMIT_EXCEEDED',
-								message: 'Rate limit exceeded for programmatic database creation. You can create up to 1 database per minute. Please try again later.',
+								message: `Rate limit exceeded for programmatic database creation. You can create up to ${PROGRAMMATIC_LIMIT_PER_MINUTE} databases per minute. Please try again later.`,
 								rateLimitInfo: {
 									retryAfterMs: 60000, // Approximate - Cloudflare doesn't expose exact timing
-									currentCount: 1,
-									maxRequests: 1,
+									currentCount: PROGRAMMATIC_LIMIT_PER_MINUTE,
+									maxRequests: PROGRAMMATIC_LIMIT_PER_MINUTE,
 								},
 							}),
 							{

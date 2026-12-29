@@ -174,7 +174,8 @@ describe("create waits until the database accepts a connection", () => {
     expect(output).toMatchObject({ success: true, ready: true, projectId: PROJECT_ID });
     expect(output).not.toHaveProperty("pooledReady");
     expect(output).not.toHaveProperty("warnings");
-    expect(Object.keys(output).slice(0, 4)).toEqual([
+    expect(Object.keys(output).slice(0, 5)).toEqual([
+      "readFirst",
       "success",
       "connectionString",
       "ready",
@@ -288,6 +289,7 @@ describe("create without the wait", () => {
     expect(output).not.toHaveProperty("pooledReady");
     expect(output).not.toHaveProperty("warnings");
     expect(Object.keys(output)).toEqual([
+      "readFirst",
       "success",
       "connectionString",
       "pooledConnectionString",
@@ -401,7 +403,8 @@ describe("create when the database does not answer in time", () => {
           "The pooled connection string did not accept a connection within 600 ms; the direct one did. Retry it in a few seconds, or use the direct connection string until then.",
       },
     ]);
-    expect(Object.keys(output).slice(0, 6)).toEqual([
+    expect(Object.keys(output).slice(0, 7)).toEqual([
+      "readFirst",
       "success",
       "connectionString",
       "pooledConnectionString",
@@ -576,6 +579,7 @@ describe.skipIf(process.platform === "win32")("create stopped by a signal during
         warnings: [{ code: "database_wait_interrupted", message: STOPPED }],
       });
       expect(Object.keys(output)).toEqual([
+        "readFirst",
         "success",
         "connectionString",
         "ready",

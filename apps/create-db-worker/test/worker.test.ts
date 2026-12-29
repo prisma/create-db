@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { env, createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { handler as worker } from '../src/index';
 import { MAX_TTL_MS } from '../src/ttl';
+import wranglerConfig from '../wrangler.jsonc?raw';
 
 const mockEnv = {
 	...env,
@@ -253,5 +254,28 @@ describe('rate limiting', () => {
 		const res = await worker.fetch(makeRequest('/create', { method: 'POST' }), rateLimitedEnv as any, ctx);
 		await waitOnExecutionContext(ctx);
 		expect(res.status).toBe(429);
+	});
+});
+
+describe('POST /create over the programmatic limit', () => {
+	it('names the limit that wrangler.jsonc sets', async () => {
+		const ctx = createExecutionContext();
+		const res = await worker.fetch(
+			makeRequest('/create', {
+				method: 'POST',
+				body: JSON.stringify({ region: 'us-east-1', name: 'my-db', source: 'programmatic' }),
+				headers: { 'Content-Type': 'application/json' },
+			}),
+			{ ...mockEnv, PROGRAMMATIC_RATE_LIMITER: { limit: vi.fn().mockResolvedValue({ success: false }) } } as any,
+			ctx,
+		);
+		await waitOnExecutionContext(ctx);
+
+		const limit = wranglerConfig.match(/"PROGRAMMATIC_RATE_LIMITER"[\s\S]*?"limit": (\d+)/)?.[1];
+		expect(limit).toBeDefined();
+		expect(res.status).toBe(429);
+		const body = await res.json<{ message: string; rateLimitInfo: { maxRequests: number } }>();
+		expect(body.message).toContain(`up to ${limit} databases per minute`);
+		expect(body.rateLimitInfo.maxRequests).toBe(Number(limit));
 	});
 });

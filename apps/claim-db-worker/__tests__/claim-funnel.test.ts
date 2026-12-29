@@ -72,9 +72,12 @@ function eventsNamed(name: string) {
   return sentEvents().filter((e) => e.event === name);
 }
 
+const STATE = "0123456789abcdef0123456789abcdef";
+
 function callback(query: string) {
   return new NextRequest(
-    `https://create-db.prisma.io/api/auth/callback?${query}`
+    `https://create-db.prisma.io/api/auth/callback?${query}`,
+    { headers: { cookie: `__Host-claim-state=${STATE}` } }
   );
 }
 
@@ -195,7 +198,7 @@ describe("callback received", () => {
       transferResponse: {},
     });
 
-    await GET(callback("code=secret-code&state=secret-state&projectID=proj_a"));
+    await GET(callback(`code=secret-code&state=${STATE}&projectID=proj_a`));
 
     await drainWorkerTasks();
     const events = sentEvents();
@@ -208,7 +211,7 @@ describe("callback received", () => {
       "has-code": true,
     });
     expect(JSON.stringify(events)).not.toMatch(
-      /secret-code|secret-state|user-token|current_url|user_agent|callback\?/
+      /secret-code|0123456789abcdef|user-token|current_url|user_agent|callback\?/
     );
   });
 
@@ -219,7 +222,7 @@ describe("callback received", () => {
 
     await GET(
       callback(
-        "error=access_denied&error_description=The+user+said+no&state=s&projectID=proj_a"
+        `error=access_denied&error_description=The+user+said+no&state=${STATE}&projectID=proj_a`
       )
     );
 
@@ -242,7 +245,7 @@ describe("callback received", () => {
       new TokenExchangeError(400, '{"error":"invalid_grant"}')
     );
 
-    await GET(callback("code=c&state=s&projectID=proj_a"));
+    await GET(callback(`code=c&state=${STATE}&projectID=proj_a`));
 
     await drainWorkerTasks();
     expect(sentEvents().map((e) => e.event)).toEqual([
@@ -263,7 +266,7 @@ describe("outcome", () => {
         : { ok: false, status: 404, json: async () => ({}) }
     );
 
-    await GET(callback("code=c&state=s&projectID=proj_a"));
+    await GET(callback(`code=c&state=${STATE}&projectID=proj_a`));
 
     await drainWorkerTasks();
     const [failed] = eventsNamed("create_db:claim_failed");
@@ -282,7 +285,7 @@ describe("outcome", () => {
         : { ok: false, status: 500, json: async () => ({}) }
     );
 
-    const res = await GET(callback("code=c&state=s&projectID=proj_a"));
+    const res = await GET(callback(`code=c&state=${STATE}&projectID=proj_a`));
 
     await drainWorkerTasks();
     const [failed] = eventsNamed("create_db:claim_failed");
@@ -310,7 +313,7 @@ describe("outcome", () => {
       return { ok: true, json: async () => ({}) };
     });
 
-    await GET(callback("code=c&state=s&projectID=proj_a"));
+    await GET(callback(`code=c&state=${STATE}&projectID=proj_a`));
 
     await drainWorkerTasks();
     expect(sentEvents().map((e) => e.event)).toEqual([
@@ -339,7 +342,7 @@ describe("outcome", () => {
       transferResponse: null,
     });
 
-    await GET(callback("code=c&state=s&projectID=proj_a"));
+    await GET(callback(`code=c&state=${STATE}&projectID=proj_a`));
 
     await drainWorkerTasks();
     const [failed] = eventsNamed("create_db:claim_failed");
@@ -363,7 +366,7 @@ describe("claim telemetry boundaries", () => {
   });
 
   it("stops at an invalid id, without telemetry", async () => {
-    await GET(callback("code=c&state=s&projectID=private%40example.invalid"));
+    await GET(callback(`code=c&state=${STATE}&projectID=private%40example.invalid`));
     await drainWorkerTasks();
     expect(exchangeCodeForToken).not.toHaveBeenCalled();
     expect(sentEvents()).toEqual([]);
@@ -394,7 +397,7 @@ describe("claim telemetry boundaries", () => {
       new TokenExchangeError(400, '{"error":"invalid_grant"}')
     );
     const response = await GET(
-      callback("code=c&state=s&projectID=a&recover=1")
+      callback(`code=c&state=${STATE}&projectID=a&recover=1`)
     );
     expect(response.headers.get("location")).toContain(
       "https://auth.prisma.io/"
@@ -447,7 +450,7 @@ describe("claim telemetry boundaries", () => {
       });
       try {
         const response = await GET(
-          callback("code=private&state=private&projectID=a")
+          callback(`code=private&state=${STATE}&projectID=a`)
         );
         expect(response.headers.get("location")).toContain("/success");
         expect(sentEvents().map((e) => e.event)).toEqual([
@@ -475,7 +478,7 @@ describe("claim telemetry boundaries", () => {
       if (url.includes("proxyhog")) throw new Error("private-transport-detail");
       return { ok: true, json: async () => ({}) };
     });
-    const response = await GET(callback("code=c&state=s&projectID=a"));
+    const response = await GET(callback(`code=c&state=${STATE}&projectID=a`));
     expect(response.headers.get("location")).toContain("/success");
     expect(await drainWorkerTasks()).toBe(2);
     expect(sentEvents().map((e) => e.event)).toEqual([

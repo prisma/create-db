@@ -4,6 +4,7 @@ import { createClaimEventQueue } from "@/lib/analytics";
 import { signInStartedProperties } from "@/lib/claim-funnel";
 import { parseClaimPageVariant } from "@/lib/claim-page-variant";
 import { parseSignInMethod } from "@/lib/sign-in-method";
+import { generateState, rememberState } from "@/lib/sign-in-state";
 
 export async function POST(request: NextRequest) {
   const body: {
@@ -26,9 +27,11 @@ export async function POST(request: NextRequest) {
 
   // The claim page's own tags, from the CLI that made the database. Only
   // known command names pass; see `claimCampaign`.
+  const state = generateState();
   const authUrl = buildAuthUrl(
     clientId,
     redirectUri.toString(),
+    state,
     body.utm,
     body.source,
     { method, variant: parseClaimPageVariant(body.variant) }
@@ -48,5 +51,7 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  return NextResponse.json({ authUrl });
+  const response = NextResponse.json({ authUrl });
+  rememberState(request, response, state);
+  return response;
 }

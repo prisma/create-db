@@ -96,7 +96,8 @@ describe("auth callback API", () => {
         });
 
       const request = new NextRequest(
-        "http://localhost:3000/api/auth/callback?code=test-code&state=test-state&projectID=test-project-123"
+        "http://localhost:3000/api/auth/callback?code=test-code&state=0123456789abcdef0123456789abcdef&projectID=test-project-123",
+        { headers: { cookie: "claim-state=0123456789abcdef0123456789abcdef" } }
       );
 
       await GET(request);
@@ -180,7 +181,8 @@ describe("auth callback API", () => {
         });
 
         const request = new NextRequest(
-          "http://localhost:3000/api/auth/callback?code=test-code&state=test-state&projectID=test-project-123"
+          "http://localhost:3000/api/auth/callback?code=test-code&state=0123456789abcdef0123456789abcdef&projectID=test-project-123",
+        { headers: { cookie: "claim-state=0123456789abcdef0123456789abcdef" } }
         );
         await GET(request);
 
@@ -260,7 +262,8 @@ describe("auth callback API", () => {
       );
 
       const request = new NextRequest(
-        "http://localhost:3000/api/auth/callback?code=invalid-code&state=test-state&projectID=test-project-123"
+        "http://localhost:3000/api/auth/callback?code=invalid-code&state=0123456789abcdef0123456789abcdef&projectID=test-project-123",
+        { headers: { cookie: "claim-state=0123456789abcdef0123456789abcdef" } }
       );
 
       await GET(request);
@@ -301,7 +304,8 @@ describe("auth callback API", () => {
       );
 
       const request = new NextRequest(
-        "http://localhost:3000/api/auth/callback?code=test-code&state=test-state&projectID=test-project-123"
+        "http://localhost:3000/api/auth/callback?code=test-code&state=0123456789abcdef0123456789abcdef&projectID=test-project-123",
+        { headers: { cookie: "claim-state=0123456789abcdef0123456789abcdef" } }
       );
 
       await GET(request);
