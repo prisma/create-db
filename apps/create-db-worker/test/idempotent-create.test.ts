@@ -493,6 +493,8 @@ describe('POST /create with an Idempotency-Key', () => {
 			expect(gone.json().error).toBe('database_gone');
 		}
 		expect(projectCalls()).toHaveLength(1);
+		// Remembered after the first 404: repeats must not use up the API's limit.
+		expect(connectionCalls()).toHaveLength(1);
 	});
 
 	it('refuses the same key with another region or lifetime', async () => {

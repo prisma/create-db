@@ -20,16 +20,16 @@ A client can send an `Idempotency-Key` header with `POST /create`. If it loses t
 | Status | `error` | Meaning |
 |---|---|---|
 | 400 | `invalid_idempotency_key` | The key is not a random version 4 UUID |
-| 403 | `no_more_credentials` | The key already got 5 new connection strings. Use a new key for another database |
+| 403 | `no_more_credentials` | The key used its 5 attempts to get a new connection string, lost and failed ones included. Use a new key for another database |
 | 409 | `create_in_progress` | The result of an earlier create is not known. Repeat after the seconds in `Retry-After`, at most 60 |
 | 410 | `database_gone` | The database was claimed or deleted. Use a new key for another database |
 | 422 | `idempotency_key_mismatch` | The key was used with another `region` or `ttlMs` |
 | 502 | `upstream_unavailable` | The Prisma API gave no complete answer. Repeat with the same key after `Retry-After` |
 | 503 | `idempotency_unavailable` | The worker could not look up the key or finish the request, and does not create a database without it. Repeat with the same key after `Retry-After` |
 
-An error from the Prisma API is passed on as it is. After a 4xx no database was made, so the next request with the same key can create one at once. After a 5xx, or no answer, one may have been made: the key is blocked for 60 seconds, and the answer has `Retry-After`.
+An error from the Prisma API is passed on as it is. After a 4xx on a create, no database was made, so the next request with the same key can create one at once. After a 5xx or no answer, one may have been made: the key is blocked for 60 seconds, and the answer has `Retry-After`. An error on a repeat for a database that exists blocks nothing.
 
-**A second database is still possible** in one case: the Prisma API made the first one, its answer was lost or was a 5xx, and the client repeats the request after those 60 seconds. Nobody has the first database's connection string or claim link, and the daily sweep deletes it.
+**A second database is still possible** in one case: the Prisma API made the first one, its answer was a 5xx or was lost before the worker could store it, and the client repeats the request after those 60 seconds. Nobody has the first database's connection string or claim link, and the daily sweep deletes it.
 
 **Turning it off:** `GET /health` answers `"idempotencyKeys": true`, and the CLI sends a key only when it does. Take that field out and deploy.
 

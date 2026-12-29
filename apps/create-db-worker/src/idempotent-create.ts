@@ -125,8 +125,10 @@ type CreatedRecord = RecordBase & {
 	projectName?: string;
 	databaseID?: string;
 	databaseName?: string;
-	/** New credentials issued so far. */
+	/** Attempts to issue a new credential so far, without the ones the API refused. */
 	credentials: number;
+	/** The database was claimed or deleted, so the API is not asked about it again. */
+	gone?: true;
 };
 
 /** `creating` is written before the upstream call, so it outlives this object's memory. */
@@ -244,7 +246,8 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 					credentials: 0,
 				});
 			} catch {
-				// The caller still gets this database. Only a repeat would not find it.
+				// A repeat will not find this database. Durable Objects may also hold
+				// back this answer after a failed write, so the caller may not get it.
 				console.error('Error storing the idempotent create');
 			}
 			if (request.freebuffClickId) {
@@ -274,11 +277,14 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 	/** Answers for the database this key already has, in the shape of a create, with a new credential. */
 	async #issueCredential(record: CreatedRecord, userAgent: string | undefined): Promise<Answer> {
 		const { projectID, databaseID } = record;
+		if (record.gone) {
+			return databaseGoneAnswer();
+		}
 		if (!databaseID || record.credentials >= MAX_NEW_CREDENTIALS) {
 			return errorAnswer(
 				403,
 				'no_more_credentials',
-				`This Idempotency-Key cannot get another connection string: at most ${MAX_NEW_CREDENTIALS} are issued after the first. Use a new key to create another database.`,
+				`This Idempotency-Key cannot get another connection string: it has used its ${MAX_NEW_CREDENTIALS} attempts after the first. Use a new key to create another database.`,
 			);
 		}
 		// Counted before the call, so a lost answer counts as well.
@@ -302,16 +308,15 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 			return noCredentialAnswer();
 		}
 
+		// A claim moves the project out of this worker's reach, so it looks deleted.
+		// Remembered, so that more repeats do not use up the API's limit, which the
+		// deletions share.
+		if (response.status === 404) {
+			await this.#save({ ...record, gone: true });
+			return databaseGoneAnswer();
+		}
 		if (!response.ok && !isUnclear(response.status)) {
 			await this.#save(record);
-		}
-		// A claim moves the project out of this worker's reach, so it looks deleted.
-		if (response.status === 404) {
-			return errorAnswer(
-				410,
-				'database_gone',
-				'The database of this Idempotency-Key was claimed or deleted. Use a new key to create another database.',
-			);
 		}
 		if (!response.ok) {
 			return { status: response.status, headers: JSON_HEADERS, body: responseText };
@@ -364,6 +369,14 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 		}
 		await this.#clear();
 	}
+}
+
+function databaseGoneAnswer(): Answer {
+	return errorAnswer(
+		410,
+		'database_gone',
+		'The database of this Idempotency-Key was claimed or deleted. Use a new key to create another database.',
+	);
 }
 
 function noCredentialAnswer(): Answer {
