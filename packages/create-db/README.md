@@ -217,7 +217,7 @@ When using `--json` with `create`, the output includes:
 
 | Field | When to use it |
 |-------|----------------|
-| `readFirst` | Which two fields are secret. The other fields can be read and shown to the user. |
+| `readFirst` | Which fields are secret. The other fields can be read and shown to the user. |
 | `agentGuidance` | Optional Prisma skills and app hosting on Prisma Compute. Claim the database before deploying. |
 | `userMessage` | A sentence to show the user as is, with the claim URL and the deletion time. |
 | `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. With a `pooledConnectionString`, which connection string to use for what. |

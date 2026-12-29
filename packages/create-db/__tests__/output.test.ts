@@ -845,15 +845,24 @@ describe("formatJsonResult", () => {
     );
   });
 
-  it("says first which two fields are secret, so agents do not hide the claim URL too", () => {
+  it("says first which fields are secret, so agents do not hide the claim URL too", () => {
     const json = formatJsonResult(
       { ...sampleResult, connectionString: "postgresql://user:test-password@host:5432/postgres" },
       [{ code: "browser_open_failed", message: "Could not open." }]
     );
     expect(Object.keys(json)[0]).toBe("readFirst");
-    expect(json.readFirst).toContain("Only connectionString and pooledConnectionString are secret");
+    expect(json.readFirst).toMatch(/^Only connectionString is secret\. /);
     expect(json.readFirst).toContain("claimUrl");
     expect(json.readFirst).not.toContain("test-password");
+
+    const pooled = formatJsonResult({
+      ...sampleResult,
+      pooledConnectionString: "postgresql://user:test-password@pooled-host:5432/postgres",
+    });
+    expect(pooled.readFirst).toMatch(
+      /^Only connectionString and pooledConnectionString are secret\. /
+    );
+    expect(pooled.readFirst).not.toContain("test-password");
   });
 
   it("lists warnings only when there are some, and keeps finalStep last", () => {
