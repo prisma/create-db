@@ -530,19 +530,85 @@ describe('asking for a code', () => {
 		});
 	});
 
-	it('keeps its promise when "This wasn\'t me" for an older email arrives while the platform sends the new one', async () => {
-		const project = await newProject();
-		services.platform.decline = () => declined(project.id);
-		services.platform.request = async () => {
-			await callFromPage('declineKeepLink', testEnv);
-			return codeSent();
-		};
-		const answer = await requestKeep(project, testEnv, { telemetry: false });
-		const { keepUntil } = await project.stored();
+	describe('while "This wasn\'t me" arrives for an older email', () => {
+		/** A second request. The button in the email of the first one is pressed before the platform answers. */
+		async function pressedMeanwhile(answer: () => Response) {
+			const project = await newProject();
+			await requestKeep(project, makeEnv());
+			services.platform.decline = () => declined(project.id);
+			services.platform.request = async () => {
+				expect(await callFromPage('declineKeepLink', testEnv)).toBe('declined');
+				return answer();
+			};
+			const { status, json } = await requestKeep(project, testEnv);
+			return { project, status, body: json(), deleteAt: await project.record.read(), keepUntil: (await project.stored()).keepUntil };
+		}
 
-		expect(answer.json()).toMatchObject({ deletionDate: toIso(keepUntil), claimLinkEndsAt: toIso(project.deleteAt) });
-		expect(await project.record.read()).toBe(keepUntil);
-		expect(workflows(testEnv)).toContainEqual([project.id, keepUntil]);
+		it('keeps its promise when the platform sends the new one', async () => {
+			const { project, body, deleteAt, keepUntil } = await pressedMeanwhile(codeSent);
+			expect(body).toMatchObject({ deletionDate: toIso(keepUntil), claimLinkEndsAt: toIso(project.deleteAt) });
+			expect(deleteAt).toBe(keepUntil);
+			expect(workflows(testEnv)).toEqual([]);
+		});
+
+		it('leaves the database three days when the platform refuses the new one', async () => {
+			const { project, status, deleteAt } = await pressedMeanwhile(() => platformError('rate-limit-exceeded', 429));
+			expect(status).toBe(429);
+			expect(deleteAt).toBeLessThanOrEqual(Date.now() + 3 * DAY_MS);
+			expect(workflows(testEnv)).toEqual([[project.id, deleteAt]]);
+		});
+	});
+
+	describe('when the record of the project does not say that it has stored the answer', () => {
+		type Settle = Awaited<ReturnType<typeof newProject>>['record']['settleKeep'];
+
+		/** A request where the first `failures` tries to store the platform's answer fail, before or after they are stored. */
+		async function requestWith(failures: number, { stored, answer }: { stored: boolean; answer: () => Response }) {
+			const project = await newProject();
+			const { record } = project;
+			let tries = 0;
+			const failing = {
+				checkProof: (hashes: string[]) => record.checkProof(hashes),
+				keep: (input: { noEvents: boolean }) => record.keep(input),
+				settleKeep: async (...input: Parameters<Settle>) => {
+					const isLost = ++tries <= failures;
+					if (stored || !isLost) {
+						const deleteAt = await record.settleKeep(...input);
+						if (!isLost) {
+							return deleteAt;
+						}
+					}
+					throw new Error('unavailable');
+				},
+				readDates: () => record.readDates(),
+			};
+			testEnv = makeEnv({ PROJECT_EXPIRY: { idFromName: String, get: () => failing } });
+			services.platform.request = answer;
+			const { status } = await requestKeep(project, testEnv);
+			expect(services.errors()).toEqual(Array(failures).fill('[keep] no answer from the record of a project'));
+			return { project, status, deleteAt: await project.record.read(), keepUntil: (await project.stored()).keepUntil };
+		}
+		const refused = () => platformError('rate-limit-exceeded', 429);
+
+		it.each([
+			['did not store it', false],
+			['stored it', true],
+		])('puts the earlier deletion time back with a second try after one that %s', async (_, stored) => {
+			const { project, status, deleteAt } = await requestWith(1, { stored, answer: refused });
+			expect(status).toBe(429);
+			expect(deleteAt).toBe(project.deleteAt);
+			expect(workflows(testEnv)).toEqual([[project.id, project.deleteAt]]);
+		});
+
+		it.each([
+			['taken', codeSent, 202],
+			['refused', refused, 429],
+		])('keeps the later deletion time after two failures for a request that was %s', async (_, answer, expected) => {
+			const { project, status, deleteAt, keepUntil } = await requestWith(2, { stored: false, answer });
+			expect(status).toBe(expected);
+			expect(deleteAt).toBe(keepUntil);
+			expect(workflows(testEnv)).toEqual([[project.id, keepUntil]]);
+		});
 	});
 
 	it('sends no email for a project whose 30 days are over, also while it waits for its deletion', async () => {
@@ -847,7 +913,7 @@ describe('finishing with the code', () => {
 		const project = await newProject();
 		vi.spyOn(Date, 'now').mockReturnValue(project.deleteAt - MINUTE_MS);
 		await requestKeep(project, testEnv);
-		await project.record.undoKeep();
+		await project.record.decline({ pressedAt: Date.now(), latest: project.deleteAt });
 		services.platform.confirm = async ({ projectId }) => {
 			vi.spyOn(Date, 'now').mockReturnValue(project.deleteAt);
 			expect(await project.record.startDeletion()).toBe('postponed');

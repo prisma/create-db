@@ -296,13 +296,13 @@ describe('POST /create with an Idempotency-Key', () => {
 	it('shows the deletion time the database has now, also when the first one has moved', async () => {
 		const key = crypto.randomUUID();
 		const first = (await send(key)).json();
-		const { deleteAt } = (await projectRecord(expiries, first.data.id).keep({ noEvents: false }))!;
+		const { requestId, deleteAt } = (await projectRecord(expiries, first.data.id).keep({ noEvents: false }))!;
 
 		const repeat = (await send(key)).json();
 		expect(repeat.deletionDate).toBe(toDeletionDate(deleteAt));
 		expect(Date.parse(repeat.deletionDate)).toBeGreaterThan(Date.parse(first.deletionDate) + 26 * 24 * HOUR_MS);
 
-		await projectRecord(expiries, first.data.id).undoKeep();
+		await projectRecord(expiries, first.data.id).settleKeep(requestId, { refused: true });
 		expect((await send(key)).json().deletionDate).toBe(first.deletionDate);
 	});
 
@@ -346,6 +346,34 @@ describe('POST /create with an Idempotency-Key', () => {
 			const unproven = await send(key, cli, { AGENT_SIGNUP: 'on', PROJECT_EXPIRY: { idFromName: String, get: () => record } });
 			expect(unproven.status).toBe(200);
 			expect(unproven.text).not.toContain('agentOffer');
+		});
+
+		it('makes no offer to another caller that waits for the same create', async () => {
+			const key = crypto.randomUUID();
+			const { held, release } = hold();
+			answerCreate = () => held.then(newProject);
+			await prepare(key, { AGENT_SIGNUP: 'on' });
+			const ctx = createExecutionContext();
+			const call = async (body: Record<string, unknown>) => {
+				const response = await worker.fetch(request(key, body), testEnv as any, ctx);
+				return response.json<Body>();
+			};
+
+			const creating = call(cli);
+			await vi.waitFor(() => expect(projectCalls()).toHaveLength(1));
+			const objects = vi.spyOn(creates, 'get');
+			const waiting = [cli, { source: 'programmatic' }, {}].map(call);
+			await vi.waitFor(() => expect(objects).toHaveBeenCalledTimes(3));
+			release();
+			const first = await creating;
+			const [repeat, ...others] = await Promise.all(waiting);
+			await waitOnExecutionContext(ctx);
+
+			expect(first.agentOffer).toBe('email');
+			expect(repeat).toEqual({ ...first, reused: true });
+			const { agentOffer: offer, ...withoutOffer } = first;
+			expect(others).toEqual([1, 2].map(() => ({ ...withoutOffer, reused: true })));
+			expect(projectCalls()).toHaveLength(1);
 		});
 
 		it('makes the offer for a key from before it was switched on', async () => {

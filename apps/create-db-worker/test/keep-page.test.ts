@@ -290,7 +290,7 @@ describe('the button "This wasn\'t me"', () => {
 			state = 'open';
 			testEnv = makeEnv({ AGENT_SIGNUP });
 			project = await newProject();
-			await project.record.keep({ noEvents: false });
+			await requestKeep(project, makeEnv());
 			const from = inThreeDays();
 			expect(await callFromPage('declineKeepLink', testEnv)).toBe('declined');
 
@@ -304,12 +304,10 @@ describe('the button "This wasn\'t me"', () => {
 	});
 
 	it('gives a database no more time than it had', async () => {
-		await project.record.undoKeep();
 		const tomorrow = Math.floor(Date.now() / 1000) * 1000 + DAY_MS;
-		await project.record.shortenTo(tomorrow);
+		project = await newProject({ deleteAt: tomorrow });
 		expect(await callFromPage('declineKeepLink', testEnv)).toBe('declined');
 		expect(await project.record.read()).toBe(tomorrow);
-		expect(workflows(testEnv)).toEqual([]);
 	});
 
 	it('leaves the database alone when somebody has asked with another address since', async () => {
@@ -321,27 +319,25 @@ describe('the button "This wasn\'t me"', () => {
 		expect(services.events()).toEqual([['keep_declined', { 'project-id': project.id }]]);
 	});
 
-	it('makes up for a first try whose answer got lost, or that could not move the deletion time', async () => {
-		const { keepUntil } = await project.stored();
+	it('makes up for a first try whose answer got lost', async () => {
 		const decline = services.platform.decline;
 		services.platform.decline = async (body) => {
 			await decline(body);
 			throw new DOMException('timed out', 'TimeoutError');
 		};
 		expect(await callFromPage('declineKeepLink', testEnv)).toBe('try_again');
+		expect(await project.record.read()).toBe((await project.stored()).keepUntil);
 		services.platform.decline = decline;
-		const failing = { shortenTo: () => Promise.reject(new Error('unavailable')), readDates: async () => ({}) };
-		await callFromPage('declineKeepLink', makeEnv({ PROJECT_EXPIRY: { idFromName: String, get: () => failing } }));
-		expect(await project.record.read()).toBe(keepUntil);
 
 		expect(await callFromPage('declineKeepLink', testEnv)).toBe('declined');
 		const deleteAt = await project.record.read();
 		expect(deleteAt).toBeLessThanOrEqual(inThreeDays());
+		expect(workflows(testEnv)).toEqual([[project.id, deleteAt]]);
+
 		// Pressed once more a day later, nothing moves.
 		vi.spyOn(Date, 'now').mockReturnValue(Date.now() + DAY_MS);
 		expect(await callFromPage('declineKeepLink', testEnv)).toBe('declined');
 		expect(await project.record.read()).toBe(deleteAt);
-		expect(workflows(testEnv)).toEqual([[project.id, deleteAt]]);
 	});
 
 	it('does not stop a later request that is accepted, and a refused one changes nothing', async () => {
@@ -374,11 +370,47 @@ describe('the button "This wasn\'t me"', () => {
 		expect(services.events()).toEqual([]);
 	});
 
-	it('is answered also when the deletion time cannot be moved', async () => {
-		const failing = { shortenTo: () => Promise.reject(new Error('unavailable')), readDates: async () => ({}) };
+	it('asks to press again when the deletion time could not be moved in two tries', async () => {
+		const failing = { decline: () => Promise.reject(new Error('unavailable')), readDates: async () => ({}) };
 		const answer = await callFromPage('declineKeepLink', makeEnv({ PROJECT_EXPIRY: { idFromName: String, get: () => failing } }));
-		expect(answer).toBe('declined');
-		expect(services.errors()).toEqual(['[keep] no answer from the record of a project']);
+		expect(answer).toBe('try_again');
+		expect(services.errors()).toEqual(Array(2).fill('[keep] no answer from the record of a project'));
+
+		expect(await callFromPage('declineKeepLink', testEnv)).toBe('declined');
+		expect(await project.record.read()).toBeLessThanOrEqual(inThreeDays());
+	});
+
+	it('starts the workflow for the new time also when the first answer of the record got lost', async () => {
+		const { record } = project;
+		let tries = 0;
+		const losing = {
+			decline: async (input: { pressedAt: number; latest: number }) => {
+				const deleteAt = await record.decline(input);
+				if (++tries === 1) {
+					throw new Error('unavailable');
+				}
+				return deleteAt;
+			},
+			readDates: () => record.readDates(),
+		};
+		testEnv = makeEnv({ PROJECT_EXPIRY: { idFromName: String, get: () => losing } });
+		expect(await callFromPage('declineKeepLink', testEnv)).toBe('declined');
+		expect(tries).toBe(2);
+		expect(workflows(testEnv)).toEqual([[project.id, await record.read()]]);
+	});
+
+	it('changes nothing for a request that the platform accepted after the button was pressed', async () => {
+		const { keepUntil } = await project.stored();
+		const decline = services.platform.decline;
+		services.platform.decline = async (body) => {
+			const answer = await decline(body);
+			vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+			expect((await requestKeep(project, makeEnv())).status).toBe(202);
+			return answer;
+		};
+		expect(await callFromPage('declineKeepLink', testEnv)).toBe('declined');
+		expect(await project.record.read()).toBe(keepUntil);
+		expect(workflows(testEnv)).toEqual([]);
 	});
 
 	it('leaves enough time for its own workflow: nothing is deleted before', async () => {

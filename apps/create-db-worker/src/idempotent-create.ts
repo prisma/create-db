@@ -158,10 +158,17 @@ function parseObject(json: string): Record<string, any> | undefined {
 	}
 }
 
-/** Marks a successful answer as one for a database that an earlier call created. */
-function asReused(answer: Answer): Answer {
+/**
+ * Marks a successful answer as one for a database that an earlier call created.
+ * The answer may be made for that call, and only the command gets an offer.
+ */
+function asReused(answer: Answer, { source }: CreateRequest): Answer {
 	const body = answer.status < 300 ? parseObject(answer.body) : undefined;
-	return body ? { ...answer, status: 200, body: JSON.stringify({ ...body, reused: true }) } : answer;
+	if (!body) {
+		return answer;
+	}
+	const { agentOffer: offer, ...rest } = body;
+	return { ...answer, status: 200, body: JSON.stringify({ ...rest, ...(source === 'cli' && { agentOffer: offer }), reused: true }) };
 }
 
 /** One per key, named after the key's SHA-256: makes its database once, and new credentials for it after that. */
@@ -190,7 +197,7 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 			);
 		}
 		if (this.#running) {
-			return asReused(await this.#running.answer);
+			return asReused(await this.#running.answer, request);
 		}
 		if (record?.state === 'creating') {
 			return errorAnswer(
@@ -209,7 +216,7 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 		this.#running = { region, ttlMs, answer };
 		// The work goes on when the caller disconnects.
 		this.ctx.waitUntil(answer.catch(() => {}));
-		return record ? asReused(await answer) : answer;
+		return record ? asReused(await answer, request) : answer;
 	}
 
 	async #createDatabase(request: CreateRequest, ttlMs: number, limitCreate: () => Promise<Answer | null>): Promise<Answer> {

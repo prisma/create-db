@@ -53,6 +53,9 @@ const DUE_TOLERANCE_MS = 60 * 1000;
 /** How long a yes keeps a project. It counts from the first yes, so nobody can renew a project for ever. */
 export const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
+/** Far longer than a request to keep a project waits for the platform's answer. */
+export const KEEP_ANSWER_MS = 2 * 60 * 1000;
+
 /** How long a deletion waits for a confirm: enough for its answer, and for a second try when that answer got lost. */
 export const CONFIRM_MS = 10 * 60 * 1000;
 
@@ -66,6 +69,16 @@ export const DELETING_MS = 10 * 60 * 1000;
 export const isPostponed = (deleteAt: number | null | undefined) =>
 	typeof deleteAt === 'number' && deleteAt > Date.now() + DUE_TOLERANCE_MS;
 
+/** Each request to keep a project, with the time by which the platform has answered it. */
+type KeepRequests = Record<string, number>;
+
+/** Without the requests that were answered by `time`. */
+const answeredAfter = (time: number, requests: KeepRequests): KeepRequests =>
+	Object.fromEntries(Object.entries(requests).filter(([, answeredBy]) => answeredBy > time));
+
+/** What a new request to keep a project gets. `moved` says whether the deletion time was another one before. */
+type StartedKeep = { requestId: string; deleteAt: number; moved: boolean; claimLinkEndsAt?: number };
+
 type StoredRecord = {
 	deleteAt?: number;
 	/** When the public claim link stops working: the deletion time from the creation, also after `deleteAt` has moved. */
@@ -74,9 +87,9 @@ type StoredRecord = {
 	outcome?: ProjectOutcome;
 	/** The deletion time since the first yes. It is set once and stays. */
 	keepUntil?: number;
-	/** The requests to keep this project that the platform has not refused. */
-	keepCalls?: number;
-	/** The deletion time from before those requests. It comes back when all of them are refused. */
+	/** The requests to keep this project. A refused or declined one is taken out. */
+	keepRequests?: KeepRequests;
+	/** The deletion time without them. It comes back when none is left. */
 	deleteAtBefore?: number;
 	/** A deletion waits until then, because a confirm has started. */
 	confirmingUntil?: number;
@@ -91,7 +104,7 @@ const REPLACED_BY_OUTCOME = [
 	'deleteAt',
 	'claimLinkEndsAt',
 	'keepUntil',
-	'keepCalls',
+	'keepRequests',
 	'deleteAtBefore',
 	'confirmingUntil',
 	'deletingAt',
@@ -177,41 +190,42 @@ export class ProjectExpiry extends DurableObject {
 
 	/**
 	 * Moves the deletion time to 30 days after the first yes. Call it before the
-	 * platform sends the email, so the date in the email is true, and call
-	 * `undoKeep` if the platform refuses. Null when there is nothing to keep: no
-	 * record, claimed, deleted, being deleted, or the 30 days are over.
+	 * platform sends the email, so the date in the email is true, and tell
+	 * `settleKeep` what the platform answered. Null when there is nothing to keep:
+	 * no record, claimed, deleted, being deleted, or the 30 days are over.
 	 */
-	async keep({ noEvents }: { noEvents: boolean }): Promise<{ deleteAt: number; moved: boolean } | null> {
+	async keep({ noEvents }: { noEvents: boolean }): Promise<StartedKeep | null> {
 		const record = await this.#load();
-		const { deleteAt, keepCalls = 0, keepUntil = Math.ceil((Date.now() + KEEP_MS) / 1000) * 1000 } = record;
+		const { deleteAt, claimLinkEndsAt, keepRequests = {}, keepUntil = Math.ceil((Date.now() + KEEP_MS) / 1000) * 1000 } = record;
 		if (deleteAt === undefined || record.outcome || isBeingDeleted(record) || !ifAhead(keepUntil)) {
 			return null;
 		}
+		const requestId = crypto.randomUUID();
 		await this.#moveTo(keepUntil, {
 			keepUntil,
-			keepCalls: keepCalls + 1,
-			...(keepCalls === 0 && { deleteAtBefore: deleteAt }),
+			keepRequests: { ...keepRequests, [requestId]: Date.now() + KEEP_ANSWER_MS },
+			...(Object.keys(keepRequests).length === 0 && { deleteAtBefore: deleteAt }),
 			...(noEvents && { noEvents }),
 		});
-		return { deleteAt: keepUntil, moved: keepUntil !== deleteAt };
+		return { requestId, deleteAt: keepUntil, moved: keepUntil !== deleteAt, claimLinkEndsAt };
 	}
 
 	/**
-	 * Takes back one `keep` that the platform refused. After the last one, the
-	 * project has its earlier deletion time again. That time is the answer, since
-	 * the workflow that waited for it may be over. Null when nothing moved.
+	 * What the platform answered to a request. A refused one is taken out, and
+	 * after the last one the project has its earlier deletion time again. Without
+	 * a clear answer the platform may have sent the email, so such a request is
+	 * not refused. Returns the deletion time from now on, or null without one.
 	 */
-	async undoKeep(): Promise<number | null> {
-		const { deleteAt, deleteAtBefore, keepCalls = 0 } = await this.#load();
-		if (deleteAt === undefined || deleteAtBefore === undefined || keepCalls === 0) {
-			return null;
+	async settleKeep(requestId: string, { refused }: { refused: boolean }): Promise<number | null> {
+		const { deleteAt, deleteAtBefore, keepRequests = {} } = await this.#load();
+		if (deleteAt === undefined || deleteAtBefore === undefined || !(requestId in keepRequests)) {
+			return deleteAt ?? null;
 		}
-		if (keepCalls > 1) {
-			await this.ctx.storage.put('keepCalls', keepCalls - 1);
-			return null;
-		}
-		await Promise.all([this.ctx.storage.delete(['keepCalls', 'deleteAtBefore']), this.#moveTo(deleteAtBefore)]);
-		return deleteAtBefore;
+		const now = Date.now();
+		const { [requestId]: _, ...others } = keepRequests;
+		// The platform has one request per project, so this one takes the place of those from before.
+		const left = refused ? others : { ...answeredAfter(now, others), [requestId]: now };
+		return this.#keepFor(left, { deleteAt, deleteAtBefore });
 	}
 
 	/**
@@ -232,18 +246,18 @@ export class ProjectExpiry extends DurableObject {
 	}
 
 	/**
-	 * Moves the deletion time to this one, unless it is earlier already. A request
-	 * that is still open can no longer move it back. Returns the new time, or null
-	 * when nothing moved.
+	 * "This wasn't me", pressed at this time. It ends the requests that the
+	 * platform had answered by then. One that came later goes on, and so does one
+	 * without an answer yet, because its email names the later time. Without any,
+	 * the deletion time moves to `latest`, unless it is earlier already. Returns
+	 * the deletion time from now on, or null without one.
 	 */
-	async shortenTo(time: number): Promise<number | null> {
-		const { deleteAt } = await this.#load();
+	async decline({ pressedAt, latest }: { pressedAt: number; latest: number }): Promise<number | null> {
+		const { deleteAt, keepRequests = {} } = await this.#load();
 		if (deleteAt === undefined) {
 			return null;
 		}
-		const earlier = Math.min(deleteAt, time);
-		await this.#moveTo(earlier, { deleteAtBefore: earlier, keepCalls: 0 });
-		return earlier < deleteAt ? earlier : null;
+		return this.#keepFor(answeredAfter(pressedAt, keepRequests), { deleteAt, deleteAtBefore: Math.min(deleteAt, latest) });
 	}
 
 	/**
@@ -296,6 +310,13 @@ export class ProjectExpiry extends DurableObject {
 
 	async #load(): Promise<StoredRecord> {
 		return Object.fromEntries(await this.ctx.storage.list());
+	}
+
+	/** Leaves the deletion time as it is for these requests. Without any, it becomes `deleteAtBefore`. Returns the one it is then. */
+	async #keepFor(keepRequests: KeepRequests, { deleteAt, deleteAtBefore }: { deleteAt: number; deleteAtBefore: number }): Promise<number> {
+		const next = Object.keys(keepRequests).length > 0 ? deleteAt : deleteAtBefore;
+		await this.#moveTo(next, { keepRequests, deleteAtBefore });
+		return next;
 	}
 
 	/** Changes the deletion time, and the alarm with it. Writes that start together are stored together. */

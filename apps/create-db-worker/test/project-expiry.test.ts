@@ -4,6 +4,7 @@ import CreateDbWorker, { handler as worker } from '../src/index';
 import {
 	CONFIRM_MS,
 	DELETING_MS,
+	KEEP_ANSWER_MS,
 	KEEP_MS,
 	OUTCOME_RETENTION_MS,
 	ProjectExpiry,
@@ -331,55 +332,81 @@ describe('a project that somebody asks to keep', () => {
 		await open(id, deleteAt, ['a']);
 		return { id, now, clock, deleteAt, record: projectRecord(namespace, id), keepUntil: now - 123 + 1000 + KEEP_MS };
 	}
+	type Record = Awaited<ReturnType<typeof project>>['record'];
 	const yes = { noEvents: false };
+	const taken = { refused: false };
+	const refused = { refused: true };
+
+	/** A request that the platform has not answered yet. */
+	const ask = async (record: Record) => (await record.keep(yes))!.requestId;
+
+	/** A request that the platform has taken. */
+	async function askAndTake(record: Record) {
+		const requestId = await ask(record);
+		await record.settleKeep(requestId, taken);
+		return requestId;
+	}
 
 	it('is deleted 30 days after the first yes, however often somebody asks again', async () => {
 		const { id, now, clock, deleteAt, record, keepUntil } = await project();
 		expect(KEEP_MS).toBe(30 * DAY_MS);
 
-		expect(await record.keep(yes)).toEqual({ deleteAt: keepUntil, moved: true });
+		const first = (await record.keep(yes))!;
+		expect(first).toEqual({ requestId: expect.any(String), deleteAt: keepUntil, moved: true, claimLinkEndsAt: deleteAt });
 		const kept = { deleteAt: keepUntil, claimLinkEndsAt: deleteAt, proofHashes: ['a'], keepUntil, deleteAtBefore: deleteAt };
-		expect(await stored(id)).toEqual({ ...kept, keepCalls: 1 });
+		expect(await stored(id)).toEqual({ ...kept, keepRequests: { [first.requestId]: now + KEEP_ANSWER_MS } });
 		expect(await alarmOf(id)).toBe(keepUntil + RECORD_GRACE_MS);
 		expect(await createDbWorker().getDeletionDate(id)).toBe(toDeletionDate(keepUntil));
+		expect(await record.settleKeep(first.requestId, taken)).toBe(keepUntil);
+		expect(await stored(id)).toEqual({ ...kept, keepRequests: { [first.requestId]: now } });
 
-		clock.mockReturnValue(now + 20 * DAY_MS);
-		expect(await record.keep(yes)).toEqual({ deleteAt: keepUntil, moved: false });
-		expect(await stored(id)).toEqual({ ...kept, keepCalls: 2 });
+		const later = now + 20 * DAY_MS;
+		clock.mockReturnValue(later);
+		const second = (await record.keep(yes))!;
+		expect(second).toEqual({ requestId: expect.any(String), deleteAt: keepUntil, moved: false, claimLinkEndsAt: deleteAt });
+		expect(await record.settleKeep(second.requestId, taken)).toBe(keepUntil);
+		// The second takes the place of the first, so the record does not grow.
+		expect(await stored(id)).toEqual({ ...kept, keepRequests: { [second.requestId]: later } });
 		expect(await alarmOf(id)).toBe(keepUntil + RECORD_GRACE_MS);
 	});
 
 	it('has its earlier deletion time again once every request was refused', async () => {
 		const { id, deleteAt, record, keepUntil } = await project();
-		await Promise.all([record.keep(yes), record.keep(yes)]);
+		const [first, second] = await Promise.all([ask(record), ask(record)]);
+		expect(first).not.toBe(second);
 
-		expect(await record.undoKeep()).toBeNull();
+		expect(await record.settleKeep(first, refused)).toBe(keepUntil);
 		expect(await record.read()).toBe(keepUntil);
-		expect(await record.undoKeep()).toBe(deleteAt);
-		expect(await stored(id)).toEqual({ deleteAt, claimLinkEndsAt: deleteAt, proofHashes: ['a'], keepUntil });
+		expect(await record.settleKeep(second, refused)).toBe(deleteAt);
 		expect(await alarmOf(id)).toBe(deleteAt + RECORD_GRACE_MS);
+		const after = { deleteAt, claimLinkEndsAt: deleteAt, proofHashes: ['a'], keepUntil, keepRequests: {}, deleteAtBefore: deleteAt };
+		expect(await stored(id)).toEqual(after);
 
-		// Nothing is left to take back.
-		expect(await record.undoKeep()).toBeNull();
-		expect(await record.read()).toBe(deleteAt);
+		// The same once more, because the first answer got lost. A request that was taken out never comes back.
+		expect(await record.settleKeep(second, refused)).toBe(deleteAt);
+		expect(await record.settleKeep(second, taken)).toBe(deleteAt);
+		expect(await stored(id)).toEqual(after);
 	});
 
 	it('gets the same 30 days again when a later request is accepted', async () => {
 		const { now, clock, deleteAt, record, keepUntil } = await project();
-		await record.keep(yes);
-		await record.undoKeep();
+		await record.settleKeep(await ask(record), refused);
 
 		clock.mockReturnValue(now + DAY_MS);
-		expect(await record.keep(yes)).toEqual({ deleteAt: keepUntil, moved: true });
-		expect(await record.undoKeep()).toBe(deleteAt);
+		const { requestId, ...kept } = (await record.keep(yes))!;
+		expect(kept).toEqual({ deleteAt: keepUntil, moved: true, claimLinkEndsAt: deleteAt });
+		expect(await record.settleKeep(requestId, refused)).toBe(deleteAt);
 	});
 
 	it('cannot be kept once it was claimed or deleted, or without a record', async () => {
 		const { id, record } = await project();
+		const requestId = await ask(record);
+		const declined = { pressedAt: Date.now() + DAY_MS, latest: Date.now() };
 		await createDbWorker().recordClaim(id);
 		expect(await record.keep(yes)).toBeNull();
-		expect(await record.undoKeep()).toBeNull();
-		expect(await record.shortenTo(Date.now())).toBeNull();
+		expect(await record.settleKeep(requestId, taken)).toBeNull();
+		expect(await record.settleKeep(requestId, refused)).toBeNull();
+		expect(await record.decline(declined)).toBeNull();
 		expect(await stored(id)).toEqual({ outcome: 'claimed', proofHashes: ['a'] });
 
 		const deleted = await project();
@@ -388,8 +415,8 @@ describe('a project that somebody asks to keep', () => {
 
 		const unknown = newProject();
 		expect(await projectRecord(namespace, unknown).keep(yes)).toBeNull();
-		expect(await projectRecord(namespace, unknown).undoKeep()).toBeNull();
-		expect(await projectRecord(namespace, unknown).shortenTo(Date.now())).toBeNull();
+		expect(await projectRecord(namespace, unknown).settleKeep(requestId, refused)).toBeNull();
+		expect(await projectRecord(namespace, unknown).decline(declined)).toBeNull();
 		expect(await stored(unknown)).toEqual({});
 	});
 
@@ -411,14 +438,14 @@ describe('a project that somebody asks to keep', () => {
 
 	it('cannot be kept again once the 30 days are over, also while it waits for its deletion', async () => {
 		const { id, clock, deleteAt, record, keepUntil } = await project();
-		await record.keep(yes);
-		await record.undoKeep();
-		await record.keep(yes);
+		await record.settleKeep(await ask(record), refused);
+		await askAndTake(record);
 		const before = await stored(id);
 
 		clock.mockReturnValue(keepUntil - 1);
-		expect(await record.keep(yes)).toEqual({ deleteAt: keepUntil, moved: false });
-		expect(await record.undoKeep()).toBeNull();
+		const { requestId, ...kept } = (await record.keep(yes))!;
+		expect(kept).toEqual({ deleteAt: keepUntil, moved: false, claimLinkEndsAt: deleteAt });
+		expect(await record.settleKeep(requestId, refused)).toBe(keepUntil);
 		clock.mockReturnValue(keepUntil);
 		expect(await record.keep(yes)).toBeNull();
 		expect(await stored(id)).toEqual(before);
@@ -428,10 +455,9 @@ describe('a project that somebody asks to keep', () => {
 	it('keeps its events off once somebody asked with telemetry off', async () => {
 		const { id, record } = await project();
 		expect((await record.readDates()).noEvents).toBe(false);
-		await record.keep({ noEvents: true });
-		await record.keep(yes);
-		await record.undoKeep();
-		await record.undoKeep();
+		const { requestId } = (await record.keep({ noEvents: true }))!;
+		await record.settleKeep(await ask(record), refused);
+		await record.settleKeep(requestId, refused);
 		expect((await record.readDates()).noEvents).toBe(true);
 
 		await createDbWorker().recordClaim(id);
@@ -439,24 +465,86 @@ describe('a project that somebody asks to keep', () => {
 		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: null, noEvents: true });
 	});
 
-	it('has at most the shorter time after somebody said that it was not them', async () => {
-		const { id, now, record, keepUntil } = await project();
-		await record.keep(yes);
-		const inThreeDays = now - 123 + 3 * DAY_MS;
+	describe('and somebody who says "This wasn\'t me"', () => {
+		/** A project as above, with the time three days from now. */
+		async function threeDays() {
+			const values = await project();
+			return { ...values, latest: values.now - 123 + 3 * DAY_MS };
+		}
 
-		expect(await record.shortenTo(inThreeDays)).toBe(inThreeDays);
-		expect(await stored(id)).toMatchObject({ deleteAt: inThreeDays, deleteAtBefore: inThreeDays, keepCalls: 0, keepUntil });
-		expect(await alarmOf(id)).toBe(inThreeDays + RECORD_GRACE_MS);
-		// A refusal that arrives late has nothing to take back.
-		expect(await record.undoKeep()).toBeNull();
-		// It never gives a project more time.
-		expect(await record.shortenTo(inThreeDays + DAY_MS)).toBeNull();
-		expect(await record.read()).toBe(inThreeDays);
+		it('has at most the shorter time', async () => {
+			const { id, now, record, keepUntil, latest } = await threeDays();
+			await askAndTake(record);
 
-		// A request that is refused changes nothing, one that is accepted brings the 30 days back.
-		await record.keep(yes);
-		expect(await record.undoKeep()).toBe(inThreeDays);
-		expect(await record.keep(yes)).toEqual({ deleteAt: keepUntil, moved: true });
+			expect(await record.decline({ pressedAt: now, latest })).toBe(latest);
+			expect(await stored(id)).toMatchObject({ deleteAt: latest, keepRequests: {}, keepUntil });
+			expect(await alarmOf(id)).toBe(latest + RECORD_GRACE_MS);
+			// It never gives a project more time.
+			expect(await record.decline({ pressedAt: now, latest: latest + DAY_MS })).toBe(latest);
+			expect(await record.read()).toBe(latest);
+
+			// A request that is refused changes nothing, one that is accepted brings the 30 days back.
+			expect(await record.settleKeep(await ask(record), refused)).toBe(latest);
+			expect(await record.keep(yes)).toMatchObject({ deleteAt: keepUntil, moved: true });
+		});
+
+		it('keeps the 30 days of a request that was accepted after the button was pressed', async () => {
+			const { now, clock, record, keepUntil, latest } = await threeDays();
+			await askAndTake(record);
+			clock.mockReturnValue(now + 5000);
+			await askAndTake(record);
+
+			expect(await record.decline({ pressedAt: now + 4999, latest })).toBe(keepUntil);
+			expect(await record.read()).toBe(keepUntil);
+			expect(await record.decline({ pressedAt: now + 5000, latest })).toBe(latest);
+		});
+
+		it.each([
+			['taken', taken],
+			['refused', refused],
+		])('waits for a request without an answer yet, which is then %s', async (_, answer) => {
+			const { now, clock, record, keepUntil, latest } = await threeDays();
+			await askAndTake(record);
+			const requestId = await ask(record);
+			expect(await record.decline({ pressedAt: now, latest })).toBe(keepUntil);
+			expect(await record.read()).toBe(keepUntil);
+
+			clock.mockReturnValue(now + 1000);
+			expect(await record.settleKeep(requestId, answer)).toBe(answer.refused ? latest : keepUntil);
+			expect(await record.read()).toBe(answer.refused ? latest : keepUntil);
+		});
+
+		it('keeps a newer accepted request also when an older one is refused last', async () => {
+			const { now, clock, record, keepUntil, latest } = await threeDays();
+			await askAndTake(record);
+			const older = await ask(record);
+			await record.decline({ pressedAt: now, latest });
+			clock.mockReturnValue(now + 1000);
+			await askAndTake(record);
+
+			expect(await record.settleKeep(older, refused)).toBe(keepUntil);
+			expect(await record.read()).toBe(keepUntil);
+		});
+
+		it('ends a request whose answer never came, once no answer can come any more', async () => {
+			const { now, record, keepUntil, latest } = await threeDays();
+			await ask(record);
+			expect(await record.decline({ pressedAt: now + KEEP_ANSWER_MS - 1, latest })).toBe(keepUntil);
+			expect(await record.decline({ pressedAt: now + KEEP_ANSWER_MS, latest })).toBe(latest);
+			expect(await record.read()).toBe(latest);
+		});
+	});
+
+	it('keeps a request without an answer when a later one is refused, and forgets it once a later one is taken', async () => {
+		const { id, now, clock, record, keepUntil } = await project();
+		await ask(record);
+		clock.mockReturnValue(now + KEEP_ANSWER_MS);
+		// The platform may have sent an email for the first one, so its 30 days stay.
+		expect(await record.settleKeep(await ask(record), refused)).toBe(keepUntil);
+
+		const [waiting, last] = await Promise.all([ask(record), ask(record)]);
+		expect(await record.settleKeep(last, taken)).toBe(keepUntil);
+		expect((await stored(id)).keepRequests).toEqual({ [waiting]: now + 2 * KEEP_ANSWER_MS, [last]: now + KEEP_ANSWER_MS });
 	});
 
 	describe('while a code is checked', () => {
@@ -536,7 +624,7 @@ describe('a project that somebody asks to keep', () => {
 		expect(await linkEnd()).toBeNull();
 		expect(await record.readDates()).toEqual({ deleteAt, claimLinkEndsAt: deleteAt, noEvents: false });
 
-		await record.keep(yes);
+		const requestId = await ask(record);
 		expect(await linkEnd()).toBe(toDeletionDate(deleteAt));
 		expect(await createDbWorker().getClaimLinkEnd(id.replace('proj_', ''))).toBe(toDeletionDate(deleteAt));
 		expect(await record.readDates()).toEqual({ deleteAt: keepUntil, claimLinkEndsAt: deleteAt, noEvents: false });
@@ -547,7 +635,7 @@ describe('a project that somebody asks to keep', () => {
 		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: deleteAt, noEvents: false });
 
 		clock.mockReturnValue(deleteAt - DAY_MS);
-		await record.undoKeep();
+		await record.settleKeep(requestId, refused);
 		expect(await linkEnd()).toBeNull();
 		expect(await createDbWorker().getClaimLinkEnd(newProject())).toBeNull();
 		expect(await createDbWorker().getClaimLinkEnd('')).toBeNull();

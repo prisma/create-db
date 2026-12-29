@@ -37,6 +37,12 @@ async function ask<T>(call: () => Promise<T>): Promise<T | undefined> {
 	}
 }
 
+/** Asks once more without an answer. Only for calls that change nothing the second time. */
+async function askTwice<T>(call: () => Promise<T>): Promise<T | undefined> {
+	const answer = await ask(call);
+	return answer === undefined ? ask(call) : answer;
+}
+
 type Call = { projectId: string; proofs: string[]; telemetry: boolean };
 
 async function checkProofs({ env }: KeepContext, { projectId, proofs }: Call) {
@@ -89,9 +95,11 @@ export async function requestKeep(
 	}
 
 	const answer = await requestAccount(env, { projectId, email, agent, keepUntil: toDeletionDate(kept.deleteAt), caller });
-	const restored = !answer.ok && answer.refused ? await ask(() => record.undoKeep()) : null;
-	if (restored) {
-		scheduleDeletion(context, projectId, restored);
+	const refused = !answer.ok && answer.refused === true;
+	const deleteAt = await askTwice(() => record.settleKeep(kept.requestId, { refused }));
+	if (deleteAt && deleteAt < kept.deleteAt) {
+		// The workflow that waited for this time may be over.
+		scheduleDeletion(context, projectId, deleteAt);
 	} else {
 		if (kept.moved) {
 			scheduleDeletion(context, projectId, kept.deleteAt);
@@ -103,19 +111,13 @@ export async function requestKeep(
 		return fail.proven(commandError(answer), answer);
 	}
 
-	const dates = await ask(() => record.readDates());
-	if (dates?.deleteAt && dates.deleteAt < kept.deleteAt) {
-		// Somebody pressed "This wasn't me" in an older email meanwhile. This request is newer, and its email names the later time.
-		await ask(() => record.keep({ noEvents: !telemetry }));
-	}
 	sendEvent(context, call, 'keep_requested', { 'project-id': projectId, agent, ...(!kept.moved && { repeat: true }) });
-	const claimLinkEndsAt = dates?.claimLinkEndsAt;
 	return {
 		success: true,
 		state: 'code_sent',
 		projectId,
 		deletionDate: toDeletionDate(kept.deleteAt),
-		...(claimLinkEndsAt && { claimLinkEndsAt: toDeletionDate(claimLinkEndsAt) }),
+		...(kept.claimLinkEndsAt && { claimLinkEndsAt: toDeletionDate(kept.claimLinkEndsAt) }),
 		codeExpiresAt: answer.codeExpiresAt,
 	};
 }
@@ -252,19 +254,23 @@ export async function declineKeepLink(context: KeepContext, token: string): Prom
 	if (!isToken(token)) {
 		return 'link_not_valid';
 	}
+	const pressedAt = Date.now();
 	const answer = await declineLink(context.env, token);
 	if (!answer.ok) {
 		return answer.state;
 	}
 
 	const { projectId } = answer;
-	if (answer.requestEnded) {
-		const record = projectRecord(context.env.PROJECT_EXPIRY, projectId);
-		const deleteAt = await ask(() => record.shortenTo(Math.floor((Date.now() + MAX_TTL_MS) / 1000) * 1000));
-		if (deleteAt) {
-			scheduleDeletion(context, projectId, deleteAt);
-		}
-	}
 	sendEvent(context, { projectId, telemetry: true }, 'keep_declined', { 'project-id': projectId });
-	return 'declined';
+	if (!answer.requestEnded) {
+		return 'declined';
+	}
+	const record = projectRecord(context.env.PROJECT_EXPIRY, projectId);
+	const latest = Math.floor((Date.now() + MAX_TTL_MS) / 1000) * 1000;
+	const deleteAt = await askTwice(() => record.decline({ pressedAt, latest }));
+	if (deleteAt && deleteAt <= latest) {
+		// Each time, because an earlier try may have stopped right after it moved the deletion time.
+		scheduleDeletion(context, projectId, deleteAt);
+	}
+	return deleteAt === undefined ? 'try_again' : 'declined';
 }
