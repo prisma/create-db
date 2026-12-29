@@ -99,6 +99,14 @@ describe("mergeAcqSource on a CLI claim link", () => {
     ).toEqual({ first: "dev_tool", last: "dev_tool" });
   });
 
+  it.each(["mcp", "api"])("treats a claim link from create-db's %s like one of the CLI", (medium) => {
+    const params = new URLSearchParams(`projectID=p&utm_source=create-db&utm_medium=${medium}`);
+    expect(classifyUtm(params)).toBeUndefined();
+    expect(
+      mergeAcqSource({ first: "google", last: "google" }, params, "https://chatgpt.com/")
+    ).toEqual({ first: "google", last: "dev_tool" });
+  });
+
   it("lets a prisma.io parameter still win", () => {
     expect(
       mergeAcqSource({}, new URLSearchParams("acq_source=claude&utm_medium=cli"), "")
