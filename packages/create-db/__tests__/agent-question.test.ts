@@ -130,5 +130,7 @@ describe("openUrlInBrowser on Windows", () => {
     const { opened, calls } = openWith(status, 0);
     expect(opened).toEqual({ success: true });
     expect(calls[1]?.slice(0, 2)).toEqual(["rundll32", ["url.dll,FileProtocolHandler", claimUrl]]);
+    // rundll32 would pass it on, and the browser would open hidden.
+    expect(calls[1]?.[2]).not.toHaveProperty("windowsHide");
   });
 });

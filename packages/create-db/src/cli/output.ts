@@ -621,13 +621,13 @@ function openUrlOnWindows(url: string): OperationResult {
     stdio: "ignore",
     timeout: HELPER_TIMEOUT_MS,
     killSignal: HELPER_KILL_SIGNAL,
-    windowsHide: true,
   } as const;
 
   const { status } = spawnSync(
     `${windowsDir}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
     ["-NoProfile", "-NonInteractive", "-Command", OPEN_ON_WINDOWS],
-    { ...options, env: { ...process.env, CREATE_DB_OPEN_URL: url } }
+    // Hides PowerShell's own console window, not the browser.
+    { ...options, windowsHide: true, env: { ...process.env, CREATE_DB_OPEN_URL: url } }
   );
   if (status === 0) return { success: true };
   if (status === WINDOWS_REFUSED) {
@@ -636,6 +636,7 @@ function openUrlOnWindows(url: string): OperationResult {
 
   // PowerShell is blocked, missing or slow here. rundll32 opens the URL too,
   // but reports success even when no browser opens, so always show the URL.
+  // Never with windowsHide: rundll32 passes that on and the browser stays hidden.
   const result = spawnSync("rundll32", ["url.dll,FileProtocolHandler", url], options);
   return result.status === 0
     ? { success: true }
