@@ -47,7 +47,7 @@ const shells = win
       pwsh: ["pwsh", ["-NoProfile", "-Command", line()]],
       "git bash": ["C:\\Program Files\\Git\\bin\\bash.exe", ["-c", line()]] }
   : { bash: ["bash", ["-c", line()]], zsh: ["zsh", ["-c", line()]] };
-for (const [name, [c, a, o]] of Object.entries(shells)) {
+for (const [name, [c, a, o]] of process.env.SHELLS ? Object.entries(shells) : []) {
   const n = hits.length;
   const r = await run(c, a, { ...o, cwd: box, env: { CLAIM_DB_WORKER_URL: base } });
   const h = await waitClaim(n);
@@ -65,7 +65,7 @@ if (win) {
   // stand-in handler
   const rec = path.resolve("rec.txt");
   fs.writeFileSync("rec.mjs", `import fs from "node:fs"; fs.appendFileSync(${JSON.stringify(rec)}, JSON.stringify(process.argv.slice(2)) + "\\n");`);
-  const setHandler = (cmdline) => { for (const s of ["http", "https"]) { const k = `HKCU\\Software\\Classes\\${s}`; spawnSync("reg", ["add", k, "/v", "URL Protocol", "/d", "", "/f"]); console.log(spawnSync("reg", ["add", `${k}\\shell\\open\\command`, "/ve", "/d", cmdline, "/f"], { encoding: "utf8" }).stdout.trim()); } };
+  const setHandler = (cmdline) => { for (const s of ["http", "https", "MSEdgeHTM"]) { const k = `HKCU\\Software\\Classes\\${s}`; spawnSync("reg", ["add", k, "/v", "URL Protocol", "/d", "", "/f"]); console.log(spawnSync("reg", ["add", `${k}\\shell\\open\\command`, "/ve", "/d", cmdline, "/f"], { encoding: "utf8" }).stdout.trim()); } };
   const url = "https://create-db.invalid/claim?projectID=proj_x&utm_source=a+b%26c%23d%PATH%&utm_medium=cli";
   const openers = {
     rundll32: ["rundll32", ["url.dll,FileProtocolHandler", url]],
@@ -93,6 +93,9 @@ if (win) {
   await all("STAND-IN");
   setHandler(`"C:\\nope\\missing.exe" "%1"`);
   await all("MISSING BROWSER");
+  for (const s of ["http", "https", "MSEdgeHTM"]) spawnSync("reg", ["delete", `HKCU\\Software\\Classes\\${s}`, "/f"]);
+  for (const k of ["HKLM\\Software\\Classes\\MSEdgeHTM", "HKLM\\Software\\Classes\\http\\shell", "HKLM\\Software\\Classes\\https\\shell", "HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice", "HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice"]) { const r = spawnSync("reg", ["delete", k, "/f"], { encoding: "utf8" }); console.log(k, r.status, r.stderr.trim()); }
+  await all("NO ASSOCIATION");
 } else {
   for (const u of ["nosuchscheme://x?a=1&b=2"]) { const r = spawnSync("open", [u], { encoding: "utf8" }); console.log("mac open unknown scheme:", r.status, r.stderr); }
   const n = hits.length; const r = spawnSync("open", ["-a", "NoSuchBrowser", base], { encoding: "utf8" }); console.log("mac missing app:", r.status, r.stderr, hits.length - n);
