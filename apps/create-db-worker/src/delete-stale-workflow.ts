@@ -1,12 +1,16 @@
 import { WorkflowEntrypoint, WorkflowEvent, WorkflowStep } from 'cloudflare:workers';
 import { MAX_TTL_MS } from './ttl';
-import { recordDeletion, type ProjectExpiry } from './project-expiry';
+import { PosthogEventCapture } from './analytics';
+import { deleteUnclaimedProject, type DeletionResult } from './delete-project';
+import type { ProjectExpiry } from './project-expiry';
 
 type Params = Record<string, never>;
 
 type Env = {
 	INTEGRATION_TOKEN: string;
 	PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry>;
+	POSTHOG_API_KEY?: string;
+	POSTHOG_API_HOST?: string;
 };
 
 type Project = {
@@ -80,26 +84,41 @@ export class DeleteStaleProjectsWorkflow extends WorkflowEntrypoint<Env, Params>
 
 		console.log(`Total projects: ${projects.length}, Stale projects: ${staleProjects.length}`);
 
+		const counts: Record<DeletionResult | 'failed', number> = { deleted: 0, claimed: 0, gone: 0, failed: 0 };
+
 		for (const project of staleProjects) {
-			await step.do(`delete-project-${project.id}`, async () => {
-				const deleteRes = await fetch(`https://api.prisma.io/v1/projects/${project.id}`, {
-					method: 'DELETE',
-					headers: {
-						'Content-Type': 'application/json',
-						Authorization: `Bearer ${this.env.INTEGRATION_TOKEN}`,
-					},
-				});
-
-				if (!deleteRes.ok) {
-					throw new Error(`Failed to delete project ${project.id}: ${deleteRes.statusText}`);
-				}
-
-				await recordDeletion(this.env.PROJECT_EXPIRY, project.id);
-				console.log(`Deleted stale project: ${project.id} (${project.name})`);
-			});
+			try {
+				counts[await step.do(`delete-project-${project.id}`, () => deleteUnclaimedProject(this.env, project.id))] += 1;
+			} catch (error) {
+				// Every try of this step failed. The projects after it still get their turn.
+				counts.failed += 1;
+				console.error(`Could not delete stale project ${project.id}:`, error);
+			}
 		}
 
-		console.log(`Finished deleting ${staleProjects.length} stale projects`);
+		console.log(`Finished the sweep: ${JSON.stringify(counts)}`);
+
+		// A project is deleted on time by its own workflow, so one that was left for
+		// the sweep to delete means that workflow failed. Watch `deleted-projects`
+		// and `failed-projects`.
+		try {
+			await step.do('report the sweep', () =>
+				new PosthogEventCapture(this.env).capture('create_db:sweep_finished', {
+					'total-projects': projects.length,
+					'stale-projects': staleProjects.length,
+					'deleted-projects': counts.deleted,
+					'claimed-projects': counts.claimed,
+					'gone-projects': counts.gone,
+					'failed-projects': counts.failed,
+				}),
+			);
+		} catch (error) {
+			console.error('Could not report the sweep:', error);
+		}
+
+		if (counts.failed > 0) {
+			throw new Error(`Failed to delete ${counts.failed} of ${staleProjects.length} stale projects`);
+		}
 	}
 }
 

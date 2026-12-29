@@ -10,7 +10,8 @@ Cloudflare Worker that creates Prisma database projects via the Prisma API.
 ## Key Files
 
 - **Main Logic:** [`src/index.ts`](src/index.ts) - Handles routing, project creation, and rate limiting
-- **Delete Workflow:** [`src/delete-workflow.ts`](src/delete-workflow.ts) - Deletes an unclaimed database at its deletion time (72 hours after creation by default, sooner with a shorter `ttlMs`)
+- **Delete Workflow:** [`src/delete-workflow.ts`](src/delete-workflow.ts) - Deletes an unclaimed database at its deletion time (72 hours after creation by default, sooner with a shorter `ttlMs`). Leaves a claimed one alone
+- **Daily Sweep:** [`src/delete-stale-workflow.ts`](src/delete-stale-workflow.ts) - Deletes unclaimed databases that their own workflow left behind, and sends a `create_db:sweep_finished` PostHog event with the counts. A `deleted-projects` above 0 means a delete workflow failed
 - **Deletion Time:** [`src/project-expiry.ts`](src/project-expiry.ts) - `POST /create` returns the deletion time as `deletionDate` (ISO 8601 UTC) and keeps it per project for the claim page. After a claim or a deletion it keeps only which of the two it was, for 90 days
 - **Rate Limiter:** [`src/rate-limiter.ts`](src/rate-limiter.ts) - 100 requests/minute limit
 - **Configuration:** [`wrangler.jsonc`](wrangler.jsonc) - KV namespace and deployment settings
