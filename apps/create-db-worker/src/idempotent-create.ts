@@ -3,13 +3,18 @@ import {
 	type AnalyticsEvent,
 	type CreateEnv,
 	type CreatedProject,
+	RECORD_WAIT_MS,
+	createAnswer,
 	createProject,
 	finishCreate,
+	openRecord,
 	recordUpstreamCall,
 	storeFreebuffClick,
 } from './create-project';
+import { agentOffer } from './keep/offer';
 import { proofHashes } from './keep-proof';
-import { projectRecord, toDeletionDate, withDeletionDate } from './project-expiry';
+import { projectRecord, toDeletionDate } from './project-expiry';
+import { within } from './time-limit';
 import { clampTtlMs } from './ttl';
 
 /**
@@ -90,6 +95,8 @@ export type CreateRequest = {
 	region: string;
 	name: string;
 	userAgent?: string;
+	/** Who asks, such as `cli`. A repeat sends it again, so it is not stored. */
+	source?: string;
 	ttlMs?: number;
 	analytics?: AnalyticsEvent;
 	freebuffClickId?: string;
@@ -105,8 +112,6 @@ export const CREATE_WAIT_MS = 60_000;
 /** Shorter than the wait, so this worker has given up on a create before the next one may start. */
 const CREATE_TIMEOUT_MS = 55_000;
 const CREDENTIAL_TIMEOUT_MS = 30_000;
-/** How long an answer waits for the proof of its connection string to be stored. */
-const PROOF_WAIT_MS = 1000;
 /**
  * An answer that leaves open whether the call behind it worked. Any 5xx does:
  * a gateway may have given up on a call that went on, and the Management API
@@ -196,7 +201,7 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 			);
 		}
 
-		const answer = (record ? this.#issueCredential(record, request.userAgent) : this.#createDatabase(request, ttlMs, limitCreate)).finally(
+		const answer = (record ? this.#issueCredential(record, request) : this.#createDatabase(request, ttlMs, limitCreate)).finally(
 			() => {
 				this.#running = undefined;
 			},
@@ -233,8 +238,9 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 		const body = parseObject(created.text);
 		const project = body?.data ?? body;
 		const projectID = created.ok ? nonEmptyString(project?.id) : undefined;
+		const recorded = openRecord(this.env, created);
 		if (projectID) {
-			this.ctx.waitUntil(finishCreate(this.env, created, request));
+			this.ctx.waitUntil(Promise.all([recorded, finishCreate(this.env, created, request)]));
 			const database = project.database;
 			try {
 				await this.#save({
@@ -273,12 +279,12 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 		return {
 			status: created.status,
 			headers: isUnclear(created.status) ? { ...JSON_HEADERS, 'Retry-After': secondsUntil(endsAt) } : JSON_HEADERS,
-			body: created.ok ? withDeletionDate(created.text, created.deleteAt) : created.text,
+			body: await createAnswer(this.env, created, { source: request.source, recorded }),
 		};
 	}
 
 	/** Answers for the database this key already has, in the shape of a create, with a new credential. */
-	async #issueCredential(record: CreatedRecord, userAgent: string | undefined): Promise<Answer> {
+	async #issueCredential(record: CreatedRecord, { userAgent, source }: CreateRequest): Promise<Answer> {
 		const { projectID, databaseID } = record;
 		if (record.gone) {
 			return databaseGoneAnswer();
@@ -330,10 +336,14 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 			return noCredentialAnswer();
 		}
 		// Usually stored before the answer, so the new connection string can prove
-		// itself at once. A slow or failed write costs only that.
+		// itself at once. A slow or failed write costs only that and the offer.
 		const proofStored = this.#storeProof(projectID, connection);
 		this.ctx.waitUntil(proofStored);
-		await Promise.race([proofStored, new Promise((resolve) => setTimeout(resolve, PROOF_WAIT_MS))]);
+		const [isProofStored, deleteAt] = await Promise.all([
+			within(RECORD_WAIT_MS, proofStored).catch(() => false),
+			this.#readDeletionTime(record),
+		]);
+		const offer = isProofStored && source === 'cli' ? agentOffer(this.env, projectID) : undefined;
 		// A create has these three together in `directConnection`. The connections
 		// endpoint has them on the connection itself.
 		const { host, user, pass } = connection;
@@ -355,19 +365,33 @@ export class IdempotentCreate extends DurableObject<CreateEnv> {
 						directConnection: host && user && pass ? { host, user, pass } : null,
 					},
 				},
-				deletionDate: toDeletionDate(record.endsAt),
+				deletionDate: toDeletionDate(deleteAt),
+				agentOffer: offer,
 			}),
 		};
 	}
 
-	/** Adds the proof of a new connection string to the project's record. Never throws. */
-	async #storeProof(projectID: string, connection: unknown): Promise<void> {
+	/** Adds the proof of a new connection string to the project's record. True when it is stored. Never throws. */
+	async #storeProof(projectID: string, connection: unknown): Promise<boolean> {
 		try {
+			let isStored = false;
 			for (const hash of await proofHashes(projectID, [connection])) {
-				await projectRecord(this.env.PROJECT_EXPIRY, projectID).addProofHash(hash);
+				isStored = (await projectRecord(this.env.PROJECT_EXPIRY, projectID).addProofHash(hash)) || isStored;
 			}
+			return isStored;
 		} catch {
 			console.error('Error storing the proof of a new connection');
+			return false;
+		}
+	}
+
+	/** When the database is deleted: the time in the project's record, since it can move, or else the first one. */
+	async #readDeletionTime({ projectID, endsAt }: CreatedRecord): Promise<number> {
+		try {
+			return (await within(RECORD_WAIT_MS, projectRecord(this.env.PROJECT_EXPIRY, projectID).read())) ?? endsAt;
+		} catch {
+			console.error('Error reading the deletion time');
+			return endsAt;
 		}
 	}
 

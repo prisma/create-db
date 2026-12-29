@@ -6,12 +6,12 @@ export function toDeletionDate(deleteAt: number): string {
 }
 
 /**
- * Adds the deletion time to a project creation response, next to what the
- * Management API returned. A body without a project (an error, or not JSON) is
- * returned unchanged. The time is put into the text as the last member, so
- * every byte the Management API sent stays as it was.
+ * Adds a member to a project creation response, next to what the Management API
+ * returned. A body without a project (an error, or not JSON) is returned
+ * unchanged. The member is put into the text as the last one, so every byte the
+ * Management API sent stays as it was.
  */
-export function withDeletionDate(prismaText: string, deleteAt: number): string {
+export function withMember(prismaText: string, name: string, value: string): string {
 	try {
 		const body = JSON.parse(prismaText);
 		if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -24,10 +24,15 @@ export function withDeletionDate(prismaText: string, deleteAt: number): string {
 		// The body is an object with a project in it, so its last brace closes
 		// it and a member comes before that brace.
 		const end = prismaText.lastIndexOf('}');
-		return `${prismaText.slice(0, end)},"deletionDate":${JSON.stringify(toDeletionDate(deleteAt))}${prismaText.slice(end)}`;
+		return `${prismaText.slice(0, end)},"${name}":${JSON.stringify(value)}${prismaText.slice(end)}`;
 	} catch {
 		return prismaText;
 	}
+}
+
+/** Adds the deletion time to a project creation response. */
+export function withDeletionDate(prismaText: string, deleteAt: number): string {
+	return withMember(prismaText, 'deletionDate', toDeletionDate(deleteAt));
 }
 
 /** How a project left create-db: a user claimed it, or this worker deleted it. */
@@ -45,15 +50,67 @@ const MAX_PROOF_HASHES = 6;
 /** How far the clock of a job that deletes may be ahead: a time this close counts as come. */
 const DUE_TOLERANCE_MS = 60 * 1000;
 
+/** How long a yes keeps a project. It counts from the first yes, so nobody can renew a project for ever. */
+export const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** How long a deletion waits for a confirm: enough for its answer, and for a second try when that answer got lost. */
+export const CONFIRM_MS = 10 * 60 * 1000;
+
+/** A deletion waits for confirms no longer than this past the deletion time, so wrong codes cannot keep a project. */
+export const MAX_CONFIRM_DELAY_MS = 60 * 60 * 1000;
+
+/** How long a deletion counts as running after it started: a workflow step is cut off after 10 minutes. */
+export const DELETING_MS = 10 * 60 * 1000;
+
 /** Whether a deletion time is far enough ahead that a job must leave the project alone. */
 export const isPostponed = (deleteAt: number | null | undefined) =>
 	typeof deleteAt === 'number' && deleteAt > Date.now() + DUE_TOLERANCE_MS;
+
+type StoredRecord = {
+	deleteAt?: number;
+	/** When the public claim link stops working: the deletion time from the creation, also after `deleteAt` has moved. */
+	claimLinkEndsAt?: number;
+	proofHashes?: string[];
+	outcome?: ProjectOutcome;
+	/** The deletion time since the first yes. It is set once and stays. */
+	keepUntil?: number;
+	/** The requests to keep this project that the platform has not refused. */
+	keepCalls?: number;
+	/** The deletion time from before those requests. It comes back when all of them are refused. */
+	deleteAtBefore?: number;
+	/** A deletion waits until then, because a confirm has started. */
+	confirmingUntil?: number;
+	/** When the last deletion started. */
+	deletingAt?: number;
+	/** Somebody asked to keep this project with telemetry off, so no event is sent about it. */
+	noEvents?: boolean;
+};
+
+/** What an outcome replaces. The hashes stay, so someone who comes back later still gets an exact answer. */
+const REPLACED_BY_OUTCOME = [
+	'deleteAt',
+	'claimLinkEndsAt',
+	'keepUntil',
+	'keepCalls',
+	'deleteAtBefore',
+	'confirmingUntil',
+	'deletingAt',
+] satisfies Array<keyof StoredRecord>;
+
+/** Whether a deletion of this project has started and may still go through. */
+const isBeingDeleted = ({ deletingAt }: StoredRecord) => deletingAt !== undefined && Date.now() - deletingAt < DELETING_MS;
+
+const ifAhead = (time: number | undefined) => (time !== undefined && time > Date.now() ? time : null);
 
 /**
  * One per project, named after it. It holds the time when the project is
  * deleted, and both jobs that delete projects ask it right before they do. It
  * also holds when the claim link stops working, and hashes that let someone
  * with the connection string prove it (see `keep-proof.ts`).
+ *
+ * The deletion time moves when somebody asks to keep the project by email. No
+ * method waits for anything but this object's own storage, so two calls at the
+ * same moment run one after the other.
  *
  * Once the project was claimed or deleted, it holds which of the two, and the
  * hashes. The record removes itself: a day after the deletion time, or 90 days
@@ -80,30 +137,147 @@ export class ProjectExpiry extends DurableObject {
 		return true;
 	}
 
+	/**
+	 * Whether one of these hashes belongs to a connection string of this project.
+	 * `failed` also stands for a project without a record or without hashes, so
+	 * the answer does not tell which projects exist. Only a right proof learns
+	 * that the project was claimed, or is `gone`: deleted, or being deleted.
+	 */
+	async checkProof(hashes: string[]): Promise<'ok' | 'claimed' | 'gone' | 'failed'> {
+		const record = await this.#load();
+		if (!hashes.some((hash) => record.proofHashes?.includes(hash))) {
+			return 'failed';
+		}
+		if (record.outcome === 'claimed') {
+			return 'claimed';
+		}
+		return record.deleteAt === undefined || isBeingDeleted(record) ? 'gone' : 'ok';
+	}
+
 	/** When the project is deleted. Null without a record, after a claim or a deletion, and once the time has come. */
 	async read(): Promise<number | null> {
-		const deleteAt = await this.ctx.storage.get<number>('deleteAt');
-		return deleteAt !== undefined && deleteAt > Date.now() ? deleteAt : null;
+		return ifAhead(await this.ctx.storage.get<number>('deleteAt'));
+	}
+
+	/** The deletion time as `read` gives it, the end of the claim link, and whether events about this project are off. */
+	async readDates(): Promise<{ deleteAt: number | null; claimLinkEndsAt: number | null; noEvents: boolean }> {
+		const { deleteAt, claimLinkEndsAt, noEvents } = await this.#load();
+		return { deleteAt: ifAhead(deleteAt), claimLinkEndsAt: claimLinkEndsAt ?? null, noEvents: noEvents === true };
+	}
+
+	/**
+	 * When the claim link of a project stops working before the project is
+	 * deleted, because the deletion time has moved. Else null. It stays after the
+	 * deletion time has come: the link must not work again until the project is gone.
+	 */
+	async readClaimLinkEnd(): Promise<number | null> {
+		const { deleteAt, claimLinkEndsAt } = await this.#load();
+		return deleteAt !== undefined && claimLinkEndsAt !== undefined && deleteAt > claimLinkEndsAt ? claimLinkEndsAt : null;
+	}
+
+	/**
+	 * Moves the deletion time to 30 days after the first yes. Call it before the
+	 * platform sends the email, so the date in the email is true, and call
+	 * `undoKeep` if the platform refuses. Null when there is nothing to keep: no
+	 * record, claimed, deleted, being deleted, or the 30 days are over.
+	 */
+	async keep({ noEvents }: { noEvents: boolean }): Promise<{ deleteAt: number; moved: boolean } | null> {
+		const record = await this.#load();
+		const { deleteAt, keepCalls = 0, keepUntil = Math.ceil((Date.now() + KEEP_MS) / 1000) * 1000 } = record;
+		if (deleteAt === undefined || record.outcome || isBeingDeleted(record) || !ifAhead(keepUntil)) {
+			return null;
+		}
+		await this.#moveTo(keepUntil, {
+			keepUntil,
+			keepCalls: keepCalls + 1,
+			...(keepCalls === 0 && { deleteAtBefore: deleteAt }),
+			...(noEvents && { noEvents }),
+		});
+		return { deleteAt: keepUntil, moved: keepUntil !== deleteAt };
+	}
+
+	/**
+	 * Takes back one `keep` that the platform refused. After the last one, the
+	 * project has its earlier deletion time again. That time is the answer, since
+	 * the workflow that waited for it may be over. Null when nothing moved.
+	 */
+	async undoKeep(): Promise<number | null> {
+		const { deleteAt, deleteAtBefore, keepCalls = 0 } = await this.#load();
+		if (deleteAt === undefined || deleteAtBefore === undefined || keepCalls === 0) {
+			return null;
+		}
+		if (keepCalls > 1) {
+			await this.ctx.storage.put('keepCalls', keepCalls - 1);
+			return null;
+		}
+		await Promise.all([this.ctx.storage.delete(['keepCalls', 'deleteAtBefore']), this.#moveTo(deleteAtBefore)]);
+		return deleteAtBefore;
+	}
+
+	/**
+	 * Lets a deletion wait while a confirm runs. The deletion time stays, so wrong
+	 * codes do not keep a project. False when the project is deleted or being
+	 * deleted. True for a claimed one: an earlier try of this confirm may have
+	 * claimed it.
+	 */
+	async startConfirm(): Promise<boolean> {
+		const record = await this.#load();
+		if (record.outcome === 'deleted' || isBeingDeleted(record)) {
+			return false;
+		}
+		if (record.deleteAt !== undefined && !record.outcome) {
+			await this.ctx.storage.put('confirmingUntil', Date.now() + CONFIRM_MS);
+		}
+		return true;
+	}
+
+	/**
+	 * Moves the deletion time to this one, unless it is earlier already. A request
+	 * that is still open can no longer move it back. Returns the new time, or null
+	 * when nothing moved.
+	 */
+	async shortenTo(time: number): Promise<number | null> {
+		const { deleteAt } = await this.#load();
+		if (deleteAt === undefined) {
+			return null;
+		}
+		const earlier = Math.min(deleteAt, time);
+		await this.#moveTo(earlier, { deleteAtBefore: earlier, keepCalls: 0 });
+		return earlier < deleteAt ? earlier : null;
 	}
 
 	/**
 	 * Asked right before each deletion. `postponed` means that the project has a
-	 * later deletion time than the job that asks. Without a record, the project
-	 * is due.
+	 * later deletion time than the job that asks, or that a confirm is running.
+	 * Without a record, the project is due.
 	 */
 	async startDeletion(): Promise<'delete' | 'claimed' | 'postponed'> {
-		const stored = await this.ctx.storage.get<number | string>(['outcome', 'deleteAt']);
-		if (stored.get('outcome') === 'claimed') {
+		const { outcome, deleteAt, confirmingUntil = 0 } = await this.#load();
+		if (outcome === 'claimed') {
 			return 'claimed';
 		}
-		return isPostponed(stored.get('deleteAt') as number | undefined) ? 'postponed' : 'delete';
+		if (deleteAt === undefined) {
+			return 'delete';
+		}
+		const now = Date.now();
+		if (isPostponed(deleteAt) || (now < confirmingUntil && now < deleteAt + MAX_CONFIRM_DELAY_MS)) {
+			return 'postponed';
+		}
+		await this.ctx.storage.put('deletingAt', now);
+		return 'delete';
 	}
 
-	/** Replaces the times, which no longer apply. */
-	async storeOutcome(outcome: ProjectOutcome): Promise<void> {
-		await this.ctx.storage.delete(['deleteAt', 'claimLinkEndsAt']);
-		await this.ctx.storage.put('outcome', outcome);
-		await this.ctx.storage.setAlarm(Date.now() + OUTCOME_RETENTION_MS);
+	/** Stores the outcome instead of the times, which no longer apply. False when this outcome was stored before. */
+	async storeOutcome(outcome: ProjectOutcome): Promise<boolean> {
+		if ((await this.readOutcome()) === outcome) {
+			return false;
+		}
+		await Promise.all([
+			this.ctx.storage.delete(REPLACED_BY_OUTCOME),
+			this.ctx.storage.put('outcome', outcome),
+			this.ctx.storage.setAlarm(Date.now() + OUTCOME_RETENTION_MS),
+		]);
+		return true;
 	}
 
 	async readOutcome(): Promise<ProjectOutcome | null> {
@@ -118,6 +292,15 @@ export class ProjectExpiry extends DurableObject {
 			return;
 		}
 		await this.ctx.storage.deleteAll();
+	}
+
+	async #load(): Promise<StoredRecord> {
+		return Object.fromEntries(await this.ctx.storage.list());
+	}
+
+	/** Changes the deletion time, and the alarm with it. Writes that start together are stored together. */
+	async #moveTo(deleteAt: number, changes: StoredRecord = {}): Promise<void> {
+		await Promise.all([this.ctx.storage.put({ ...changes, deleteAt }), this.ctx.storage.setAlarm(deleteAt + RECORD_GRACE_MS)]);
 	}
 }
 

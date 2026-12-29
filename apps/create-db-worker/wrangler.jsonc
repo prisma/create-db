@@ -101,6 +101,16 @@
 					"period": 60,
 				},
 			},
+			{
+				// Counts both paths under /keep/ together.
+				"name": "KEEP_RATE_LIMITER",
+				"type": "ratelimit",
+				"namespace_id": "1009",
+				"simple": {
+					"limit": 10,
+					"period": 60,
+				},
+			},
 		],
 	},
 }

@@ -2,6 +2,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { env, createExecutionContext, waitOnExecutionContext, runInDurableObject, runDurableObjectAlarm } from 'cloudflare:test';
 import CreateDbWorker, { handler as worker } from '../src/index';
 import {
+	CONFIRM_MS,
+	DELETING_MS,
+	KEEP_MS,
 	OUTCOME_RETENTION_MS,
 	ProjectExpiry,
 	RECORD_GRACE_MS,
@@ -9,9 +12,12 @@ import {
 	recordDeletion,
 	toDeletionDate,
 	withDeletionDate,
+	withMember,
 } from '../src/project-expiry';
 
-const HOUR_MS = 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
 const namespace = (env as unknown as { PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry> }).PROJECT_EXPIRY;
 
 const createDbWorker = () => new CreateDbWorker(createExecutionContext(), env as any);
@@ -21,6 +27,7 @@ const open = (projectID: string, deleteAt = inAnHour(), proofHashes: string[] = 
 	projectRecord(namespace, projectID).open({ deleteAt, proofHashes });
 const stored = (projectID: string) =>
 	runInDurableObject(namespace.get(namespace.idFromName(projectID)), async (_, state) => Object.fromEntries(await state.storage.list()));
+const alarmOf = (projectID: string) => runInDurableObject(projectRecord(namespace, projectID), (_, state) => state.storage.getAlarm());
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -65,6 +72,12 @@ describe('withDeletionDate', () => {
 		for (const text of ['', 'not json', 'null', '[]', '42', '{"error":{"message":"no"}}', '{"data":{"id":""}}', '{"id":7}']) {
 			expect(withDeletionDate(text, deleteAt)).toBe(text);
 		}
+	});
+
+	it('can be followed by another member', () => {
+		expect(withMember(withDeletionDate('{"data":{"id":"proj_1"}}', deleteAt), 'agentOffer', 'email')).toBe(
+			'{"data":{"id":"proj_1"},"deletionDate":"2026-10-30T12:48:58Z","agentOffer":"email"}',
+		);
 	});
 });
 
@@ -305,5 +318,257 @@ describe('ProjectExpiry', () => {
 
 		await createDbWorker().recordClaim(projectID);
 		expect(await record.startDeletion()).toBe('claimed');
+	});
+});
+
+describe('a project that somebody asks to keep', () => {
+	/** A project that is deleted in two days, and a clock that only moves when a test moves it. */
+	async function project() {
+		const now = Math.floor(Date.now() / 1000) * 1000 + 123;
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+		const id = newProject();
+		const deleteAt = now - 123 + 2 * DAY_MS;
+		await open(id, deleteAt, ['a']);
+		return { id, now, clock, deleteAt, record: projectRecord(namespace, id), keepUntil: now - 123 + 1000 + KEEP_MS };
+	}
+	const yes = { noEvents: false };
+
+	it('is deleted 30 days after the first yes, however often somebody asks again', async () => {
+		const { id, now, clock, deleteAt, record, keepUntil } = await project();
+		expect(KEEP_MS).toBe(30 * DAY_MS);
+
+		expect(await record.keep(yes)).toEqual({ deleteAt: keepUntil, moved: true });
+		const kept = { deleteAt: keepUntil, claimLinkEndsAt: deleteAt, proofHashes: ['a'], keepUntil, deleteAtBefore: deleteAt };
+		expect(await stored(id)).toEqual({ ...kept, keepCalls: 1 });
+		expect(await alarmOf(id)).toBe(keepUntil + RECORD_GRACE_MS);
+		expect(await createDbWorker().getDeletionDate(id)).toBe(toDeletionDate(keepUntil));
+
+		clock.mockReturnValue(now + 20 * DAY_MS);
+		expect(await record.keep(yes)).toEqual({ deleteAt: keepUntil, moved: false });
+		expect(await stored(id)).toEqual({ ...kept, keepCalls: 2 });
+		expect(await alarmOf(id)).toBe(keepUntil + RECORD_GRACE_MS);
+	});
+
+	it('has its earlier deletion time again once every request was refused', async () => {
+		const { id, deleteAt, record, keepUntil } = await project();
+		await Promise.all([record.keep(yes), record.keep(yes)]);
+
+		expect(await record.undoKeep()).toBeNull();
+		expect(await record.read()).toBe(keepUntil);
+		expect(await record.undoKeep()).toBe(deleteAt);
+		expect(await stored(id)).toEqual({ deleteAt, claimLinkEndsAt: deleteAt, proofHashes: ['a'], keepUntil });
+		expect(await alarmOf(id)).toBe(deleteAt + RECORD_GRACE_MS);
+
+		// Nothing is left to take back.
+		expect(await record.undoKeep()).toBeNull();
+		expect(await record.read()).toBe(deleteAt);
+	});
+
+	it('gets the same 30 days again when a later request is accepted', async () => {
+		const { now, clock, deleteAt, record, keepUntil } = await project();
+		await record.keep(yes);
+		await record.undoKeep();
+
+		clock.mockReturnValue(now + DAY_MS);
+		expect(await record.keep(yes)).toEqual({ deleteAt: keepUntil, moved: true });
+		expect(await record.undoKeep()).toBe(deleteAt);
+	});
+
+	it('cannot be kept once it was claimed or deleted, or without a record', async () => {
+		const { id, record } = await project();
+		await createDbWorker().recordClaim(id);
+		expect(await record.keep(yes)).toBeNull();
+		expect(await record.undoKeep()).toBeNull();
+		expect(await record.shortenTo(Date.now())).toBeNull();
+		expect(await stored(id)).toEqual({ outcome: 'claimed', proofHashes: ['a'] });
+
+		const deleted = await project();
+		await recordDeletion(namespace, deleted.id);
+		expect(await deleted.record.keep(yes)).toBeNull();
+
+		const unknown = newProject();
+		expect(await projectRecord(namespace, unknown).keep(yes)).toBeNull();
+		expect(await projectRecord(namespace, unknown).undoKeep()).toBeNull();
+		expect(await projectRecord(namespace, unknown).shortenTo(Date.now())).toBeNull();
+		expect(await stored(unknown)).toEqual({});
+	});
+
+	it('cannot be kept while its deletion runs, but again when that deletion failed', async () => {
+		const { id, clock, deleteAt, record } = await project();
+		clock.mockReturnValue(deleteAt);
+		expect(await record.startDeletion()).toBe('delete');
+		expect(await stored(id)).toMatchObject({ deletingAt: deleteAt });
+
+		clock.mockReturnValue(deleteAt + DELETING_MS - 1);
+		expect(await record.keep(yes)).toBeNull();
+		expect(await record.startConfirm()).toBe(false);
+		expect(await stored(id)).toEqual({ deleteAt, claimLinkEndsAt: deleteAt, proofHashes: ['a'], deletingAt: deleteAt });
+
+		clock.mockReturnValue(deleteAt + DELETING_MS);
+		expect(await record.startConfirm()).toBe(true);
+		expect(await record.keep(yes)).toMatchObject({ moved: true });
+	});
+
+	it('cannot be kept again once the 30 days are over, also while it waits for its deletion', async () => {
+		const { id, clock, deleteAt, record, keepUntil } = await project();
+		await record.keep(yes);
+		await record.undoKeep();
+		await record.keep(yes);
+		const before = await stored(id);
+
+		clock.mockReturnValue(keepUntil - 1);
+		expect(await record.keep(yes)).toEqual({ deleteAt: keepUntil, moved: false });
+		expect(await record.undoKeep()).toBeNull();
+		clock.mockReturnValue(keepUntil);
+		expect(await record.keep(yes)).toBeNull();
+		expect(await stored(id)).toEqual(before);
+		expect(before).toMatchObject({ deleteAt: keepUntil, deleteAtBefore: deleteAt });
+	});
+
+	it('keeps its events off once somebody asked with telemetry off', async () => {
+		const { id, record } = await project();
+		expect((await record.readDates()).noEvents).toBe(false);
+		await record.keep({ noEvents: true });
+		await record.keep(yes);
+		await record.undoKeep();
+		await record.undoKeep();
+		expect((await record.readDates()).noEvents).toBe(true);
+
+		await createDbWorker().recordClaim(id);
+		expect(await stored(id)).toEqual({ outcome: 'claimed', proofHashes: ['a'], noEvents: true });
+		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: null, noEvents: true });
+	});
+
+	it('has at most the shorter time after somebody said that it was not them', async () => {
+		const { id, now, record, keepUntil } = await project();
+		await record.keep(yes);
+		const inThreeDays = now - 123 + 3 * DAY_MS;
+
+		expect(await record.shortenTo(inThreeDays)).toBe(inThreeDays);
+		expect(await stored(id)).toMatchObject({ deleteAt: inThreeDays, deleteAtBefore: inThreeDays, keepCalls: 0, keepUntil });
+		expect(await alarmOf(id)).toBe(inThreeDays + RECORD_GRACE_MS);
+		// A refusal that arrives late has nothing to take back.
+		expect(await record.undoKeep()).toBeNull();
+		// It never gives a project more time.
+		expect(await record.shortenTo(inThreeDays + DAY_MS)).toBeNull();
+		expect(await record.read()).toBe(inThreeDays);
+
+		// A request that is refused changes nothing, one that is accepted brings the 30 days back.
+		await record.keep(yes);
+		expect(await record.undoKeep()).toBe(inThreeDays);
+		expect(await record.keep(yes)).toEqual({ deleteAt: keepUntil, moved: true });
+	});
+
+	describe('while a code is checked', () => {
+		it('waits with its deletion, for ten minutes', async () => {
+			const { id, clock, deleteAt, record } = await project();
+			clock.mockReturnValue(deleteAt - MINUTE_MS);
+			expect(await record.startConfirm()).toBe(true);
+			expect(await stored(id)).toMatchObject({ deleteAt, confirmingUntil: deleteAt - MINUTE_MS + CONFIRM_MS });
+
+			clock.mockReturnValue(deleteAt - MINUTE_MS + CONFIRM_MS - 1);
+			expect(await record.startDeletion()).toBe('postponed');
+			expect(await stored(id)).not.toHaveProperty('deletingAt');
+			clock.mockReturnValue(deleteAt - MINUTE_MS + CONFIRM_MS);
+			expect(await record.startDeletion()).toBe('delete');
+		});
+
+		it('no longer waits an hour after its deletion time, however many codes are checked', async () => {
+			const { clock, deleteAt, record } = await project();
+			let time = deleteAt - DAY_MS;
+			for (; time < deleteAt + HOUR_MS; time += 5 * MINUTE_MS) {
+				clock.mockReturnValue(time);
+				expect(await record.startConfirm()).toBe(true);
+				expect(await record.startDeletion()).toBe('postponed');
+			}
+			clock.mockReturnValue(deleteAt + HOUR_MS);
+			expect(await record.startConfirm()).toBe(true);
+			expect(await record.startDeletion()).toBe('delete');
+		});
+
+		it('goes on for a claimed project and for one without a record, and writes nothing', async () => {
+			const { id, record } = await project();
+			await createDbWorker().recordClaim(id);
+			expect(await record.startConfirm()).toBe(true);
+			expect(await stored(id)).toEqual({ outcome: 'claimed', proofHashes: ['a'] });
+
+			const unknown = newProject();
+			expect(await projectRecord(namespace, unknown).startConfirm()).toBe(true);
+			expect(await stored(unknown)).toEqual({});
+		});
+
+		it('does not go on for a deleted project', async () => {
+			const { id, record } = await project();
+			await recordDeletion(namespace, id);
+			expect(await record.startConfirm()).toBe(false);
+		});
+	});
+
+	it('tells only a right proof what became of the project', async () => {
+		const { id, clock, deleteAt, record } = await project();
+		expect(await record.checkProof(['a'])).toBe('ok');
+		expect(await record.checkProof(['b', 'a'])).toBe('ok');
+		expect(await record.checkProof(['b'])).toBe('failed');
+		expect(await record.checkProof([])).toBe('failed');
+		expect(await projectRecord(namespace, newProject()).checkProof(['a'])).toBe('failed');
+
+		clock.mockReturnValue(deleteAt);
+		expect(await record.checkProof(['a'])).toBe('ok');
+		await record.startDeletion();
+		expect(await record.checkProof(['a'])).toBe('gone');
+		expect(await record.checkProof(['b'])).toBe('failed');
+		clock.mockReturnValue(deleteAt + DELETING_MS);
+		expect(await record.checkProof(['a'])).toBe('ok');
+
+		await recordDeletion(namespace, id);
+		expect(await record.checkProof(['a'])).toBe('gone');
+		expect(await record.checkProof(['b'])).toBe('failed');
+
+		const claimed = await project();
+		await createDbWorker().recordClaim(claimed.id);
+		expect(await claimed.record.checkProof(['a'])).toBe('claimed');
+		expect(await claimed.record.checkProof(['b'])).toBe('failed');
+	});
+
+	it('has a claim link that ends on the first deletion time, and never works again', async () => {
+		const { id, clock, deleteAt, record, keepUntil } = await project();
+		const linkEnd = () => createDbWorker().getClaimLinkEnd(id);
+		expect(await linkEnd()).toBeNull();
+		expect(await record.readDates()).toEqual({ deleteAt, claimLinkEndsAt: deleteAt, noEvents: false });
+
+		await record.keep(yes);
+		expect(await linkEnd()).toBe(toDeletionDate(deleteAt));
+		expect(await createDbWorker().getClaimLinkEnd(id.replace('proj_', ''))).toBe(toDeletionDate(deleteAt));
+		expect(await record.readDates()).toEqual({ deleteAt: keepUntil, claimLinkEndsAt: deleteAt, noEvents: false });
+
+		// The later deletion time has come, but the project is still there.
+		clock.mockReturnValue(keepUntil + HOUR_MS);
+		expect(await linkEnd()).toBe(toDeletionDate(deleteAt));
+		expect(await record.readDates()).toEqual({ deleteAt: null, claimLinkEndsAt: deleteAt, noEvents: false });
+
+		clock.mockReturnValue(deleteAt - DAY_MS);
+		await record.undoKeep();
+		expect(await linkEnd()).toBeNull();
+		expect(await createDbWorker().getClaimLinkEnd(newProject())).toBeNull();
+		expect(await createDbWorker().getClaimLinkEnd('')).toBeNull();
+	});
+});
+
+describe('storing an outcome', () => {
+	it('says whether it is new, and a repeat does not keep the record longer', async () => {
+		const projectID = newProject();
+		const record = projectRecord(namespace, projectID);
+		await open(projectID, inAnHour(), ['a']);
+		await record.keep({ noEvents: false });
+		await record.startConfirm();
+
+		const now = Date.now();
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+		expect(await record.storeOutcome('claimed')).toBe(true);
+		expect(await stored(projectID)).toEqual({ outcome: 'claimed', proofHashes: ['a'] });
+
+		clock.mockReturnValue(now + DAY_MS);
+		expect(await record.storeOutcome('claimed')).toBe(false);
+		expect(await alarmOf(projectID)).toBe(now + OUTCOME_RETENTION_MS);
 	});
 });
