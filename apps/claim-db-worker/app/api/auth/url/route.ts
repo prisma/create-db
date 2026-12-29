@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { buildAuthUrl } from "@/lib/auth-url";
 import { createClaimEventQueue } from "@/lib/analytics";
+import { claimCampaign } from "@/lib/claim-campaign";
 import { signInStartedProperties } from "@/lib/claim-funnel";
 import { parseClaimPageVariant } from "@/lib/claim-page-variant";
 import { parseSignInMethod } from "@/lib/sign-in-method";
@@ -38,7 +39,9 @@ export async function POST(request: NextRequest) {
   );
 
   // Step 3 of the claim funnel: the browser is sent to sign in. Only for a
-  // claim's own callback URL, with its project id.
+  // claim's own callback URL, with its project id. `utm_content` says which
+  // link they came from, such as `reminder`, also for people who already have
+  // an account.
   const properties = signInStartedProperties(
     redirectUri,
     request.nextUrl.origin
@@ -48,6 +51,7 @@ export async function POST(request: NextRequest) {
     track("create_db:claim_sign_in_started", {
       ...properties,
       ...(method && { "sign-in-method": method }),
+      utm_content: claimCampaign(body.utm).utm_content,
     });
   }
 

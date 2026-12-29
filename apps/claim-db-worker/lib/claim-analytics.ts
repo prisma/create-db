@@ -107,11 +107,13 @@ export function claimAnalyticsProperties(
       return base;
     case "create_db:claim_sign_in_started": {
       const method = parseSignInMethod(input["sign-in-method"]);
+      const { utm_content } = claimCampaign(input);
       return {
         ...base,
         ...recover,
         ...retry,
         ...(method && { "sign-in-method": method }),
+        ...(utm_content && { utm_content }),
       };
     }
     case "create_db:claim_sign_in_retried":

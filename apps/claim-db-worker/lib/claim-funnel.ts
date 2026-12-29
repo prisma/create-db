@@ -4,6 +4,8 @@
  * 1. `create_db:claim_page_viewed_client`: the claim page, in a browser.
  * 2. `create_db:claim_button_clicked`: the claim button, in a browser.
  * 3. `create_db:claim_sign_in_started`: the worker sent the browser to sign in.
+ *    `utm_content` is the claim link's own tag, `reminder` for the link that
+ *    `create-db status` prints. Join it to the outcome by `project-id`.
  * 4. `create_db:claim_callback_received`: sign-in came back to the callback.
  *    `create_db:claim_sign_in_retried` marks the one automatic second sign-in
  *    after an `invalid_grant`.
