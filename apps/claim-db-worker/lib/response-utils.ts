@@ -93,14 +93,16 @@ export function redirectToExpired(
 
 /**
  * The claim page of a database, to start signing in again with a click. The
- * marker makes the page say that the claim is not finished.
+ * marker makes the page say that the claim is not finished, or that the claim
+ * link has ended.
  */
 export function redirectToClaim(
   request: NextRequest,
   projectID: string,
-  region?: string
+  region?: string,
+  marker: "unfinished" | "ended" = "unfinished"
 ): Response {
-  const params = new URLSearchParams({ projectID, unfinished: "1" });
+  const params = new URLSearchParams({ projectID, [marker]: "1" });
   if (region) {
     params.set("region", region);
   }

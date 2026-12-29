@@ -22,6 +22,8 @@ export const FAILURE_STEPS = [
   "state-check",
   "token-exchange",
   "project-check",
+  "link-check",
+  "link-ended",
   "transfer",
   "recovery-create",
   "recovery-transfer",

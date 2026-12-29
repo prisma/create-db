@@ -39,6 +39,15 @@
           "period": 60,
         },
       },
+      {
+        "name": "KEEP_PAGE_RATE_LIMITER",
+        "type": "ratelimit",
+        "namespace_id": "1010",
+        "simple": {
+          "limit": 20,
+          "period": 60,
+        },
+      },
     ],
   },
 }

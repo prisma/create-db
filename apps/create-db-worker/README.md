@@ -72,7 +72,7 @@ An unclaimed database lives for 72 hours at most. A user can also keep it withou
 
 The variable `PLATFORM_API_URL` sends these calls, and no others, to another address than `https://api.prisma.io`, for tests.
 
-**Rolling back:** once a deletion time has moved, never go back to a version without the check in [`src/delete-project.ts`](src/delete-project.ts) and the date check in [`src/delete-stale-workflow.ts`](src/delete-stale-workflow.ts). The daily sweep of an older version deletes everything older than 72 hours, so it would also delete every database that somebody asked to keep. To stop new requests, use the switch.
+**Rolling back:** once a deletion time has moved, never go back to a version without the check in [`src/delete-project.ts`](src/delete-project.ts) and the date check in [`src/delete-stale-workflow.ts`](src/delete-stale-workflow.ts). The daily sweep of an older version deletes everything older than 72 hours, so it would also delete every database that somebody asked to keep. A version without `getClaimLinkEnd` would let claim links work again that have ended. To stop new requests, use the switch.
 
 ## Key Files
 

@@ -24,6 +24,7 @@ import {
 } from "@/lib/response-utils";
 import { isProjectId } from "@/lib/project-status";
 import { transferProject } from "@/lib/project-transfer";
+import { checkClaimLink } from "@/lib/claim-link";
 import { recordClaim } from "@/lib/claim-record";
 import { linkFreebuffWorkspace, reportFreebuffClaim } from "@/lib/freebuff";
 import { buildRateLimitKey } from "@/lib/server/ratelimit";
@@ -216,6 +217,23 @@ export async function GET(request: NextRequest) {
         "Project Not Found",
         "The project you're trying to claim doesn't exist or you don't have access to it.",
         errorMessage
+      );
+    }
+
+    // The claim link can end before the database does. Checked here and not
+    // before sign-in, which can start in time and come back too late.
+    const claimLink = await checkClaimLink(projectID);
+    if (claimLink === "ended") {
+      failed("link-ended");
+      return redirectToClaim(request, projectID, callback.region, "ended");
+    }
+    if (claimLink === "unknown") {
+      failed("link-check");
+      return redirectToError(
+        request,
+        "We couldn't check this link",
+        "Nothing was changed. Please open the claim link again in a minute.",
+        "No answer from the create-db worker"
       );
     }
 
