@@ -118,7 +118,7 @@ function fakeFetch(input: unknown, init: RequestInit = {}): Promise<Response> {
   const bearer = new Headers(init.headers).get("authorization") ?? "";
   const user = [ADA, BOB].find((a) => bearer === `Bearer token-of-${a.email}`);
 
-  if (url.startsWith("https://posthog.test")) {
+  if (new URL(url).hostname === "posthog.test") {
     events.push(JSON.parse(String(init.body)));
     return json(200, {});
   }
