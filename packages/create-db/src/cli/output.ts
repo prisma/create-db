@@ -316,10 +316,11 @@ export function formatFinalStep(result: DatabaseResult) {
  * - `agentGuidance`: optional skills and app deployment guidance.
  * - `userMessage`: a sentence to show the user as is.
  * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
- *   With a `pooledConnectionString`, it also says which string is for what.
+ *   With a `pooledConnectionString`, it also says which string is for what,
+ *   and to retry the pooled one when only that is not ready yet.
  * - `finalStep`: what to do at the end of the task: show the claim URL again,
  *   or ask whether to keep the database.
- * - `warnings`: only when the database did not answer within the wait, or
+ * - `warnings`: only when a connection string did not answer within the wait, or
  *   `--copy` or `--open` failed; the database exists.
  * @param result - The successful database creation result
  * @param warnings - What failed after the database was created
@@ -337,7 +338,7 @@ export function formatJsonResult(
     ...(warnings.length > 0 ? { warnings } : {}),
     agentGuidance,
     userMessage: formatUserMessage(result, ttlMs),
-    nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. ${result.pooledConnectionString ? "Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. " : ""}Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
+    nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. ${result.pooledConnectionString ? "Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. " : ""}${result.ready && result.pooledReady === false ? "pooledConnectionString does not accept connections yet: retry it for up to 30 seconds before you treat that as an error, or use connectionString until then. " : ""}Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
     finalStep: formatFinalStep(result),
   };
 }
