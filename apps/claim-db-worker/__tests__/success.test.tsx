@@ -57,6 +57,32 @@ describe("success page", () => {
       mockSearchParams.delete("recovered");
     });
 
+    it("names the workspace the database is in, as plain text", () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      render(
+        <SuccessContent
+          confirmation={mockSearchParams.toString()}
+          workspaceName={"<b>Acme</b> & Söhne"}
+        />
+      );
+
+      expect(screen.getByText("<b>Acme</b> & Söhne")).toBeInTheDocument();
+      expect(screen.getByText(/^It's in your workspace/)).toBeInTheDocument();
+    });
+
+    it("names no workspace when it is unknown, or when the URL is not the confirmed claim", () => {
+      mockSearchParams.set("projectID", "test-project-123");
+      const view = render(
+        <SuccessContent confirmation={mockSearchParams.toString()} workspaceName="" />
+      );
+      expect(screen.queryByText(/workspace/)).toBeNull();
+
+      view.rerender(
+        <SuccessContent confirmation="projectID=another" workspaceName="Acme" />
+      );
+      expect(screen.queryByText(/workspace|Acme/)).toBeNull();
+    });
+
     it("offers the Console as one optional link, no setup step", () => {
       mockSearchParams.set("projectID", "test-project-123");
       render(<SuccessContent confirmation={mockSearchParams.toString()} />);
