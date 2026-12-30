@@ -265,7 +265,7 @@ describe("after a kill during the create", () => {
     expect(stdout).not.toContain(REUSED_NOTE);
   });
 
-  it.each([{ NO_COLOR: "1" }, {}])("the terminal output says so on stderr (%j)", async (env) => {
+  it.each<Record<string, string>>([{ NO_COLOR: "1" }, {}])("the terminal output says so on stderr (%j)", async (env) => {
     await killDuringCreate();
     const second = await start([], { ...terminalEnv(), ...env });
     expect(second.exitCode).toBe(0);
@@ -292,6 +292,7 @@ describe("after a kill during the create", () => {
     expect(stdout).toContain("Found your database.");
     expect(stdout).not.toMatch(/ready|created successfully/);
     expect(stderr).toContain(REUSED_NOTE);
+    expect(stderr).toContain(code ? "The wait was stopped" : `within ${waitMs} ms`);
   });
 
   it("a run in another folder gets its own database", async () => {

@@ -353,7 +353,7 @@ A path for `--env` that is empty or can't be written, such as one in a folder th
 
 If the service created a project without a connection string, use the claim URL to claim that project and get it there. If the exit code was 1, as it is with `--json`, you can also run the command again in the same folder, within an hour of the first run, to get one. If it was 0, a warning on stderr says that there is no connection string, and running the command again creates another database. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which can belong to another database.
 
-Without `--json`, a failed create request prints the message, the hint and, if the service sent one, the retry time on stderr. In a terminal, without `--env` and `--quiet`, the message of a refused request is on stdout.
+Without `--json`, a failed create request prints the message, the hint and, if the service sent one, the retry time on stderr. In a terminal, without `--env` and `--quiet`, the message of a refused request or an unusable response is on stdout.
 
 For errors with `success: false`, `error` says what failed, `retryable` says whether another attempt can work, and `hint` says what to do.
 
