@@ -6,8 +6,10 @@ import {
   confirmCode,
   findProofs,
   keepError,
+  MAX_PROOFS,
   noConnectionStringFoundError,
   requestCode,
+  rightDatabaseNotFoundError,
   type CodeSent,
   type KeepError,
   type Kept,
@@ -91,8 +93,8 @@ function checkFlags({ email, code, env, open }: ClaimFlagsInput) {
   }
 }
 
-/** An agent may copy the placeholder of the command it was given, or make up an address. */
-const isPlaceholder = (email: string) => /[<>]|@example\.(com|org|net)$/i.test(email);
+/** Blank, the placeholder of the command that an agent was given, or an address it made up. */
+const isPlaceholder = (email: string) => /^$|[<>]|@example\.(com|org|net)$/i.test(email);
 
 /**
  * `create-db claim <projectId>` with `--email` or `--code`, for a user who said
@@ -108,18 +110,22 @@ export async function handleKeep(input: ClaimFlagsInput): Promise<void> {
 
   const email = input.email?.trim();
   const code = input.code?.replace(/[\s-]/g, "") ?? "";
-  // As it was given: a file name can start or end with a space.
-  const env = input.env?.trim() ? input.env : undefined;
-  const files = env ? [env] : DEFAULT_ENV_FILES;
+  const files = input.env ? [input.env] : DEFAULT_ENV_FILES;
 
   const run = async (): Promise<CodeSent | Kept | KeepError> => {
     if (email !== undefined && isPlaceholder(email)) return keepError("invalid_email");
     if (email === undefined && !/^\d{6}$/.test(code)) return keepError("invalid_code");
-    const proofs = findProofs(projectId, files);
+    const { proofs, unread } = findProofs(projectId, files);
+    // .env and .env.local may be missing, but not a file that was named.
+    if (input.env && unread.length > 0) return noConnectionStringFoundError(files, true);
     if (proofs.length === 0) return noConnectionStringFoundError(files);
-    return email === undefined
-      ? confirmCode(getCreateWorkerUrl(), { projectId, proofs, code })
-      : requestCode(getCreateWorkerUrl(), { projectId, proofs, email });
+    const call = { projectId, proofs: proofs.slice(0, MAX_PROOFS) };
+    const answer = await (email === undefined
+      ? confirmCode(getCreateWorkerUrl(), { ...call, code })
+      : requestCode(getCreateWorkerUrl(), { ...call, email }));
+    return !answer.success && answer.error === "proof_failed" && proofs.length > MAX_PROOFS
+      ? rightDatabaseNotFoundError(files)
+      : answer;
   };
   const answer = await run();
 
@@ -162,7 +168,7 @@ export async function handleKeep(input: ClaimFlagsInput): Promise<void> {
   const { lines, ...texts } =
     answer.state === "kept"
       ? keptTexts(answer)
-      : codeSentTexts(answer, email ?? "", claimUrl, env);
+      : codeSentTexts(answer, email ?? "", claimUrl, input.env);
   if (input.json) {
     printJson({ ...answer, ...texts });
   } else if (isPlainOutput()) {

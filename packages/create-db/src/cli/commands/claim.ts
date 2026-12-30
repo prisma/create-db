@@ -78,8 +78,11 @@ export type ClaimFlagsInput = z.infer<typeof ClaimFlags>;
  */
 export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   if (!input.telemetry) disableTelemetry();
-  if (input.email !== undefined || input.code !== undefined || input.env !== undefined) {
-    return handleKeep(input);
+  // Blank is a variable of the shell that isn't set. Any other name stays as it
+  // was given: it can start or end with a space.
+  const env = input.env?.trim() ? input.env : undefined;
+  if (input.email !== undefined || input.code !== undefined || env) {
+    return handleKeep({ ...input, env });
   }
   const projectId = input.projectId.trim();
   const claimWorkerUrl = getClaimWorkerUrl();

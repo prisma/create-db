@@ -55,13 +55,20 @@ const KEPT = {
 };
 
 type Call = { method: string; path: string; body: string };
-type Answer = { status?: number; body?: unknown; headers?: Record<string, string> };
+type Answer = {
+  status?: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+  /** The connection breaks in the middle of the body. */
+  cut?: true;
+};
 
 let server: http.Server;
 let serviceUrl: string;
 let workDir: string;
 let calls: Call[] = [];
 let offer: unknown;
+let direct: string | undefined;
 let pooled: string | undefined;
 let keepAnswer: Answer | undefined;
 let statusAnswer: Answer | undefined;
@@ -75,9 +82,15 @@ beforeAll(async () => {
     req.on("end", () => {
       const { pathname } = new URL(req.url ?? "/", "http://localhost");
       calls.push({ method: req.method ?? "", path: pathname, body });
-      const send = ({ status = 200, body = {}, headers }: Answer) => {
-        res.writeHead(status, { "Content-Type": "application/json", ...headers });
-        res.end(typeof body === "string" ? body : JSON.stringify(body));
+      const send = ({ status = 200, body = {}, headers, cut }: Answer) => {
+        const text = typeof body === "string" ? body : JSON.stringify(body);
+        res.writeHead(status, {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(text),
+          ...headers,
+        });
+        if (cut) res.write(text.slice(0, 40), () => req.socket.destroy());
+        else res.end(text);
       };
 
       if (pathname === "/create") {
@@ -93,7 +106,7 @@ beforeAll(async () => {
                 connections: [
                   {
                     endpoints: {
-                      direct: { connectionString: DIRECT },
+                      ...(direct ? { direct: { connectionString: direct } } : {}),
                       ...(pooled ? { pooled: { connectionString: pooled } } : {}),
                     },
                   },
@@ -123,6 +136,7 @@ afterAll(async () => {
 beforeEach(() => {
   calls = [];
   offer = undefined;
+  direct = DIRECT;
   pooled = POOLED;
   keepAnswer = undefined;
   statusAnswer = undefined;
@@ -443,16 +457,21 @@ describe("the question of a new database", () => {
     }
   });
 
-  it("is not there for a project ID that could be anything, as it goes into a command", async () => {
+  it.each<[string, number[], () => void]>([
+    ["for a project ID that could be anything, as it goes into a command", [0, 0], () => (projectId = "proj_x$(echo ran)")],
+    ["without a connection string, which the command needs", [1, 0], () => (direct = pooled = undefined)],
+  ])("is not there %s", async (_, codes, change) => {
     offer = "email";
-    projectId = "proj_x$(echo ran)";
+    change();
+    const exitCodes: unknown[] = [];
     for (const args of [["--json"], ["--env", ".env"]]) {
       calls = [];
       const { stdout, exitCode } = await runCli(args, AGENT);
       expect(stdout).not.toMatch(/needsUserDecision|one decision to make|--email/);
-      expect(exitCode).toBe(0);
       expect(signupVariant()).toBe("off");
+      exitCodes.push(exitCode);
     }
+    expect(exitCodes).toEqual(codes);
     expect(readEnv()).not.toContain(DATE_CAN_CHANGE);
   });
 
@@ -545,9 +564,9 @@ describe("the proof", () => {
   });
 
   it.each(NAMES)("uses %s of a file and of the environment", (name) => {
-    expect(findProofs(PROJECT_ID, [file(`${name}=${DIRECT}`)])).toEqual([PROOF]);
+    expect(findProofs(PROJECT_ID, [file(`${name}=${DIRECT}`)]).proofs).toEqual([PROOF]);
     vi.stubEnv(name, POOLED);
-    expect(findProofs(PROJECT_ID, [])).toEqual([PROOF]);
+    expect(findProofs(PROJECT_ID, []).proofs).toEqual([PROOF]);
   });
 
   it.each([
@@ -556,7 +575,7 @@ describe("the proof", () => {
     `export DATABASE_URL="${DIRECT}" # the app`,
     `OTHER=1\r\nDATABASE_URL="${DIRECT}"\r\n`,
   ])("reads the file like the app does: %s", (text) => {
-    expect(findProofs(PROJECT_ID, [file(text)])).toEqual([PROOF]);
+    expect(findProofs(PROJECT_ID, [file(text)])).toEqual({ proofs: [PROOF], unread: [] });
   });
 
   it.each([
@@ -570,27 +589,31 @@ describe("the proof", () => {
     "not a connection string",
     "",
   ])("never uses the password of another database, or a value without one: %s", (value) => {
-    expect(findProofs(PROJECT_ID, [file(`DATABASE_URL="${value}"`)])).toEqual([]);
+    expect(findProofs(PROJECT_ID, [file(`DATABASE_URL="${value}"`)]).proofs).toEqual([]);
     vi.stubEnv("POSTGRES_URL", value);
-    expect(findProofs(PROJECT_ID, [])).toEqual([]);
+    expect(findProofs(PROJECT_ID, []).proofs).toEqual([]);
   });
 
-  it("makes one for each different password, files first, and five at most", () => {
+  it("makes one for each different password, files first", () => {
     const first = file(`DATABASE_URL="${databaseUrl("a")}"\nDATABASE_URL_POOLED="${databaseUrl("a", "pooled.db.prisma.io")}"`);
     const second = file(`DATABASE_URL="${databaseUrl("b")}"`, ".env.local");
     vi.stubEnv("DATABASE_URL", databaseUrl("c"));
     vi.stubEnv("DIRECT_URL", databaseUrl("a"));
-    expect(findProofs(PROJECT_ID, [first, second])).toEqual(proofs("a", "b", "c"));
+    expect(findProofs(PROJECT_ID, [first, second]).proofs).toEqual(proofs("a", "b", "c"));
 
     const four = NAMES.map((name, i) => `${name}="${databaseUrl(`more${i}`)}"`).join("\n");
-    expect(findProofs(PROJECT_ID, [first, second, file(four, "more.env")])).toEqual(
-      proofs("a", "b", "more0", "more1", "more2")
+    expect(findProofs(PROJECT_ID, [first, second, file(four, "more.env")]).proofs).toEqual(
+      proofs("a", "b", "more0", "more1", "more2", "more3", "c")
     );
   });
 
-  it("goes on without a file that is missing", () => {
+  it("goes on without a file that is missing or can't be read, and names it", () => {
     vi.stubEnv("DATABASE_URL", DIRECT);
-    expect(findProofs(PROJECT_ID, [path.join(workDir, "missing", ".env")])).toEqual([PROOF]);
+    const missing = path.join(workDir, "missing", ".env");
+    expect(findProofs(PROJECT_ID, [missing, file("OTHER=1"), workDir])).toEqual({
+      proofs: [PROOF],
+      unread: [missing, workDir],
+    });
   });
 });
 
@@ -666,6 +689,16 @@ describe("create-db claim --email", () => {
     expect(JSON.parse(stdout)).toMatchObject({ state: "code_sent", nextStep: nextStep() });
   });
 
+  it.each([{ projectId: "proj_x$(echo ran)" }, { deletionDate: "soon" }])(
+    "takes no answer with a value that can't be right: %j",
+    async (more) => {
+      keepAnswer = { status: 202, body: { ...CODE_SENT, ...more } };
+      const { stdout, exitCode } = await runCli(["claim", PROJECT_ID, "--email", EMAIL, "--json"]);
+      expect(JSON.parse(stdout).error).toBe("not_available");
+      expect(exitCode).toBe(1);
+    }
+  );
+
   it("prints the two messages for an agent or a script without --json", async () => {
     const { stdout, stderr } = await runCli(["claim", PROJECT_ID, "--email", EMAIL]);
     expect(stdout).toBe(
@@ -715,15 +748,15 @@ describe("create-db claim --email", () => {
     expect(JSON.parse(calls[0]!.body).telemetry).toBe(false);
   });
 
-  it.each(["<email>", "<anna@mail.example.dev>", "you@example.com", "ANNA@EXAMPLE.ORG", " a@example.net "])(
-    "sends nothing for a placeholder: %s",
+  it.each(["", " ", "<email>", "<anna@mail.example.dev>", "you@example.com", "ANNA@EXAMPLE.ORG", " a@example.net "])(
+    "sends nothing for a placeholder: %j",
     async (email) => {
       const result = await runCli(["claim", PROJECT_ID, "--email", email, "--json"]);
       expect(JSON.parse(result.stdout)).toEqual(contract.keepError("invalid_email"));
       expect(result.exitCode).toBe(1);
       expect(serviceCalls()).toEqual([]);
       expect(claimEvent()).toMatchObject({ result: "invalid_email", "has-email-flag": true });
-      expect(JSON.stringify(events())).not.toContain(email.trim());
+      expect(JSON.stringify(events())).not.toContain(email.trim() || EMAIL);
     }
   );
 
@@ -737,9 +770,11 @@ describe("create-db claim --email", () => {
     // A variable of the shell that isn't set.
     [["--env", ""], ".env, .env.local and"],
     [["--env", " "], ".env, .env.local and"],
-    [["--env", "missing/.env"], "missing/.env and"],
+    [["--env", "web.env"], "web.env and"],
   ])("sends nothing without a connection string (%j)", async (args, files) => {
-    writeEnv(`DATABASE_URL=${databaseUrl(PASSWORD, "localhost")}`);
+    for (const name of [".env", "web.env"]) {
+      writeEnv(`DATABASE_URL=${databaseUrl(PASSWORD, "localhost")}`, name);
+    }
     const result = await runCli(["claim", PROJECT_ID, "--email", EMAIL, "--json", ...args]);
     expect(JSON.parse(result.stdout)).toEqual({
       success: false,
@@ -747,6 +782,21 @@ describe("create-db claim --email", () => {
       message: `No connection string of a Prisma Postgres database was found. The command looks for DATABASE_URL, DATABASE_URL_POOLED, DIRECT_URL and POSTGRES_URL in ${files} the environment.`,
       retryable: false,
       hint: "Run this in the project's folder, or name the file with --env. Never pass the connection string itself. If you can't, give the user the claim link.",
+      claimUrl: claimUrl(),
+    });
+    expect(result.exitCode).toBe(1);
+    expect(serviceCalls()).toEqual([]);
+    expect(claimEvent()?.result).toBe("no_connection_string_found");
+  });
+
+  it.each(["web/.env", "folder"])("sends nothing when the named file can't be read (%s)", async (name) => {
+    fs.mkdirSync(path.join(workDir, "folder"));
+    // Another database, which would only get "doesn't belong to this project".
+    const env = { DATABASE_URL: databaseUrl("another database") };
+    const result = await runCli(["claim", PROJECT_ID, "--email", EMAIL, "--json", "--env", name], env);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: "no_connection_string_found",
+      message: `The file ${name} was not found, or it can't be read.`,
       claimUrl: claimUrl(),
     });
     expect(result.exitCode).toBe(1);
@@ -884,6 +934,60 @@ describe("when the service says no", () => {
     expect(plain.exitCode).toBe(1);
   });
 
+  /** Other databases in .env and .env.local, and then the one of the project. */
+  const writeOthers = (count: number) => {
+    const others = Array.from({ length: count }, (_, i) => databaseUrl(`other ${i}`));
+    const lines = (urls: string[]) =>
+      urls.map((url, i) => `${["DATABASE_URL", "DATABASE_URL_POOLED", "DIRECT_URL", "POSTGRES_URL"][i]}="${url}"`);
+    writeEnv(lines(others.slice(0, 4)).join("\n"));
+    writeEnv(lines([...others.slice(4), DIRECT]).join("\n"), ".env.local");
+  };
+
+  it.each([
+    ["--email", EMAIL],
+    ["--code", CODE],
+  ])("says so when it didn't try every database in the files (%s)", async (flag, value) => {
+    writeOthers(5);
+    keepAnswer = { status: 403, body: contract.keepError("proof_failed") };
+    const args = ["claim", PROJECT_ID, flag, value, "--json"];
+    const { stdout, stderr, exitCode } = await runCli(args);
+    const message =
+      "The command found the connection strings of more than 5 databases in .env, .env.local and the environment. It tried the first 5, and none of them belongs to this project.";
+    const hint =
+      "Check the project ID, and name the file with this database's connection string with --env. If you can't, give the user the claim link. If it has ended, the button in the newest email from Prisma still works.";
+    expect(JSON.parse(stdout)).toEqual({
+      success: false,
+      error: "proof_failed",
+      message,
+      retryable: false,
+      hint,
+      claimUrl: claimUrl(),
+    });
+    expect(stderr).toBe(`${message}\n${hint}\nClaim URL: ${claimUrl()}`);
+    expect(exitCode).toBe(1);
+    expect(claimEvent()?.result).toBe("proof_failed");
+
+    // What the hint says to do, sends the right one.
+    await runCli([...args, "--env", ".env.local"]);
+    const sent = serviceCalls().map(({ body }) => JSON.parse(body).proofs as string[]);
+    expect(sent.map((proofs) => [proofs.length, proofs.includes(PROOF)])).toEqual([
+      [5, false],
+      [2, true],
+    ]);
+  });
+
+  it.each<[contract.KeepErrorCode, number]>([
+    ["proof_failed", 4],
+    ["wrong_code", 5],
+  ])("prints %s as it is with %i more databases in the files", async (code, others) => {
+    writeOthers(others);
+    const error = contract.keepError(code);
+    keepAnswer = { status: contract.errorStatus(error), body: error };
+    const { message, hint } = JSON.parse((await ask(["--json"])).stdout);
+    expect({ message, hint }).toEqual({ message: error.message, hint: error.hint });
+    expect(JSON.parse(serviceCalls()[0]!.body).proofs).toHaveLength(5);
+  });
+
   it("passes on an error it doesn't know, and only the fields it does", async () => {
     keepAnswer = {
       status: 418,
@@ -923,6 +1027,8 @@ describe("when the service says no", () => {
     ["a page from a broken gateway", { status: 502, body: "<html></html>", headers: html }, "service_unreachable"],
     ["a limit in front of the service", { status: 429, body: "error code: 1015" }, "service_unreachable"],
     ["a broken service", { status: 500, body: { error: "Internal error" } }, "service_unreachable"],
+    // The database may have moved already.
+    ["an answer that breaks off", { status: 200, body: KEPT, cut: true }, "service_unreachable"],
   ])("makes %s an error it knows", async (_, answer, error) => {
     keepAnswer = answer;
     const { stdout, exitCode } = await ask(["--json"]);
@@ -1011,6 +1117,13 @@ describe("flags that don't go together", () => {
     expect(terminal.exitCode).toBe(1);
     expect(calls).toEqual([]);
     expect(browserOpened()).toBe(false);
+  });
+
+  it.each(["", " "])("a blank --env of a plain claim counts as not given (%j)", async (env) => {
+    const { stdout, exitCode } = await runCli(["claim", PROJECT_ID, "--json", "--env", env]);
+    expect(JSON.parse(stdout)).toMatchObject({ success: true, claimUrl: claimUrl() });
+    expect(exitCode).toBe(0);
+    expect(serviceCalls().map(({ path }) => path)).toEqual(["/api/status"]);
   });
 
   it("nobody is asked for them at a terminal, where a missing project ID is", async () => {
@@ -1207,18 +1320,22 @@ describe("status and claim of a database that lives longer than its claim link",
     expect(browserOpened()).toBe(true);
   });
 
-  it.each([
-    {},
-    { claimLinkEnded: true },
-    { claimLinkEndsAt: "soon", claimLinkEnded: true },
-    { claimLinkEndsAt: 1798804800, claimLinkEnded: true },
-  ])("say nothing about it without a time that can be read (%j)", async (more) => {
-    statusAnswer = kept({ claimLinkEndsAt: undefined, ...more });
-    const plain = await runCli(["status", PROJECT_ID]);
+  it.each([undefined, "soon", 1798804800])("leave out an end that is no time (%j)", async (claimLinkEndsAt) => {
     // A date this far away then looks like a wrong clock, as before.
-    expect(plain.stdout.split("\n").at(-1)).toBe("Deleted at: 2027-01-28T12:00:00Z unless claimed");
+    const deleted = "Deleted at: 2027-01-28T12:00:00Z unless claimed";
+    const keys = ["success", "projectId", "state", "claimUrl", "deletionDate"];
+    statusAnswer = kept({ claimLinkEndsAt });
+    const plain = await runCli(["status", PROJECT_ID]);
+    expect(plain.stdout.split("\n").at(-1)).toBe(deleted);
     const json = JSON.parse((await runCli(["status", PROJECT_ID, "--json"])).stdout);
-    expect(Object.keys(json)).toEqual(["success", "projectId", "state", "claimUrl", "deletionDate"]);
+    expect(Object.keys(json)).toEqual(keys);
+
+    // That the link has ended is still good to know.
+    statusAnswer = kept({ claimLinkEndsAt, claimLinkEnded: true });
+    const ended = await runCli(["status", PROJECT_ID]);
+    expect(ended.stdout.split("\n").slice(-2)).toEqual([deleted, ENDED]);
+    const endedJson = JSON.parse((await runCli(["status", PROJECT_ID, "--json"])).stdout);
+    expect(Object.keys(endedJson)).toEqual([...keys, "claimLinkEnded", "nextStep"]);
   });
 
   it.each([false, "true", 1])("take only true for a link that has ended (%j)", async (claimLinkEnded) => {
@@ -1230,7 +1347,8 @@ describe("status and claim of a database that lives longer than its claim link",
   });
 
   it("say nothing about it once the database is claimed", async () => {
-    statusAnswer = kept({ state: "claimed_or_deleted", outcome: "claimed" });
+    const link = { claimLinkEndsAt: LINK_ENDED, claimLinkEnded: true };
+    statusAnswer = kept({ state: "claimed_or_deleted", outcome: "claimed", ...link });
     const json = JSON.parse((await runCli(["status", PROJECT_ID, "--json"])).stdout);
     expect(json).toEqual({
       success: true,

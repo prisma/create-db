@@ -264,12 +264,10 @@ export async function lookupProjectStatus(
         ...(deletionTime === undefined || !Number.isFinite(answeredAt)
           ? {}
           : { remainingMs: deletionTime - answeredAt }),
-        ...(claimLinkEnd === undefined
-          ? {}
-          : {
-              claimLinkEndsAt: toDeletionDate(claimLinkEnd),
-              ...(body.claimLinkEnded === true ? { claimLinkEnded: true } : {}),
-            }),
+        ...(claimLinkEnd === undefined ? {} : { claimLinkEndsAt: toDeletionDate(claimLinkEnd) }),
+        ...(body.state === "unclaimed" && body.claimLinkEnded === true
+          ? { claimLinkEnded: true }
+          : {}),
       },
     };
   }

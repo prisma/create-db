@@ -22,8 +22,8 @@ const CONNECTION_STRING_NAMES = [
   "DIRECT_URL",
   "POSTGRES_URL",
 ];
-/** The most the service takes. */
-const MAX_PROOFS = 5;
+/** The most the service takes in one call. */
+export const MAX_PROOFS = 5;
 
 /**
  * Shows that the caller has the connection string, without sending it. The
@@ -50,16 +50,20 @@ function databasePassword(connectionString: string | undefined): string | undefi
 /**
  * One proof for each different password in the files and in the environment.
  * Which of them belongs to the project is for the service to say.
+ * @returns The proofs, and the files that are missing or can't be read
  */
-export function findProofs(projectId: string, files: string[]): string[] {
-  const passwords = [...files.map((file) => readEnvFile(file)?.variables), process.env]
-    .flatMap((variables) =>
-      CONNECTION_STRING_NAMES.map((name) => databasePassword(variables?.[name]))
-    )
+export function findProofs(
+  projectId: string,
+  files: string[]
+): { proofs: string[]; unread: string[] } {
+  const variables = files.map((file) => readEnvFile(file)?.variables);
+  const passwords = [...variables, process.env]
+    .flatMap((from) => CONNECTION_STRING_NAMES.map((name) => databasePassword(from?.[name])))
     .filter((password) => password !== undefined);
-  return [...new Set(passwords)]
-    .slice(0, MAX_PROOFS)
-    .map((password) => keepProof(password, projectId));
+  return {
+    proofs: [...new Set(passwords)].map((password) => keepProof(password, projectId)),
+    unread: files.filter((_, i) => !variables[i]),
+  };
 }
 
 const UtcTime = z.string().refine((value) => parseDeletionDate(value) !== undefined);
@@ -134,14 +138,31 @@ export function keepError(error: keyof typeof OWN_ERRORS): KeepError {
   return { success: false, error, ...OWN_ERRORS[error] };
 }
 
-/** The service never got a call: without a proof it would refuse. */
-export function noConnectionStringFoundError(files: string[]): KeepError {
+/**
+ * The service never got a call: without a proof it would refuse.
+ * @param files - Where the command looked
+ * @param isUnread - The file that was named with `--env` is missing or can't be read
+ */
+export function noConnectionStringFoundError(files: string[], isUnread = false): KeepError {
   return {
     success: false,
     error: "no_connection_string_found",
-    message: `No connection string of a Prisma Postgres database was found. The command looks for ${CONNECTION_STRING_NAMES.slice(0, -1).join(", ")} and ${CONNECTION_STRING_NAMES.at(-1)} in ${files.join(", ")} and the environment.`,
+    message: isUnread
+      ? `The file ${files.join(", ")} was not found, or it can't be read.`
+      : `No connection string of a Prisma Postgres database was found. The command looks for ${CONNECTION_STRING_NAMES.slice(0, -1).join(", ")} and ${CONNECTION_STRING_NAMES.at(-1)} in ${files.join(", ")} and the environment.`,
     retryable: false,
     hint: "Run this in the project's folder, or name the file with --env. Never pass the connection string itself. If you can't, give the user the claim link.",
+  };
+}
+
+/** For `proof_failed` when there were more than {@link MAX_PROOFS}: the right one may be among the rest. */
+export function rightDatabaseNotFoundError(files: string[]): KeepError {
+  return {
+    success: false,
+    error: "proof_failed",
+    message: `The command found the connection strings of more than ${MAX_PROOFS} databases in ${files.join(", ")} and the environment. It tried the first ${MAX_PROOFS}, and none of them belongs to this project.`,
+    retryable: false,
+    hint: `Check the project ID, and name the file with this database's connection string with --env. If you can't, ${CLAIM_LINK}`,
   };
 }
 
