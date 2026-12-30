@@ -214,7 +214,7 @@ describe("the page of a link with nothing to decide", () => {
       texts: [
         "The database is in your Prisma account and no longer has a deletion date.",
         `Sign in with the address that got our email. With GitHub, it must be your main address there. No password yet? Choose "Forgot password".`,
-        "Our second email has a link to the database.",
+        "We've sent you one more email, with a link to the database.",
       ],
       links: ["Open Prisma Console: https://console.prisma.io/"],
     },

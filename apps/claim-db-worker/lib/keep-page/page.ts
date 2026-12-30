@@ -84,7 +84,7 @@ const PAGES: Record<KeepState, Page> = {
     notices: { already_kept: ALREADY_KEPT },
     body: `<p>The database is in your Prisma account and no longer has a deletion date.</p>
 <p>Sign in with the address that got our email. With GitHub, it must be your main address there. No password yet? Choose "Forgot password".</p>
-<p>Our second email has a link to the database.</p>
+<p>We've sent you one more email, with a link to the database.</p>
 <a class="button" href="https://console.prisma.io/">Open Prisma Console</a>`,
   },
   declined: {
