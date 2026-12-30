@@ -27,7 +27,7 @@ const GONE_LINES = [
   "To get a new database, run: npx create-db@latest",
 ];
 const HINT =
-  "Pass the project id: create-db status <projectId>. Or create a database and save its claim link: npx create-db@latest --env .env";
+  "Pass the project id: npx create-db@latest status <projectId>. Or name the env file that has CLAIM_URL: npx create-db@latest status --env <file>. Only if you have no database yet, create one: npx create-db@latest --env .env";
 // More than 72 hours away, whenever the tests run: printed without a hint.
 const FAR_TIME = "2099-01-02T03:04:05Z";
 const PAST_TIME = "2020-01-02T03:04:05Z";
@@ -349,6 +349,13 @@ describe("create-db status without a project id", () => {
       `Claim it for free, no card: ${reminderUrl("proj_fresh")}`,
     ]);
     expect(result.stdout + result.stderr).not.toMatch(/elsewhere|someone|pw@/);
+  });
+
+  it.each(["", " "])("reads .env when --env is %j, as an unset variable leaves it", async (file) => {
+    writeEnv("proj_fresh");
+    const result = await runCli(["status", "--env", file, "--json"]);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ projectId: "proj_fresh", state: "unclaimed" });
   });
 
   it("leaves status <projectId> as it was, env file or not", async () => {

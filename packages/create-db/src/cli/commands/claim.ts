@@ -9,19 +9,22 @@ import {
   getClaimWorkerUrl,
   sendAnalyticsEvent,
 } from "../../core/services.js";
-import { projectClaimUrl, lookupProjectStatus } from "../../core/status.js";
+import { projectClaimUrl, lookupProjectStatus, maxLifetime } from "../../core/status.js";
 import { agentName } from "../../utils/agent-env.js";
 import { agentQuestionVariant } from "../../utils/agent-question-variant.js";
 import { disableTelemetry } from "../../utils/analytics.js";
 import { TelemetryFlag } from "../flags.js";
 import {
+  CLAIM_LINK_ENDED,
   exitWhenFlushed,
   formatDeletionLine,
   openUrlInBrowser,
+  printClaimLinkEnd,
   printError,
   printJson,
   printSuccess,
 } from "../output.js";
+import { handleKeep } from "./keep.js";
 import { failLookup } from "./status.js";
 
 export const ClaimFlags = z.object({
@@ -35,6 +38,22 @@ export const ClaimFlags = z.object({
     .default(false)
     .describe("Open the claim URL in your browser")
     .meta({ alias: "o" }),
+  // The service has these switched off, so the help doesn't list them yet.
+  email: z
+    .string()
+    .optional()
+    .describe("After a yes to the question in needsUserDecision: keep the database and email the user a code")
+    .meta({ hidden: true }),
+  code: z
+    .string()
+    .optional()
+    .describe("Finish with the 6-digit code from that email")
+    .meta({ hidden: true }),
+  env: z
+    .string()
+    .optional()
+    .describe("With --email or --code: the .env file with the connection string (default: .env, then .env.local)")
+    .meta({ alias: "e", hidden: true }),
   json: z
     .boolean()
     .optional()
@@ -49,14 +68,21 @@ export type ClaimFlagsInput = z.infer<typeof ClaimFlags>;
 /**
  * `create-db claim <projectId>`: prints (or opens) the claim URL of a
  * database, with its state when the check works and its deletion time when
- * the claim service knows it. The link is given in every
- * state, as the claim page handles each: for `claimed_or_deleted` it offers
+ * the claim service knows it. For `claimed_or_deleted` the claim page offers
  * sign-in, which opens a database that is the visitor's and offers a new one
  * for a deleted one. An invalid id or worker URL exits 1 without
  * making a request or opening a browser.
+ *
+ * With `--email` or `--code`, see {@link handleKeep}.
  */
 export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   if (!input.telemetry) disableTelemetry();
+  // Blank is a variable of the shell that isn't set. Any other name stays as it
+  // was given: it can start or end with a space.
+  const env = input.env?.trim() ? input.env : undefined;
+  if (input.email !== undefined || input.code !== undefined || env) {
+    return handleKeep({ ...input, env });
+  }
   const projectId = input.projectId.trim();
   const claimWorkerUrl = getClaimWorkerUrl();
 
@@ -75,7 +101,8 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   const claimUrl = projectClaimUrl(claimWorkerUrl, projectId);
 
   let opened = false;
-  if (input.open) {
+  // A link that has ended has nothing to open; printClaimLinkEnd says so.
+  if (input.open && !status?.claimLinkEnded) {
     const result = openUrlInBrowser(claimUrl);
     opened = result.success;
     if (!result.success) {
@@ -83,7 +110,7 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
     }
   }
 
-  // One event per run that gives the claim link. For a database whose agent asks
+  // One event per run with a valid project id. For a database whose agent asks
   // whether to keep it, a run is the best sign of a yes. `project-id` matches
   // the create and claim events. Never add the claim URL here.
   void sendAnalyticsEvent(
@@ -111,6 +138,9 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
       ...(state ? { state } : {}),
       ...(status?.outcome ? { outcome: status.outcome } : {}),
       ...(deletionDate ? { deletionDate } : {}),
+      claimLinkEndsAt: status?.claimLinkEndsAt,
+      claimLinkEnded: status?.claimLinkEnded,
+      nextStep: status?.claimLinkEnded && CLAIM_LINK_ENDED,
       ...(input.open ? { opened } : {}),
     });
     await flushAnalytics();
@@ -129,8 +159,11 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   if (opened) {
     printSuccess("Opened the claim page in your browser.");
   }
-  console.log(`Claim URL: ${claimUrl}`);
-  if (deletionDate) console.log(formatDeletionLine(deletionDate, status?.remainingMs));
+  if (!status?.claimLinkEnded) console.log(`Claim URL: ${claimUrl}`);
+  if (deletionDate) {
+    console.log(formatDeletionLine(deletionDate, status?.remainingMs, maxLifetime(status)));
+  }
+  printClaimLinkEnd(status);
   await flushAnalytics();
   return exitWhenFlushed(0);
 }

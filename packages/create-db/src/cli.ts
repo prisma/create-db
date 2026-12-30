@@ -1,12 +1,20 @@
 import fs from "fs";
-import { CliValidationError, type TrpcCliRunParams } from "trpc-cli";
+import {
+  CliValidationError,
+  createBuiltInPrompts,
+  isAgent,
+  type Prompter,
+  type TrpcCliRunParams,
+} from "trpc-cli";
 
 import { unusedEnvFileUrls } from "./core/services.js";
 import { createDbCli } from "./index.js";
 import { isPlainOutput } from "./utils/agent-env.js";
 import {
   argumentErrorToJson,
+  plainArgumentError,
   toCliJsonError,
+  withoutKeys,
   type CliJsonError,
 } from "./cli/errors.js";
 
@@ -86,8 +94,7 @@ function jsonCliErrors(): TrpcCliRunParams {
     logger: {
       error: (...parts) => {
         // trpc-cli appends the command's help to validation errors.
-        message ??= parts
-          .join(" ")
+        message ??= withoutKeys(parts.join(" "))
           .replace(/\n+Usage: [\s\S]*$/, "")
           .trim()
           .replace(/^error: /, "");
@@ -96,7 +103,7 @@ function jsonCliErrors(): TrpcCliRunParams {
     process: {
       exit: (code) => {
         if (code !== 0 && (json || message)) {
-          const output = json ?? argumentErrorToJson(message!);
+          const output = json ?? argumentErrorToJson(message!, process.argv[2]);
           // Written synchronously, so the JSON isn't cut off by the exit.
           fs.writeSync(1, `${JSON.stringify(output, null, 2)}\n`);
           console.error(output.hint ? `${output.message}\n${output.hint}` : output.message);
@@ -107,13 +114,43 @@ function jsonCliErrors(): TrpcCliRunParams {
   };
 }
 
+/**
+ * Without a project id, trpc-cli asks for it, and then for every other flag of
+ * `claim`. These ones only make sense after a yes to the question of a new
+ * database, so nobody is asked for them.
+ */
+const NEVER_ASKED = ["email", "code", "env"];
+
+function prompts(): Prompter {
+  const builtIn = createBuiltInPrompts();
+  return {
+    ...builtIn,
+    input: async (params, context) =>
+      NEVER_ASKED.includes(context.option?.name() ?? "") ? "" : builtIn.input(params, context),
+  };
+}
+
+/** Without --json, trpc-cli prints failures itself. */
+const plainCliErrors: TrpcCliRunParams = {
+  logger: {
+    error: (...parts) =>
+      console.error(
+        ...parts.map((part) =>
+          typeof part === "string" ? plainArgumentError(withoutKeys(part)) : part
+        )
+      ),
+  },
+};
+
 // Subcommands take their error output and exit from buildProgram's params,
 // the root command from run's, so both get the same ones.
 const runParams: TrpcCliRunParams = requestsJson(process.argv.slice(2))
   ? jsonCliErrors()
-  : {};
-// trpc-cli can prompt for missing arguments when only stdin is a terminal.
-if (isPlainOutput()) runParams.prompts = false;
+  : plainCliErrors;
+// trpc-cli would also ask when only stdin is a terminal. It leaves its own checks
+// to whoever passes the prompts.
+const canAsk = !isPlainOutput() && process.stdin.isTTY && !isAgent();
+runParams.prompts = canAsk ? prompts() : false;
 const cli = createDbCli();
 const program = cli.buildProgram(runParams) as unknown as CommandLike;
 simplifyHelpFlags(program);
@@ -132,14 +169,26 @@ const waitHelp =
   "  CREATE_DB_WAIT_MS=<milliseconds> sets another limit, 300000 (5 minutes) at most.\n" +
   "  Ctrl+C or SIGTERM during the wait prints the result first, with a warning,\n" +
   "  then exits with 130 or 143.";
+const rerunHelp =
+  "Running the command again:\n" +
+  "  After a run that succeeded, the command creates another database. After one\n" +
+  "  that failed or was stopped, it can give you the same one, with \"reused\": true\n" +
+  "  in --json: in the same folder, within an hour of the first run, without\n" +
+  "  another --region or --ttl, and if the create service supports it.\n" +
+  "  For this, it saves a key in your cache folder. If that folder can't be\n" +
+  "  written, or is lost between runs, set your own key in the environment variable\n" +
+  "  CREATE_DB_IDEMPOTENCY_KEY: the output of uuidgen, and the same key, --region\n" +
+  "  and --ttl for every run. You can then get the same database after a success\n" +
+  "  too. Keep the key private: whoever has it can connect to the database.";
 const agentHelp =
   "For agents: use --json. Give the user claimUrl and the exact deletionDate.\n" +
-  "Create one database per task. Pass --user-agent <agent>/<version>.";
+  "Create one database per task. Pass --user-agent <agent>/<version> when you create\n" +
+  "a database, never with claim.";
 const telemetryHelp =
   "Telemetry:\n" +
   "  create, status and claim send analytics events, never a connection string or claim URL.\n" +
   "  Turn them off with --no-telemetry or DO_NOT_TRACK=1.";
-const afterHelp = `${connectionHelp}\n\n${waitHelp}\n\n${telemetryHelp}\n\n${agentHelp}`;
+const afterHelp = `${connectionHelp}\n\n${waitHelp}\n\n${rerunHelp}\n\n${telemetryHelp}\n\n${agentHelp}`;
 const createCommand = program.commands?.find((command) => command.name() === "create");
 if (createCommand) {
   // trpc-cli copied the create command's help into the root help before the

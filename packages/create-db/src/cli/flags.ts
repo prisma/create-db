@@ -102,6 +102,13 @@ export const CreateFlags = z.object({
     .describe("Wait until the database accepts a connection before returning (on by default)")
     .meta({ negatable: true }),
   telemetry: TelemetryFlag,
+  // Checked by the command: an error of the parser would print the key.
+  idempotencyKey: z
+    .string()
+    .optional()
+    .describe(
+      "Random version 4 UUID, a password for the database, to get the same database again"
+    ),
 });
 
 /** Inferred type from CreateFlags schema. */

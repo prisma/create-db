@@ -6,22 +6,38 @@ export interface ServiceHealth {
   idempotencyKeys: boolean;
 }
 
+/**
+ * How long the service may take to answer before anything is created. The
+ * create request may take longer: see create-request.ts.
+ */
+const LOOKUP_TIMEOUT_MS = 10_000;
+
 /** Throws if the worker's health check fails or the worker can't be reached. */
 export async function checkOnline(workerUrl: string): Promise<ServiceHealth> {
-  let res: Response;
+  let text: string;
   try {
-    res = await fetch(`${workerUrl}/health`);
+    const res = await fetch(`${workerUrl}/health`, {
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    // Read here: an answer that breaks off halfway says nothing about the service.
+    text = await res.text();
   } catch {
     throw new Error("Cannot reach API server");
   }
-  if (!res.ok) throw new Error("Cannot reach API server");
-  // An older service, or a body that can't be read, promises nothing.
-  const body = (await res.json().catch(() => null)) as { idempotencyKeys?: unknown } | null;
-  return { idempotencyKeys: body?.idempotencyKeys === true };
+  try {
+    const body = JSON.parse(text) as { idempotencyKeys?: unknown } | null;
+    return { idempotencyKeys: body?.idempotencyKeys === true };
+  } catch {
+    // An older service, whose answer isn't JSON, promises nothing.
+    return { idempotencyKeys: false };
+  }
 }
 
 export async function getRegions(workerUrl: string): Promise<Region[]> {
-  const res = await fetch(`${workerUrl}/regions`);
+  const res = await fetch(`${workerUrl}/regions`, {
+    signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+  });
 
   if (!res.ok) {
     throw Object.assign(

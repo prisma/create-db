@@ -6,7 +6,7 @@ import type { AddressInfo, Socket } from "net";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
-import { sendCreateRequest } from "../src/core/create-request.js";
+import { isKeyUsedUp, sendCreateRequest } from "../src/core/create-request.js";
 
 // Repeating a create request whose answer was lost. The service is a local
 // stand-in that keeps one database per Idempotency-Key, as the create worker's
@@ -23,14 +23,19 @@ type Step =
   | "drop"
   /** The answer breaks off halfway. */
   | "cut"
+  /** The same on a connection that was to close after the answer. */
+  | "cut-and-close"
+  | "cut-chunks-and-close"
   /** The connection drops, and the next one is refused. */
   | "drop-and-stop"
-  | { status: number; error: string; retryAfter?: number };
+  /** Something answers, but not with valid HTTP. */
+  | "not-http"
+  | { status: number; error: string; retryAfter?: number; isCut?: boolean };
 
 let server: http.Server;
 let serviceUrl: string;
 let workDir: string;
-/** The body of `GET /health`. */
+/** The body of `GET /health`. A string is sent as it is. */
 let health: unknown;
 let steps: Step[];
 let requests: { key?: string; body: string; at: number }[];
@@ -46,7 +51,9 @@ beforeAll(async () => {
         res.writeHead(status, { "Content-Type": "application/json", ...headers });
         res.end(JSON.stringify(data));
       };
-      if (req.url === "/health") return json(200, health);
+      if (req.url === "/health") {
+        return typeof health === "string" ? void res.end(health) : json(200, health);
+      }
       if (req.url === "/regions") return json(200, [{ id: "us-east-1", status: "available" }]);
       if (req.url === "/analytics") {
         events.push(JSON.parse(body));
@@ -58,6 +65,10 @@ beforeAll(async () => {
       requests.push({ key, body, at: Date.now() });
       const step = steps.shift() ?? "ok";
       if (typeof step === "object") {
+        if (step.isCut) {
+          res.writeHead(step.status, { "Content-Length": 100 });
+          return void res.write("{", () => req.socket.destroy());
+        }
         return json(
           step.status,
           { error: step.error, message: "Repeat with the same Idempotency-Key." },
@@ -68,6 +79,7 @@ beforeAll(async () => {
       const reused = databases.has(owner);
       if (!reused) databases.set(owner, `proj_${databases.size + 1}`);
       if (step === "drop") return void req.socket.destroy();
+      if (step === "not-http") return void req.socket.end("garbage\r\n\r\n");
       if (step === "drop-and-stop") {
         server.close();
         server.closeAllConnections();
@@ -92,10 +104,12 @@ beforeAll(async () => {
       });
       res.writeHead(reused ? 200 : 201, {
         "Content-Type": "application/json",
-        "Content-Length": Buffer.byteLength(text),
+        ...(step === "cut-chunks-and-close" ? {} : { "Content-Length": Buffer.byteLength(text) }),
+        ...(step.endsWith("-and-close") ? { Connection: "close" } : {}),
       });
-      if (step === "cut") {
-        res.write(text.slice(0, 40), () => (req.socket as Socket).destroy());
+      if (step.startsWith("cut")) {
+        const socket = req.socket as Socket;
+        res.write(text.slice(0, 40), () => (step === "cut" ? socket.destroy() : socket.end()));
         return;
       }
       res.end(text);
@@ -160,10 +174,15 @@ describe("a service that knows Idempotency-Key", () => {
   it.each<[string, Step[]]>([
     ["the connection drops", ["drop"]],
     ["the answer breaks off", ["cut"]],
+    ["the answer breaks off before the connection closes", ["cut-and-close"]],
+    ["the answer has no length and breaks off", ["cut-chunks-and-close"]],
     ["the connection drops twice", ["drop", "drop"]],
+    ["the answer is not valid HTTP", ["not-http"]],
     ["a gateway gives up", [{ status: 504, error: "timeout" }]],
     ["the service has an error", [{ status: 500, error: "other", retryAfter: 1 }]],
     ["the result is not known yet", ["drop", { status: 409, error: "create_in_progress", retryAfter: 1 }]],
+    ["a 408 breaks off", [{ status: 408, error: "other", isCut: true }]],
+    ["a 409 breaks off", [{ status: 409, error: "create_in_progress", isCut: true }]],
     ["the key can't be looked up", [{ status: 503, error: "idempotency_unavailable", retryAfter: 1 }]],
   ])("still gives one database when %s", async (_, given) => {
     steps = [...given];
@@ -315,7 +334,37 @@ describe("a service that knows Idempotency-Key", () => {
     expect(requests).toHaveLength(1);
   });
 
-  it("never shows, stores or reports the key", async () => {
+  it.each([
+    [400, "api_error"],
+    [429, "rate_limited"],
+  ])("knows a refusal by its status when the text breaks off (%i)", async (status, error) => {
+    steps = [{ status, error: "other", isCut: true }];
+    const result = await runCli("--json");
+    expect(result.exitCode).toBe(1);
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({ error, status });
+    expect(result.stdout).not.toContain("may have been created");
+  });
+
+  it("asks again when the reason breaks off for a key that was used before", async () => {
+    const broken = new ReadableStream({ start: (body) => body.error(new Error("terminated")) });
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(broken, { status: 410 }))
+      .mockResolvedValueOnce(Response.json({ error: "database_gone" }, { status: 410 }));
+    try {
+      const { response, repeats } = await sendCreateRequest(
+        "https://create.example.test/create",
+        "{}",
+        { key: "test-key", isUsedKey: true, sleep: async () => {} }
+      );
+      expect(repeats).toBe(1);
+      expect(await isKeyUsedUp(response)).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("never shows or reports the key, and keeps no file after a success", async () => {
     steps = ["drop"];
     const result = await runCli("--env", ".env");
     expect(result.exitCode).toBe(0);
@@ -324,7 +373,8 @@ describe("a service that knows Idempotency-Key", () => {
     for (const text of [result.stdout, result.stderr, env, JSON.stringify(events), requests[0]!.body]) {
       expect(text).not.toContain(key);
     }
-    expect(fs.readdirSync(workDir)).toEqual([".env"]);
+    const files = fs.readdirSync(workDir, { recursive: true, withFileTypes: true });
+    expect(files.filter((file) => file.isFile()).map(({ name }) => name)).toEqual([".env"]);
   });
 });
 
@@ -334,9 +384,12 @@ describe("a service that does not say it knows Idempotency-Key", () => {
     ["an empty body", {}],
     ["another type", { idempotencyKeys: "true" }],
     ["null", null],
-  ])("gets one request without a key, also when the answer is lost (%s)", async (_, body) => {
+    ["no JSON", "OK"],
+    ["nothing", ""],
+    ["today's answer", { status: "ok" }, "not-http"],
+  ] as [string, unknown, Step?][])("gets one request without a key, also when the answer is lost (%s)", async (_, body, step = "drop") => {
     health = body;
-    steps = ["drop"];
+    steps = [step];
     const result = await runCli("--json");
 
     expect(result.exitCode).toBe(1);

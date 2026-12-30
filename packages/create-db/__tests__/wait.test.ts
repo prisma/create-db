@@ -592,7 +592,7 @@ describe("readinessWarning", () => {
     ).toEqual({
       code: "database_unreachable",
       message:
-        "Could not reach db.example.test:5432 from this machine (ECONNREFUSED), so the new database was not checked. It was created: if this network blocks that port, connect from one that allows it.",
+        "Could not reach db.example.test:5432 from this machine (ECONNREFUSED), so the database was not checked. It was created: if this network blocks that port, connect from one that allows it.",
     });
     expect(
       readinessWarning(wait(target("ready"), target("unreachable", "ENOTFOUND")), hosts)

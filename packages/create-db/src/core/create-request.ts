@@ -46,8 +46,23 @@ export class UnknownResultError extends Error {
 export function isLostAnswer(cause: unknown): boolean {
   if (!(cause instanceof Error)) return false;
   if (cause.name === "TimeoutError" || cause instanceof UnknownResultError) return true;
-  const code = (cause as { cause?: { code?: unknown } }).cause?.code;
-  return typeof code === "string" && LOST_ANSWER_CODES.has(code);
+  const inner = (cause as { cause?: { name?: unknown; code?: unknown } }).cause;
+  // Something answered, but not with valid HTTP. Newer versions of Node.js give it no code.
+  if (inner?.name === "HTTPParserError") return true;
+  return typeof inner?.code === "string" && LOST_ANSWER_CODES.has(inner.code);
+}
+
+/**
+ * Whether the status alone says that no database was made. A 408 does not say
+ * that, and a 409 only with its text.
+ */
+const isRefusal = (status: number) =>
+  status >= 400 && status < 500 && status !== 408 && status !== 409;
+
+/** The service's name for an error, such as `create_in_progress`. */
+async function errorName(response: Response): Promise<unknown> {
+  const body = (await response.clone().json().catch(() => null)) as { error?: unknown } | null;
+  return body?.error;
 }
 
 /**
@@ -56,8 +71,23 @@ export function isLostAnswer(cause: unknown): boolean {
  */
 async function isUnclear(response: Response): Promise<boolean> {
   if (response.status !== 409) return response.status >= 500;
-  const body = (await response.clone().json().catch(() => null)) as { error?: unknown } | null;
-  return body?.error === "create_in_progress";
+  return (await errorName(response)) === "create_in_progress";
+}
+
+/**
+ * What the service says when a key it knows can never get its database again:
+ * the database was claimed or deleted, the key has used its attempts to get a
+ * connection string, or it belongs to another region or lifetime.
+ */
+const USED_UP_KEY_ERRORS = new Set<unknown>([
+  "database_gone",
+  "no_more_credentials",
+  "idempotency_key_mismatch",
+]);
+
+/** Whether an answer says that its key is of no more use. See {@link USED_UP_KEY_ERRORS}. */
+export async function isKeyUsedUp(response: Response): Promise<boolean> {
+  return !response.ok && USED_UP_KEY_ERRORS.has(await errorName(response));
 }
 
 /** The wait that `Retry-After` asks for, or the default one. */
@@ -71,10 +101,15 @@ export interface CreateRequestOptions {
    * Sent as `Idempotency-Key`. The service then makes one database for all
    * requests with this key, so the request can be repeated. Only for a
    * service that says it knows such keys: any other would make a database for
-   * each request. The key is a password for the database: never print, log or
-   * store it.
+   * each request. The key is a password for the database: never print or log
+   * it. Only create-key.ts stores it.
    */
   key?: string;
+  /**
+   * An earlier run may have used the key. An answer that it is used up is then
+   * final, also after a lost one: every repeat would get it again.
+   */
+  isUsedKey?: boolean;
   /** For tests. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -91,7 +126,11 @@ export interface CreateRequestOptions {
 export async function sendCreateRequest(
   url: string,
   body: string,
-  { key, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }: CreateRequestOptions = {}
+  {
+    key,
+    isUsedKey = false,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  }: CreateRequestOptions = {}
 ): Promise<{ response: Response; repeats: number }> {
   const request = { method: "POST", headers: { "Content-Type": "application/json" }, body };
   if (!key) return { response: await fetch(url, request), repeats: 0 };
@@ -111,13 +150,20 @@ export async function sendCreateRequest(
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       status = answer.status;
-      // Read here: an answer that breaks off halfway is lost as well.
-      const response = new Response((await answer.text()) || null, {
+      // Read here: an answer that breaks off halfway is lost as well. The error
+      // of that has no code in some versions of Node.js.
+      const text = await answer.text().catch((error: unknown) => {
+        // With a key that was used before, the text can say why it is refused.
+        if (!isUsedKey && isRefusal(answer.status)) return "";
+        throw new UnknownResultError(answer.status, { cause: error });
+      });
+      const response = new Response(text || null, {
         status: answer.status,
         headers: answer.headers,
       });
       const unclear = await isUnclear(response);
       if (!unclear && (response.ok || !unknown)) return { response, repeats };
+      if (isUsedKey && (await isKeyUsedUp(response))) return { response, repeats };
       unknown = true;
       // A refusal, such as a rate limit, is about this request only. It does not
       // say what became of the first one, and another repeat won't either.
