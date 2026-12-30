@@ -19,7 +19,8 @@ Use create-db when a task needs temporary PostgreSQL and no database is configur
 
 ## Recovery
 
-- If creation returns a claimUrl, the database exists even if the command exits with an error. For no_connection_string, give the user the link and deadline so they can claim it and get credentials in Console. Running the create command again creates another database.
+- If creation returns a claimUrl, the database exists even if the command exits with an error. For no_connection_string with retryable true, run the same command again in the same folder within an hour: it returns the same database with a connection string. Otherwise, give the user the link and deadline so they can claim it and get credentials in Console.
+- If the command was killed or lost its answer before it printed a result, also run it again in the same folder within an hour. If a database was created, you get that one, with reused true. After a command that succeeded, another run creates another database.
 - To check a project by ID, run npx create-db@latest status <projectId> --json. A claimed_or_deleted result can also mean the ID is wrong.
 - To recover the link, run npx create-db@latest claim <projectId> --json. This generates a link even if the lookup fails. It does not complete the claim.
 - For rate_limited, wait for retryAfterSeconds when provided. Check error, hint and retryable before retrying any failed request.
@@ -52,7 +53,8 @@ Use create-db when a task needs temporary PostgreSQL and no database is configur
 
 ## Recovery
 
-- If creation returns a claimUrl, the database exists even if the command exits with an error. For no_connection_string, give the user the link and deadline so they can claim it and get credentials in Console. Running the create command again creates another database.
+- If creation returns a claimUrl, the database exists even if the command exits with an error. For no_connection_string with retryable true, run the same command again in the same folder within an hour: it returns the same database with a connection string. Otherwise, give the user the link and deadline so they can claim it and get credentials in Console.
+- If the command was killed or lost its answer before it printed a result, also run it again in the same folder within an hour. If a database was created, you get that one, with reused true. After a command that succeeded, another run creates another database.
 - To check a project by ID, run npx create-db@latest status <projectId> --json. A claimed_or_deleted result can also mean the ID is wrong.
 - To recover the link, run npx create-db@latest claim <projectId> --json. This generates a link even if the lookup fails. It does not complete the claim.
 - For rate_limited, wait for retryAfterSeconds when provided. Check error, hint and retryable before retrying any failed request.
