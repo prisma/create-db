@@ -169,18 +169,12 @@ export class CliError extends Error {
 }
 
 /**
- * What Node.js itself saw: it reads its proxy settings when it starts, so the
- * ones that services.ts later loads from .env have no effect.
- */
-const STARTUP_ENV = { ...process.env };
-
-/**
  * Node.js uses the proxy of the environment only when told to, so the command
  * can fail where npx and curl work. The versions are the ones the Node.js
  * documentation names for NODE_USE_ENV_PROXY.
  */
 export function proxyHint(
-  env: NodeJS.ProcessEnv = STARTUP_ENV,
+  env: NodeJS.ProcessEnv = process.env,
   execArgv: string[] = process.execArgv
 ): string | undefined {
   const hasProxy = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy;
