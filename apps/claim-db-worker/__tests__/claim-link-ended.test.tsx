@@ -117,7 +117,7 @@ describe.each(VARIANTS)("the claim page %s", (variant, title, options) => {
     answer({ state: "unclaimed", deletionDate: DELETION_DATE, claimLinkEndsAt: LINK_END, claimLinkEnded: true });
     render(<ClaimContent variant={variant} />);
     const before = screen.getAllByRole("button");
-    const others = texts().filter((text) => !text?.includes("within 72 hours"));
+    const others = texts().filter((text) => !text?.includes("72 hours after creation"));
     await wait(0);
 
     const ended = screen.getByText("This link has ended.");
@@ -141,7 +141,7 @@ describe.each(VARIANTS)("the claim page %s", (variant, title, options) => {
     answer({ state: "unclaimed", deletionDate: DELETION_DATE, claimLinkEndsAt: LINK_END });
     render(<ClaimContent variant={variant} />);
     const before = notices();
-    const place = before.findIndex((text) => text?.includes("within 72 hours"));
+    const place = before.findIndex((text) => text?.includes("72 hours after creation"));
     expect(place).toBeGreaterThan(-1);
     await wait(0);
 

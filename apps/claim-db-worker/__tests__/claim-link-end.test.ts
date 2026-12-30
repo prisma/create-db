@@ -168,10 +168,7 @@ describe("a claim after the link has ended", () => {
 describe("a claim without an answer about the link", () => {
   async function expectStopped(page: URL) {
     expect(page.pathname).toBe("/error");
-    expect(page.searchParams.get("title")).toBe("We couldn't check this link");
-    expect(page.searchParams.get("message")).toBe(
-      "Nothing was changed. Please open the claim link again in a minute."
-    );
+    expect(page.searchParams.get("code")).toBe("link-not-checked");
     expect(transferProject).not.toHaveBeenCalled();
     expect(await outcome()).toEqual([["create_db:claim_failed", "proj_a", "link-check"]]);
     // The log line helps to find the request, and quotes no answer.

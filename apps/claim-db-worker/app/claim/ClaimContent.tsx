@@ -385,7 +385,7 @@ export function ClaimContent({
             <>
               Deleted{" "}
               <strong className="font-semibold text-foreground">
-                within 72 hours of creation
+                72 hours after creation or sooner
               </strong>{" "}
               unless you sign up or log in here.
             </>
@@ -443,13 +443,13 @@ export function ClaimContent({
             {`(in ${deletion.left}) unless you claim it.`}
           </>
         ) : (
-          // No exact time is known. 72 hours is the longest a database lives
-          // that nobody asked to keep by email; one created with a shorter
-          // --ttl is deleted sooner.
+          // No exact time is known, and this has to hold for a database created
+          // with a shorter --ttl too. 72 hours is the longest one lives that
+          // nobody asked to keep by email.
           <>
             *Deleted{" "}
             <strong className="font-semibold text-foreground">
-              within 72 hours of creation
+              72 hours after creation or sooner
             </strong>{" "}
             unless you claim it.
           </>

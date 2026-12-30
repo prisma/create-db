@@ -95,7 +95,7 @@ describe("freebuffClaimTarget", () => {
     const target = parse(await freebuffClaimTarget(CLICK_ID));
 
     expect(target.pathname).toBe("/error");
-    expect(target.searchParams.get("title")).toBe("This claim link has expired");
+    expect(target.searchParams.get("code")).toBe("claim-link-expired");
   });
 
   it("asks to try again when the lookup fails, without logging the click id", async () => {
@@ -104,7 +104,7 @@ describe("freebuffClaimTarget", () => {
     const target = await freebuffClaimTarget(CLICK_ID);
 
     expect(parse(target).pathname).toBe("/error");
-    expect(parse(target).searchParams.get("message")).toContain("try the claim button again");
+    expect(parse(target).searchParams.get("code")).toBe("database-not-opened");
     expect(target).not.toContain(CLICK_ID);
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(CLICK_ID);
   });

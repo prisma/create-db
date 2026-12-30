@@ -173,8 +173,7 @@ describe("expired database", () => {
 
     expect(redirectToError).toHaveBeenCalledWith(
       request,
-      "Project Not Found",
-      expect.any(String),
+      "project-not-found",
       expect.stringContaining("Status: 500")
     );
     expect(redirectToExpired).not.toHaveBeenCalled();
@@ -308,8 +307,7 @@ describe("expired database", () => {
     expect(redirectToExpired).not.toHaveBeenCalled();
     expect(redirectToError).toHaveBeenCalledWith(
       request,
-      "Unexpected Error",
-      expect.any(String),
+      "unexpected",
       expect.stringContaining("Status: 500")
     );
 
@@ -339,8 +337,7 @@ describe("expired database", () => {
 
     expect(redirectToError).toHaveBeenCalledWith(
       request,
-      "Unexpected Error",
-      expect.any(String),
+      "unexpected",
       "socket hang up"
     );
   });
@@ -440,8 +437,7 @@ describe("expired database", () => {
     expect(transferProject).not.toHaveBeenCalled();
     expect(redirectToError).toHaveBeenCalledWith(
       request,
-      "Database Not Created",
-      expect.any(String),
+      "database-not-created",
       "Prisma API error: 500"
     );
     await drainWorkerTasks();
@@ -492,8 +488,7 @@ describe("sign-in retry", () => {
     );
     expect(redirectToError).toHaveBeenCalledWith(
       request,
-      "Authentication Failed",
-      expect.any(String),
+      "sign-in-failed",
       expect.stringContaining("invalid_grant")
     );
     await drainWorkerTasks();
@@ -518,8 +513,7 @@ describe("sign-in retry", () => {
 
     expect(redirectToError).toHaveBeenCalledWith(
       request,
-      "Authentication Failed",
-      expect.any(String),
+      "sign-in-failed",
       expect.stringContaining("Status: 500")
     );
   });
