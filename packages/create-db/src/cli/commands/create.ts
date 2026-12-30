@@ -104,7 +104,8 @@ function replacedNote(replaced: EnvKey[], envPath: string): string {
 /** The keys that --env wrote, in the order of the file. Never their values. */
 function writtenKeys(result: DatabaseResult, kept: EnvKey[]): EnvKey[] {
   const keys: EnvKey[] = [
-    "DATABASE_URL",
+    // Without a connection string the file has the key at most, and no value.
+    ...(result.connectionString ? (["DATABASE_URL"] as const) : []),
     ...(result.pooledConnectionString ? (["DATABASE_URL_POOLED"] as const) : []),
     "CLAIM_URL",
     "DATABASE_EXPIRES_AT",
@@ -638,7 +639,13 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         onWaitEnd: (ended) => (wait = ended),
       }
     )
-  ).finally(interrupt.release);
+  )
+    .catch((error: unknown) => {
+      // A spinner that nobody ends says "Canceled" when the process exits.
+      spinner.error("The create service gave no usable answer.");
+      throw error;
+    })
+    .finally(interrupt.release);
   const stopCode = interrupt.exitCode();
 
   if (!created.success) {
@@ -654,6 +661,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   if (result.reused) printReusedNote();
   printDatabaseResult(result, remainingLifetime(result, key ? key.ttlMs : input.ttl));
 
+  // Without a connection string, --copy exits with 1.
+  if (!result.connectionString) printWarning(missingConnectionStringText(key, input.copy));
   for (const warning of waitWarnings(result, wait)) printWarning(warning.message);
   if (stopCode === undefined) await applyCopyAndOpen(input, result, "default");
 

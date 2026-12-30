@@ -23,6 +23,9 @@ type Step =
   | "drop"
   /** The answer breaks off halfway. */
   | "cut"
+  /** The same on a connection that was to close after the answer. */
+  | "cut-and-close"
+  | "cut-chunks-and-close"
   /** The connection drops, and the next one is refused. */
   | "drop-and-stop"
   | { status: number; error: string; retryAfter?: number };
@@ -92,10 +95,12 @@ beforeAll(async () => {
       });
       res.writeHead(reused ? 200 : 201, {
         "Content-Type": "application/json",
-        "Content-Length": Buffer.byteLength(text),
+        ...(step === "cut-chunks-and-close" ? {} : { "Content-Length": Buffer.byteLength(text) }),
+        ...(step.endsWith("-and-close") ? { Connection: "close" } : {}),
       });
-      if (step === "cut") {
-        res.write(text.slice(0, 40), () => (req.socket as Socket).destroy());
+      if (step.startsWith("cut")) {
+        const socket = req.socket as Socket;
+        res.write(text.slice(0, 40), () => (step === "cut" ? socket.destroy() : socket.end()));
         return;
       }
       res.end(text);
@@ -160,6 +165,8 @@ describe("a service that knows Idempotency-Key", () => {
   it.each<[string, Step[]]>([
     ["the connection drops", ["drop"]],
     ["the answer breaks off", ["cut"]],
+    ["the answer breaks off before the connection closes", ["cut-and-close"]],
+    ["the answer has no length and breaks off", ["cut-chunks-and-close"]],
     ["the connection drops twice", ["drop", "drop"]],
     ["a gateway gives up", [{ status: 504, error: "timeout" }]],
     ["the service has an error", [{ status: 500, error: "other", retryAfter: 1 }]],

@@ -41,6 +41,8 @@ let events: { eventName: string; properties: Record<string, unknown> }[];
 /** What to do with the next create requests, in order. Without a step, the service answers. */
 let steps: (
   | "drop"
+  /** The database is made, and the answer does not say which one. */
+  | "empty"
   /** The database is made, and the answer is sent when `releaseAll` is called. */
   | "hold"
   | { status: number; error: string }
@@ -52,6 +54,13 @@ let hasConnectionString: boolean;
 let databaseHost: string;
 
 const releaseAll = () => held.splice(0).forEach((release) => release());
+
+/** With this environment the command takes its pipes for a terminal. */
+function terminalEnv() {
+  const shim = path.join(homeDir, "terminal.cjs");
+  fs.writeFileSync(shim, "process.stdin.isTTY = process.stdout.isTTY = true;");
+  return { NODE_OPTIONS: `--require="${shim}"` };
+}
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -102,6 +111,7 @@ beforeAll(async () => {
       databases.set(key ?? `request-${requests.length}`, database);
       onCreated?.();
       if (step === "drop") return void req.socket.destroy();
+      if (step === "empty") return json(201, {});
 
       const connectionString = `postgresql://u:p${requests.length}@${databaseHost}/db`;
       const answer = () =>
@@ -242,16 +252,13 @@ describe("after a kill during the create", () => {
   });
 
   it("the terminal output says so on stderr", async () => {
-    const shim = path.join(homeDir, "terminal.cjs");
-    fs.writeFileSync(shim, "process.stdin.isTTY = process.stdout.isTTY = true;");
-    const env = { NODE_OPTIONS: `--require="${shim}"`, NO_COLOR: "1" };
     await killDuringCreate();
-    const second = await start([], env);
+    const second = await start([], { ...terminalEnv(), NO_COLOR: "1" });
     expect(second.exitCode).toBe(0);
     expect(second.stderr).toBe(REUSED_NOTE);
     expect(second.stdout).toContain("Creating database in us-west-1");
     expect(databases.size).toBe(1);
-    expect(savedFiles()).toEqual([shim]);
+    expect(savedFiles()).toEqual([path.join(homeDir, "terminal.cjs")]);
   });
 
   it("a run in another folder gets its own database", async () => {
@@ -454,27 +461,53 @@ describe("after exit code 1", () => {
     expect(databases.size).toBe(count);
   });
 
-  it.each<[string, string[], string]>([
-    ["plain", [], "Run the command again in this folder within an hour"],
-    ["--quiet", ["--quiet"], "Run the command again in this folder within an hour"],
-    ["--json", ["--json"], "Run the command again in this folder within an hour"],
-    [
-      "--idempotency-key",
-      ["--json", "--idempotency-key", "5b0c4a3e-93f1-4d6e-8a57-2f6f0c1f7a11"],
-      "Run the command again with the same key",
-    ],
-  ])("of a 408, the hint says to run it again, and that works: %s", async (_, args, hint) => {
-    steps = [{ status: 408, error: "busy" }];
-    const first = await start(args);
-    expect(first.exitCode).toBe(1);
-    expect(first.stderr + first.stdout).toContain(hint);
-    expect(first.stderr + first.stdout).not.toContain("fail the same way");
-    if (args.includes("--json")) {
-      expect(JSON.parse(first.stdout)).toMatchObject({ status: 408, retryable: true });
-    }
-    expect((await start(args)).exitCode).toBe(0);
-    expect(requests[1]!.key).toBe(requests[0]!.key);
-    expect(databases.size).toBe(1);
+  it.each<[string[], number, string]>([
+    [[], 0, "Running create-db again creates another database."],
+    [["--copy"], 1, "Run create-db again in this folder within an hour of the first run"],
+  ])("a terminal has the warning about a missing connection string too (%j)", async (args, code, text) => {
+    hasConnectionString = false;
+    const { exitCode, stdout, stderr } = await start(args, terminalEnv());
+    expect(exitCode).toBe(code);
+    expect(stdout).toContain("Connection details are not available.");
+    expect(stderr).toContain("Warning: The database was created but the service returned no connection string.");
+    expect(stderr).toContain(text);
+  });
+
+  it("a terminal says that no answer came, not that somebody canceled", async () => {
+    steps = ["drop", "drop", "drop"];
+    const { exitCode, stdout, stderr } = await start([], terminalEnv());
+    expect(exitCode).toBe(1);
+    expect(stdout).toContain("Error: The create service gave no usable answer.");
+    expect(stdout + stderr).not.toMatch(/cancel/i);
+    expect(stderr).toMatch(/The create request was sent, but its result is not known\. .*\nRun the command again/);
+  });
+
+  describe.each([
+    ["a 408", 408, { status: 408, error: "busy" }],
+    ["a success that can't be used", 201, "empty"],
+  ] as const)("of %s", (_, status, step) => {
+    it.each<[string, string[], string]>([
+      ["plain", [], "Run the command again in this folder within an hour"],
+      ["--quiet", ["--quiet"], "Run the command again in this folder within an hour"],
+      ["--json", ["--json"], "Run the command again in this folder within an hour"],
+      [
+        "--idempotency-key",
+        ["--json", "--idempotency-key", "5b0c4a3e-93f1-4d6e-8a57-2f6f0c1f7a11"],
+        "Run the command again with the same key",
+      ],
+    ])("the hint says to run it again, and that works: %s", async (_, args, hint) => {
+      steps = [step];
+      const first = await start(args);
+      expect(first.exitCode).toBe(1);
+      expect(first.stderr + first.stdout).toContain(hint);
+      expect(first.stderr + first.stdout).not.toContain("fail the same way");
+      if (args.includes("--json")) {
+        expect(JSON.parse(first.stdout)).toMatchObject({ status, retryable: true });
+      }
+      expect((await start(args)).exitCode).toBe(0);
+      expect(requests[1]!.key).toBe(requests[0]!.key);
+      expect(databases.size).toBe(1);
+    });
   });
 
   it("of a 409, the hint says to retry, and that works", async () => {

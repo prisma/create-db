@@ -750,6 +750,7 @@ describe("claim link handoff", () => {
     const cases = [
       ["missing-dir/.env", "its folder does not exist"],
       ["a-directory", "it is a folder, not a file"],
+      ["missing-dir/", "it is a folder, not a file"],
       ["a-file/.env", "its folder is a file"],
     ] as const;
 
@@ -1457,9 +1458,7 @@ describe("--copy and --open after the database is created", () => {
       expect(result.exitCode).toBe(1);
       expect(result.stdout).toContain(CLAIM_URL);
       expect(result.stderr.split("\n")).toEqual([
-        ...(terminal
-          ? []
-          : [expect.stringMatching(/^Warning: The database was created but the service returned no/)]),
+        expect.stringMatching(/^Warning: The database was created but the service returned no/),
         "Connection string is unavailable, cannot copy to clipboard.",
       ]);
       expect(helperCalls()).toEqual([]);

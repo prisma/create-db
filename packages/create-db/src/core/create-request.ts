@@ -24,6 +24,9 @@ const LOST_ANSWER_CODES = new Set([
   "UND_ERR_SOCKET",
   "UND_ERR_HEADERS_TIMEOUT",
   "UND_ERR_BODY_TIMEOUT",
+  // The answer broke off on a connection that was to close after it.
+  "UND_ERR_RES_CONTENT_LENGTH_MISMATCH",
+  "HPE_INVALID_EOF_STATE",
 ]);
 
 /** A database may have been made, and no repeat could find out. */

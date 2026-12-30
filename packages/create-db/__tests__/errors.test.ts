@@ -71,6 +71,17 @@ describe("a flag that the parser misread", () => {
       "--user-agent needs a value, for example --user-agent my-agent/1.0",
       "invalid_flag",
     ],
+    [
+      missing("--idempotency-key", NOT_A_STRING),
+      '--idempotency-key needs a value, for example --idempotency-key "$(uuidgen)"',
+      "invalid_flag",
+    ],
+    [
+      missing("--email", NOT_A_STRING),
+      "--email needs a value, for example --email user@example.com",
+      "invalid_flag",
+    ],
+    [missing("--code", NOT_A_STRING), "--code needs a value, for example --code 123456", "invalid_flag"],
   ])("says that a value is missing: %s", (message, text, error) => {
     expect(argumentErrorToJson(message)).toMatchObject({ error, message: text });
     expect(plainArgumentError(`error: ${message}\n\nUsage: create-db`)).toBe(

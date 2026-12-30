@@ -84,7 +84,7 @@ export const HINTS = {
   no_answer:
     "Run the command again to get a new database. If the first one exists, it is deleted by itself, as nobody can claim it.",
   no_answer_key_kept:
-    "Run the command again in this folder within an hour, best after a minute. If the service has the database, you get that one, otherwise a new one.",
+    "Run the command again in this folder within an hour of the first run, best after a minute. If the service has the database, you get that one, otherwise a new one.",
   no_answer_explicit_key:
     "Run the command again with the same key, best after a minute. If the service has the database, you get that one, otherwise a new one.",
   rate_limited: "Wait and retry. Reuse a database you already created if you can.",
@@ -96,7 +96,7 @@ export const HINTS = {
   no_connection_string:
     "Use claimUrl to claim this database and get its connection string. Running create-db again creates another database.",
   no_connection_string_key_kept:
-    "Run create-db again in this folder within an hour to get a connection string for this database, or use claimUrl to claim it.",
+    "Run create-db again in this folder within an hour of the first run to get a connection string for this database, or use claimUrl to claim it.",
   no_connection_string_explicit_key:
     "Run create-db again with the same key to get a connection string for this database, or use claimUrl to claim it.",
   saved_key_refused:
@@ -436,14 +436,17 @@ export function databaseErrorToJson(err: DatabaseError, key?: CreateKey): CliJso
   }
 
   const refusedHint = refusedKeyHint(err, key);
+  // The service can have made a database when its answer is a success that can't
+  // be used, or a 408, which a server in between can send. The key finds it.
+  const canFindDatabase =
+    key !== undefined && err.status !== undefined && (err.status < 400 || err.status === 408);
   // A 5xx, or no status at all (a broken response), may pass on a retry, and so
   // do some refusals, unless the service refused the key itself.
   const retryable =
     err.status === undefined ||
     err.status >= 500 ||
-    (PASSING_STATUSES.has(err.status) && !refusedHint);
-  // A server in between can send a 408 after the service made the database.
-  const retryHint = key && err.status === 408 ? noAnswerHint(key) : HINTS.api_error_retryable;
+    ((canFindDatabase || PASSING_STATUSES.has(err.status)) && !refusedHint);
+  const retryHint = canFindDatabase ? noAnswerHint(key) : HINTS.api_error_retryable;
   return {
     success: false,
     error: "api_error",
@@ -483,6 +486,10 @@ const EXAMPLE_VALUES: Record<string, string> = {
   "--env": ".env",
   "--region": "us-east-1",
   "--user-agent": "my-agent/1.0",
+  // Not a key: people would copy it.
+  "--idempotency-key": '"$(uuidgen)"',
+  "--email": "user@example.com",
+  "--code": "123456",
 };
 
 /**
@@ -491,7 +498,7 @@ const EXAMPLE_VALUES: Record<string, string> = {
  */
 function withMissingValue(message: string): string {
   return message.replace(
-    /^(error: )?option '(?:-\w, )?(--env|--region|--user-agent) [^']*' argument 'true' is invalid\.[^\n]*/gm,
+    /^(error: )?option '(?:-\w, )?(--env|--region|--user-agent|--idempotency-key|--email|--code) [^']*' argument 'true' is invalid\.[^\n]*/gm,
     (_, prefix = "", flag: string) =>
       `${prefix}${flag} needs a value, for example ${flag} ${EXAMPLE_VALUES[flag]}`
   );

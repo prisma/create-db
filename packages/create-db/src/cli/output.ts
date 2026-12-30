@@ -646,6 +646,7 @@ export function writeEnvFile(
  */
 export function envPathProblem(envPath: string): string | undefined {
   if (!envPath.trim()) return "the path is empty";
+  if (envPath.endsWith("/") || envPath.endsWith(path.sep)) return "it is a folder, not a file";
   try {
     if (fs.existsSync(envPath)) {
       if (fs.statSync(envPath).isDirectory()) return "it is a folder, not a file";
