@@ -242,11 +242,10 @@ describe("telemetry", () => {
 describe("what .env sets for the app", () => {
   it.each(["index", "cli"])("stays out of the environment of %s.mjs", async (file) => {
     writeEnvFile(["APP_SECRET=1", "NO_COLOR=1", "CI=1", "DO_NOT_TRACK=1"]);
-    const out = path.join(workDir, "names.json");
     const shim = path.join(workDir, "names.cjs");
     fs.writeFileSync(
       shim,
-      `process.on("exit", () => require("fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify(Object.keys(process.env))));`
+      'process.on("exit", () => require("fs").writeFileSync("names.json", JSON.stringify(Object.keys(process.env))));'
     );
 
     await execa("node", ["--require", shim, path.join(path.dirname(CLI_PATH), `${file}.mjs`), "--version"], {
@@ -255,7 +254,7 @@ describe("what .env sets for the app", () => {
       env: { PATH: process.env.PATH ?? "" },
     });
 
-    const names = JSON.parse(fs.readFileSync(out, "utf8"));
+    const names = JSON.parse(fs.readFileSync(path.join(workDir, "names.json"), "utf8"));
     expect(names).toContain("PATH");
     expect(names.filter((name: string) => /^(APP_SECRET|NO_COLOR|CI|DO_NOT_TRACK)$/.test(name))).toEqual([]);
   });
