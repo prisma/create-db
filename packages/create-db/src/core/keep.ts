@@ -156,15 +156,12 @@ export function noConnectionStringFoundError(files: string[], isUnread = false):
   };
 }
 
-/**
- * For `proof_failed` when there were more than {@link MAX_PROOFS}: the right one may be among the rest.
- * @param files - The files that were read
- */
+/** For `proof_failed` when there were more than {@link MAX_PROOFS}: the right one may be among the rest. */
 export function rightDatabaseNotFoundError(files: string[]): KeepError {
   return {
     success: false,
     error: "proof_failed",
-    message: `The command found the connection strings of more than ${MAX_PROOFS} databases in ${files.join(", ")} and the environment. It tried the first ${MAX_PROOFS}, and none of them belongs to this project.`,
+    message: `The command looked in ${files.join(", ")} and the environment, and found more than ${MAX_PROOFS} different database passwords. It tried the first ${MAX_PROOFS}, and none of them belongs to this project.`,
     retryable: false,
     hint: `Check the project ID, and name the file with this database's connection string with --env. If you can't, ${CLAIM_LINK}`,
   };

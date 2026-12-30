@@ -50,7 +50,7 @@ function codeSentTexts(answer: CodeSent, email: string, claimUrl: string, envFil
     readFirst:
       "Nothing here is secret. To finish, you need the 6-digit code from Prisma's email. Only the user can give it to you. Ask for it in your final answer, because the user can't see this output.",
     userMessage: `${stays} Prisma sent an email to ${email}. Is this address right? Whoever gets the email can take the database. Paste the 6-digit code from it here, and I'll finish your account. The code works for 15 minutes, and nobody can sign in with it. If you're later than that, press the button in the same email, and then "Keep it" on the page.${linkWorks ? ` If no email comes, you can sign up yourself until ${formatDateInWords(claimLinkEndsAt)}: ${claimUrl}` : ""}`,
-    nextStep: `When the user gives you the code, run: ${finish} --json. Write the code without the space. Don't look for the code yourself, for example in the user's inbox. If the address was wrong, run claim again with --email and the right one. If no email came after a minute, check the spam folder with the user, then run claim with --email once more. If the user pressed the button instead, check with: ${status}. "state": "unclaimed" means they still have to press "Keep it" on the page. "outcome": "claimed" means it's done. If it says so but the user didn't use the code, the button or the claim link, someone else has the database: tell the user to write to support@prisma.io.`,
+    nextStep: `When the user gives you the code, run: ${finish} --json. Write the code without the space. Don't look for the code yourself, for example in the user's inbox. If the address was wrong, run your command with --email again, with the right address. If no email came after a minute, check the spam folder with the user, then run that command once more. If the user pressed the button instead, check with: ${status}. "state": "unclaimed" means they still have to press "Keep it" on the page. "outcome": "claimed" means it's done. If it says so but the user didn't use the code, the button or the claim link, someone else has the database: tell the user to write to support@prisma.io.`,
     lines: [
       `Prisma sent an email to ${email}. ${stays}`,
       `Finish with the 6-digit code from the email, without the space: ${finish}`,
@@ -124,7 +124,7 @@ export async function handleKeep(input: ClaimFlagsInput): Promise<void> {
       ? confirmCode(getCreateWorkerUrl(), { ...call, code })
       : requestCode(getCreateWorkerUrl(), { ...call, email }));
     return !answer.success && answer.error === "proof_failed" && proofs.length > MAX_PROOFS
-      ? rightDatabaseNotFoundError(files.filter((file) => !unread.includes(file)))
+      ? rightDatabaseNotFoundError(files)
       : answer;
   };
   const answer = await run();

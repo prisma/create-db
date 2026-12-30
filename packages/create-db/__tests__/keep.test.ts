@@ -412,7 +412,6 @@ describe("the question of a new database", () => {
   it.each([
     [".env", ""],
     ["./.env", ""],
-    // `claim` finds this one by itself, and `status` doesn't.
     [".env.local", " --env .env.local"],
     ["my app/.env", " --env 'my app/.env'"],
     ["a$&b.env", " --env 'a$&b.env'"],
@@ -620,7 +619,7 @@ describe("the proof", () => {
 describe("create-db claim --email", () => {
   const MESSAGE = `The database now stays until ${IN_WORDS}. Prisma sent an email to ${EMAIL}. Is this address right? Whoever gets the email can take the database. Paste the 6-digit code from it here, and I'll finish your account. The code works for 15 minutes, and nobody can sign in with it. If you're later than that, press the button in the same email, and then "Keep it" on the page.`;
   const nextStep = (envFlag = "") =>
-    `When the user gives you the code, run: npx create-db@latest claim ${PROJECT_ID} --code <code>${envFlag} --json. Write the code without the space. Don't look for the code yourself, for example in the user's inbox. If the address was wrong, run claim again with --email and the right one. If no email came after a minute, check the spam folder with the user, then run claim with --email once more. If the user pressed the button instead, check with: npx create-db@latest status ${PROJECT_ID} --json. "state": "unclaimed" means they still have to press "Keep it" on the page. "outcome": "claimed" means it's done. If it says so but the user didn't use the code, the button or the claim link, someone else has the database: tell the user to write to support@prisma.io.`;
+    `When the user gives you the code, run: npx create-db@latest claim ${PROJECT_ID} --code <code>${envFlag} --json. Write the code without the space. Don't look for the code yourself, for example in the user's inbox. If the address was wrong, run your command with --email again, with the right address. If no email came after a minute, check the spam folder with the user, then run that command once more. If the user pressed the button instead, check with: npx create-db@latest status ${PROJECT_ID} --json. "state": "unclaimed" means they still have to press "Keep it" on the page. "outcome": "claimed" means it's done. If it says so but the user didn't use the code, the button or the claim link, someone else has the database: tell the user to write to support@prisma.io.`;
 
   beforeEach(() => {
     writeEnv(`DATABASE_URL="${DIRECT}"\nDATABASE_URL_POOLED="${POOLED}"\n`);
@@ -748,7 +747,7 @@ describe("create-db claim --email", () => {
     expect(JSON.parse(calls[0]!.body).telemetry).toBe(false);
   });
 
-  it.each(["", " ", "<email>", "<anna@mail.example.dev>", "you@example.com", "ANNA@EXAMPLE.ORG", " a@example.net "])(
+  it.each(["<email>", "<anna@mail.example.dev>", "you@example.com", "ANNA@EXAMPLE.ORG", " a@example.net "])(
     "sends nothing for a placeholder: %j",
     async (email) => {
       const result = await runCli(["claim", PROJECT_ID, "--email", email, "--json"]);
@@ -756,9 +755,18 @@ describe("create-db claim --email", () => {
       expect(result.exitCode).toBe(1);
       expect(serviceCalls()).toEqual([]);
       expect(claimEvent()).toMatchObject({ result: "invalid_email", "has-email-flag": true });
-      expect(JSON.stringify(events())).not.toContain(email.trim() || EMAIL);
+      expect(JSON.stringify(events())).not.toContain(email.trim());
     }
   );
+
+  it.each(["", " "])("takes no blank address, also when no file has a connection string (%j)", async (email) => {
+    fs.rmSync(path.join(workDir, ".env"));
+    const result = await runCli(["claim", PROJECT_ID, "--email", email, "--json"]);
+    expect(JSON.parse(result.stdout)).toEqual(contract.keepError("invalid_email"));
+    expect(result.exitCode).toBe(1);
+    expect(serviceCalls()).toEqual([]);
+    expect(claimEvent()?.result).toBe("invalid_email");
+  });
 
   it("takes an address that only looks like one", async () => {
     await runCli(["claim", PROJECT_ID, "--email", "anna@example.community"]);
@@ -955,7 +963,7 @@ describe("when the service says no", () => {
     const args = ["claim", PROJECT_ID, flag, value, "--json"];
     const { stdout, stderr, exitCode } = await runCli(args);
     const message =
-      "The command found the connection strings of more than 5 databases in .env, .env.local and the environment. It tried the first 5, and none of them belongs to this project.";
+      "The command looked in .env, .env.local and the environment, and found more than 5 different database passwords. It tried the first 5, and none of them belongs to this project.";
     const hint =
       "Check the project ID, and name the file with this database's connection string with --env. If you can't, give the user the claim link. If it has ended, the button in the newest email from Prisma still works.";
     expect(JSON.parse(stdout)).toEqual({
@@ -979,18 +987,9 @@ describe("when the service says no", () => {
     ]);
   });
 
-  it("then names only the files it read", async () => {
-    writeOthers(4);
-    fs.rmSync(path.join(workDir, ".env.local"));
-    keepAnswer = { status: 403, body: contract.keepError("proof_failed") };
-    const env = { DATABASE_URL: databaseUrl("another"), DIRECT_URL: databaseUrl("one more") };
-    const { stdout } = await runCli(["claim", PROJECT_ID, "--email", EMAIL, "--json"], env);
-    expect(JSON.parse(stdout).message).toMatch(/of more than 5 databases in \.env and the environment\./);
-  });
-
   it.each<[contract.KeepErrorCode, number]>([
     ["proof_failed", 4],
-    ["wrong_code", 5],
+    ["code_expired", 5],
   ])("prints %s as it is with %i more databases in the files", async (code, others) => {
     writeOthers(others);
     const error = contract.keepError(code);
