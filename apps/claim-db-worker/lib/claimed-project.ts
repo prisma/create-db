@@ -1,6 +1,10 @@
-/** The ids the success page links to in the Console, without their prefixes. */
+/**
+ * What the success page needs: the ids for its Console link, without their
+ * prefixes, and the name of the workspace the database is in.
+ */
 export type ClaimedProject = {
   workspaceId: string;
+  workspaceName: string;
   databaseId: string;
 };
 
@@ -47,15 +51,16 @@ async function readDatabaseId(
 /**
  * Reads the workspace and database ids of a project that was just claimed,
  * with the signed-in user's token. Never throws: the claim is done, so a
- * failed lookup must not lose its event or show an error. An id that could
- * not be read is empty, and the success page then links to the Console's
- * start page.
+ * failed lookup must not lose its event or show an error. A value that could
+ * not be read is empty: without an id the success page links to the Console's
+ * start page, and without a name it names no workspace.
  */
 export async function readClaimedProject(
   projectID: string,
   accessToken: string
 ): Promise<ClaimedProject> {
   let workspaceId = "";
+  let workspaceName = "";
   let databaseId = "";
   try {
     const projectDetailsRes = await getProjectWithUserToken(
@@ -64,18 +69,19 @@ export async function readClaimedProject(
       accessToken
     );
     const projectDetails = (await projectDetailsRes.json()) as {
-      data?: { workspace?: { id?: string } };
+      data?: { workspace?: { id?: string; name?: string } };
     };
     workspaceId = (projectDetails.data?.workspace?.id ?? "").replace(
       /^wksp_/,
       ""
     );
+    workspaceName = projectDetails.data?.workspace?.name ?? "";
     databaseId = await readDatabaseId(projectID, accessToken);
   } catch {
     console.error("Failed to read the ids of a claimed project");
   }
 
-  return { workspaceId, databaseId };
+  return { workspaceId, workspaceName, databaseId };
 }
 
 /**
@@ -102,7 +108,7 @@ export async function findProjectInAccount(
     );
   }
   const projectDetails = (await projectDetailsRes.json()) as {
-    data?: { workspace?: { id?: string } };
+    data?: { workspace?: { id?: string; name?: string } };
   };
   const workspaceId = (projectDetails.data?.workspace?.id ?? "").replace(
     /^wksp_/,
@@ -118,5 +124,9 @@ export async function findProjectInAccount(
   } catch {
     // The success page links to the workspace without it.
   }
-  return { workspaceId, databaseId };
+  return {
+    workspaceId,
+    workspaceName: projectDetails.data?.workspace?.name ?? "",
+    databaseId,
+  };
 }

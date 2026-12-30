@@ -64,7 +64,7 @@ function accountHas(projects: Record<string, { ws: string; db: string }>) {
         return {
           ok: true,
           status: 200,
-          json: async () => ({ data: { workspace: { id: `wksp_${p.ws}` } } }),
+          json: async () => ({ data: { workspace: { id: `wksp_${p.ws}`, name: `Team ${p.ws}` } } }),
         };
       }
       if (u.endsWith(`/projects/${id}/databases`)) {
@@ -108,14 +108,20 @@ describe("after a claim", () => {
 
     const response = await GET(callback("projectID=proj_a"));
     const url = new URL(response.headers.get("location")!);
-    const cookie = response.headers.get("set-cookie")!;
-    expect(cookie).toContain("HttpOnly");
-    expect(cookie).toContain("Secure");
-    expect(cookie).toContain("Path=/success");
-    expect(cookie).toContain("Max-Age=300");
-    expect(decodeURIComponent(cookie.split(";")[0]!)).toBe(
-      "claim-result=" + url.searchParams.toString()
-    );
+    const cookies = response.headers.getSetCookie();
+    for (const cookie of cookies) {
+      expect(cookie).toContain("HttpOnly");
+      expect(cookie).toContain("Secure");
+      expect(cookie).toContain("Path=/success");
+      expect(cookie).toContain("Max-Age=300");
+    }
+    // The workspace name goes in a cookie only, never in the URL.
+    expect(
+      cookies.map((cookie) => decodeURIComponent(cookie.split(";")[0]!))
+    ).toEqual([
+      "claim-result=" + url.searchParams.toString(),
+      "claim-workspace=Team ws1",
+    ]);
 
     expect(url.pathname).toBe("/success");
     expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -131,15 +137,33 @@ describe("after a claim", () => {
     vi.mocked(validateProject).mockRejectedValue(PROJECT_GONE);
     accountHas({ proj_a: { ws: "ws1", db: "db1" } });
 
-    const url = await landsOn("projectID=proj_a");
+    const response = await GET(callback("projectID=proj_a"));
+    const url = new URL(response.headers.get("location")!);
 
     expect(url.pathname).toBe("/success");
     expect(url.searchParams.get("workspaceId")).toBe("ws1");
+    expect(response.headers.getSetCookie()[1]).toContain(
+      "claim-workspace=Team%20ws1;"
+    );
     expect(url.searchParams.has("recovered")).toBe(false);
     // The database is in this account, so an earlier claim is certain.
     expect(recordClaim.mock.calls).toEqual([["proj_a"]]);
     expect(transferProject).not.toHaveBeenCalled();
     expect(createTemporaryDatabase).not.toHaveBeenCalled();
+  });
+
+  it("a claim whose workspace can't be read clears the name an earlier claim left", async () => {
+    vi.mocked(validateProject).mockResolvedValue(undefined);
+    vi.mocked(transferProject).mockResolvedValue({
+      success: true,
+      transferResponse: {},
+    });
+    accountHas({});
+
+    const response = await GET(callback("projectID=proj_a"));
+
+    expect(new URL(response.headers.get("location")!).pathname).toBe("/success");
+    expect(response.headers.getSetCookie()[1]).toMatch(/^claim-workspace=;/);
   });
 
   it("a refreshed callback (code already used) signs in again once, without a transfer or a new project", async () => {

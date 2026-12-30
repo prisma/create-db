@@ -14,7 +14,7 @@ import {
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 
-export function SuccessContent({ confirmation, analytics }: { confirmation?: string; analytics?: BrowserAnalyticsConfig }) {
+export function SuccessContent({ confirmation, workspaceName, analytics }: { confirmation?: string; workspaceName?: string; analytics?: BrowserAnalyticsConfig }) {
   const searchParams = useSearchParams();
   const projectID = searchParams.get("projectID");
   const workspaceId = searchParams.get("workspaceId");
@@ -48,6 +48,12 @@ export function SuccessContent({ confirmation, analytics }: { confirmation?: str
       {recovered && (
         <p className="mt-6 max-w-2xl text-pretty text-lg text-muted-foreground sm:text-xl">
           Update your app with the new connection string from Console.
+        </p>
+      )}
+
+      {confirmed && workspaceName && (
+        <p className="mt-6 max-w-full break-words text-lg text-muted-foreground sm:text-xl">
+          It&apos;s in your workspace <strong className="font-semibold text-foreground">{workspaceName}</strong>.
         </p>
       )}
 
