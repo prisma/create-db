@@ -9,10 +9,16 @@ import {
   getClaimWorkerUrl,
   sendAnalyticsEvent,
 } from "../../core/services.js";
-import { projectClaimUrl, lookupProjectStatus, maxLifetime } from "../../core/status.js";
+import {
+  projectClaimUrl,
+  lookupProjectStatus,
+  maxLifetime,
+  readSavedDatabase,
+} from "../../core/status.js";
 import { agentName } from "../../utils/agent-env.js";
 import { agentQuestionVariant } from "../../utils/agent-question-variant.js";
 import { disableTelemetry } from "../../utils/analytics.js";
+import { HINTS } from "../errors.js";
 import { TelemetryFlag } from "../flags.js";
 import {
   CLAIM_LINK_ENDED,
@@ -30,7 +36,8 @@ import { failLookup } from "./status.js";
 export const ClaimFlags = z.object({
   projectId: z
     .string()
-    .describe("projectId")
+    .optional()
+    .describe("projectId; without it, the database behind CLAIM_URL in .env")
     .meta({ positional: true }),
   open: z
     .boolean()
@@ -73,6 +80,9 @@ export type ClaimFlagsInput = z.infer<typeof ClaimFlags>;
  * for a deleted one. An invalid id or worker URL exits 1 without
  * making a request or opening a browser.
  *
+ * Without a project id, the database is the one behind `CLAIM_URL` in `.env`,
+ * as in `create-db status`.
+ *
  * With `--email` or `--code`, see {@link handleKeep}.
  */
 export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
@@ -81,9 +91,25 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   // was given: it can start or end with a space.
   const env = input.env?.trim() ? input.env : undefined;
   if (input.email !== undefined || input.code !== undefined || env) {
-    return handleKeep({ ...input, env });
+    if (input.projectId === undefined) {
+      return failLookup(
+        {
+          success: false,
+          error: "invalid_flag",
+          message: "--email, --code and --env need the project id.",
+          retryable: false,
+          hint: HINTS.invalid_claim_flag,
+        },
+        input.json
+      );
+    }
+    return handleKeep({ ...input, projectId: input.projectId, env });
   }
-  const projectId = input.projectId.trim();
+  const saved = input.projectId === undefined ? readSavedDatabase(".env") : undefined;
+  if (saved && !saved.success) {
+    return failLookup({ ...saved, hint: HINTS.no_saved_claim_link }, input.json);
+  }
+  const projectId = saved ? saved.projectId : input.projectId!.trim();
   const claimWorkerUrl = getClaimWorkerUrl();
 
   const lookup = await lookupProjectStatus(claimWorkerUrl, projectId);

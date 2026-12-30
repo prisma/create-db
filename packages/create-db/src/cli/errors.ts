@@ -74,10 +74,12 @@ export const HINTS = {
     "Use the projectId that create-db printed, such as proj_abc123.",
   no_claim_url:
     "Pass the project id: npx create-db@latest status <projectId>. Or name the env file that has CLAIM_URL: npx create-db@latest status --env <file>. Only if you have no database yet, create one: npx create-db@latest --env .env",
+  no_saved_claim_link:
+    "Pass the project id: npx create-db@latest claim <projectId>. Or run this in the folder whose .env has CLAIM_URL.",
   invalid_flag: "Run create-db --help to see the flags.",
   invalid_claim_flag: "Run create-db claim --help to see the flags.",
   invalid_region: `Use one of: ${REGION_IDS.join(", ")}. Or leave out --region to use the nearest one.`,
-  invalid_ttl: `Use --ttl 24h. Allowed values are ${TTL_ALLOWED_VALUES_TEXT}.`,
+  invalid_ttl: `Leave out --ttl to keep the database for 72h, the longest time. Allowed values are ${TTL_ALLOWED_VALUES_TEXT}.`,
   interactive_needs_tty:
     "Run without --interactive and pass --region instead, for example --region us-east-1.",
   service_unreachable:

@@ -19,7 +19,7 @@ describe("argumentErrorToJson", () => {
     );
     expect(json).toMatchObject({ success: false, error: "invalid_ttl", retryable: false });
     expect(json.message).not.toContain("Examples:");
-    expect(json.hint).toContain("--ttl 24h");
+    expect(json.hint).toContain("72h");
   });
 
   it("maps an invalid --region to invalid_region with the regions in the hint", () => {

@@ -166,6 +166,23 @@ function expectNoStackTrace(result: { stdout: string; stderr: string }) {
   expect(result.stdout + result.stderr).not.toMatch(/Error:/);
 }
 
+describe("create-db claim without a project id", () => {
+  it("gives the claim link of the database that --env wrote", async () => {
+    const created = await runCli(["--env", ".env", "--region", "us-east-1"]);
+    expect(created.exitCode).toBe(0);
+
+    const byFile = await runCli(["claim"]);
+    expect(byFile.exitCode).toBe(0);
+    expect(byFile.stdout).toBe((await runCli(["claim", PROJECT_ID])).stdout);
+    expectNoSecret(byFile);
+    expect(JSON.parse((await runCli(["claim", "--json"])).stdout)).toMatchObject({
+      success: true,
+      projectId: PROJECT_ID,
+      claimUrl: expect.stringContaining(`projectID=${PROJECT_ID}&`),
+    });
+  });
+});
+
 describe("create-db status without a project id", () => {
   it("finds the database that create-db --env wrote", async () => {
     const created = await runCli(["--env", ".env", "--region", "us-east-1"]);

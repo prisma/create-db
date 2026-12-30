@@ -229,7 +229,7 @@ describe("create --json errors", () => {
   it("invalid_ttl: --ttl 99h --json", async () => {
     const { output, stderr } = await jsonFailure(["--ttl", "99h", "--json"]);
     expect(output).toMatchObject({ error: "invalid_ttl", retryable: false });
-    expect(output.hint).toContain("--ttl 24h");
+    expect(output.hint).toContain("72h");
     expect(output.message).not.toContain("Examples:");
     expect(stderr).not.toContain("ORPCError");
     expect(stderr).not.toContain("Usage:");

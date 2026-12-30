@@ -1149,28 +1149,16 @@ describe("flags that don't go together", () => {
     expect(serviceCalls().map(({ path }) => path)).toEqual(["/api/status"]);
   });
 
-  it("nobody is asked for them at a terminal, where a missing project ID is", async () => {
-    writeEnv(`DATABASE_URL="${DIRECT}"\n`);
-    const { stdout, exitCode } = await runCli(["claim"], terminalEnv(), `${PROJECT_ID}\n\n\n\n`);
-    expect(stdout.match(/\[projectId\]|--[\w-]+/g)).toEqual([
-      "[projectId]",
-      "--open",
-      "--json",
-      "--telemetry",
-    ]);
-    expect(stdout).toContain(`Claim URL: ${claimUrl()}`);
-    expect(exitCode).toBe(0);
-    expect(serviceCalls().map((call) => call.path)).toEqual(["/api/status"]);
-  });
-
   it.each([
+    ["at a terminal", () => terminalEnv()],
     ["an agent", () => ({ ...terminalEnv(), OPENCODE_RUN_ID: "1", OPENCODE_PROCESS_ROLE: "worker" })],
     ["input from a file", () => terminalEnv({ stdin: false })],
-  ])("nobody is asked for anything with %s", async (_, env) => {
+  ])("nobody is asked for anything without a project ID: %s", async (_, env) => {
     const { stdout, stderr, exitCode } = await runCli(["claim"], env(), `${PROJECT_ID}\n\n\n\n`);
-    expect(stdout).toBe("");
-    expect(stderr).toContain("missing required argument 'projectId'");
+    expect(stdout).not.toMatch(/\[projectId\]|--[\w-]+/);
+    expect(stdout + stderr).toContain("No project id was given, and no env file was found at .env.");
     expect(exitCode).toBe(1);
+    expect(serviceCalls()).toEqual([]);
   });
 
   it.each([

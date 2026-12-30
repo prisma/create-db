@@ -101,7 +101,9 @@ const isNoAddress = (email: string) => /^$|[<>:]|@example\.(com|org|net)$/i.test
  * yes: keeps the database and has Prisma email them a code, then moves it into
  * their account with that code. The env file isn't changed.
  */
-export async function handleKeep(input: ClaimFlagsInput): Promise<void> {
+export async function handleKeep(
+  input: ClaimFlagsInput & { projectId: string }
+): Promise<void> {
   checkFlags(input);
   const projectId = input.projectId.trim();
   const claimWorkerUrl = getClaimWorkerUrl();

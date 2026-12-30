@@ -1,15 +1,11 @@
 import fs from "fs";
 import {
   CliValidationError,
-  createBuiltInPrompts,
-  isAgent,
-  type Prompter,
   type TrpcCliRunParams,
 } from "trpc-cli";
 
 import { unusedEnvFileUrls } from "./core/services.js";
 import { createDbCli } from "./index.js";
-import { isPlainOutput } from "./utils/agent-env.js";
 import {
   argumentErrorToJson,
   plainArgumentError,
@@ -114,22 +110,6 @@ function jsonCliErrors(): TrpcCliRunParams {
   };
 }
 
-/**
- * Without a project id, trpc-cli asks for it, and then for every other flag of
- * `claim`. These ones only make sense after a yes to the question of a new
- * database, so nobody is asked for them.
- */
-const NEVER_ASKED = ["email", "code", "env"];
-
-function prompts(): Prompter {
-  const builtIn = createBuiltInPrompts();
-  return {
-    ...builtIn,
-    input: async (params, context) =>
-      NEVER_ASKED.includes(context.option?.name() ?? "") ? "" : builtIn.input(params, context),
-  };
-}
-
 /** Without --json, trpc-cli prints failures itself. */
 const plainCliErrors: TrpcCliRunParams = {
   logger: {
@@ -147,10 +127,8 @@ const plainCliErrors: TrpcCliRunParams = {
 const runParams: TrpcCliRunParams = requestsJson(process.argv.slice(2))
   ? jsonCliErrors()
   : plainCliErrors;
-// trpc-cli would also ask when only stdin is a terminal. It leaves its own checks
-// to whoever passes the prompts.
-const canAsk = !isPlainOutput() && process.stdin.isTTY && !isAgent();
-runParams.prompts = canAsk ? prompts() : false;
+// No command has an argument that has to be asked for.
+runParams.prompts = false;
 const cli = createDbCli();
 const program = cli.buildProgram(runParams) as unknown as CommandLike;
 simplifyHelpFlags(program);

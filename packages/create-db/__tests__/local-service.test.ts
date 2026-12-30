@@ -679,6 +679,50 @@ describe("claim link handoff", () => {
     });
   });
 
+  describe("--env over the claim link of another database", () => {
+    const later = "2099-01-01T00:00:00Z";
+    const oldFile = (id: string, expires: string) =>
+      `DATABASE_URL="postgresql://old-value"\nCLAIM_URL="https://create-db.prisma.io/claim?projectID=${id}"\nDATABASE_EXPIRES_AT="${expires}"\n`;
+    const run = async (file: string, ...flags: string[]) => {
+      fs.writeFileSync(path.join(workDir, ".env"), file);
+      const result = await runCli([...flags, "--env", ".env", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout + result.stderr).not.toContain("old-value");
+      return result;
+    };
+
+    it.each([[[]], [["--quiet"]], [["--json"]]])("gives the old link once on stderr (%j)", async (flags) => {
+      const { stdout, stderr } = await run(oldFile("proj_earlier", later), ...flags);
+      expect(stderr.match(/an earlier database, proj_earlier\./g)).toHaveLength(1);
+      expect(stderr).toContain(`Unless claimed, it is deleted at ${later}.`);
+      expect(stderr).toMatch(/claim it: \S+\/claim\?projectID=proj_earlier&/);
+      if (flags[0] === "--json") {
+        expect(JSON.parse(stdout).envFile.earlierDatabase).toEqual({
+          projectId: "proj_earlier",
+          claimUrl: expect.stringContaining("projectID=proj_earlier&"),
+          deletionDate: later,
+        });
+      }
+    });
+
+    it("says nothing when its time is over, or the link is no create-db link", async () => {
+      for (const file of [
+        oldFile("proj_earlier", "2020-01-01T00:00:00Z"),
+        'CLAIM_URL="https://old.test"\n',
+      ]) {
+        const { stdout, stderr } = await run(file, "--json");
+        expect(stderr).not.toContain("earlier database");
+        expect(JSON.parse(stdout).envFile).not.toHaveProperty("earlierDatabase");
+      }
+    });
+
+    it("says nothing when the link is of the same database", async () => {
+      const { projectId } = JSON.parse((await run("", "--json")).stdout);
+      const { stderr } = await run(oldFile(projectId, later), "--json");
+      expect(stderr).not.toContain("earlier database");
+    });
+  });
+
   it("does not say that an empty or equal value was replaced", async () => {
     serviceDeletionDate = "2099-01-01T00:00:00Z";
     fs.writeFileSync(path.join(workDir, ".env"), 'DATABASE_URL=\nCLAIM_URL=""\n');
