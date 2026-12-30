@@ -1,3 +1,6 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { describe, it, expect } from "vitest";
 import {
   isDatabaseError,
@@ -47,5 +50,18 @@ describe("isUrl()", () => {
 
   it.each([".env", "C://app/.env", "../C://app/.env", "proj_abc123"])("%s is not a URL", (value) => {
     expect(isUrl(value)).toBe(false);
+  });
+
+  it.runIf(process.platform !== "win32")("a file that is there is not a URL, whatever its name is", () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-is-url-"));
+    try {
+      const file = `${folder}/x+://.env`;
+      expect(isUrl(file)).toBe(true);
+      fs.mkdirSync(path.join(folder, "x+:"));
+      fs.writeFileSync(file, "");
+      expect(isUrl(file)).toBe(false);
+    } finally {
+      fs.rmSync(folder, { recursive: true });
+    }
   });
 });
