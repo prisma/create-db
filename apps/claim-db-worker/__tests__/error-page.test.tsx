@@ -7,6 +7,7 @@ import ErrorPage from "../app/error/page";
 import { POST as checkDatabaseStatus } from "../app/api/check-db-status/route";
 import { POST as createDatabase } from "../app/api/create-db/route";
 import { createTemporaryDatabase } from "@/lib/create-database";
+import { ERROR_MESSAGES } from "@/lib/error-messages";
 import { redirectToError } from "@/lib/response-utils";
 
 vi.mock("next/navigation", () => ({ useSearchParams: vi.fn() }));
@@ -27,7 +28,7 @@ afterEach(() => {
 
 function errorUrl(headers: Record<string, string>, cause?: string) {
   const request = new NextRequest("https://create-db.prisma.io/api/auth/callback", { headers });
-  const response = redirectToError(request, "Transfer Failed", "Please try again.", cause);
+  const response = redirectToError(request, "transfer-failed", cause);
   return new URL(response.headers.get("location")!);
 }
 
@@ -37,8 +38,7 @@ describe("redirectToError", () => {
 
     expect(url.pathname).toBe("/error");
     expect(Object.fromEntries(url.searchParams)).toEqual({
-      title: "Transfer Failed",
-      message: "Please try again.",
+      code: "transfer-failed",
       requestId: "8f2b1c3d4e5f6a7b-NRT",
     });
     expect(logged.mock.calls).toEqual([
@@ -74,14 +74,29 @@ describe("error page", () => {
     render(<ErrorPage />);
   }
 
+  it.each(Object.entries(ERROR_MESSAGES))("has the text for %s", (code, text) => {
+    show({ code });
+    expect(screen.getByRole("heading").textContent).toBe(text.title);
+    expect(screen.getByText(text.message)).toBeTruthy();
+  });
+
+  it.each([[{}], [{ code: "nope" }], [{ code: "constructor" }], [{ title: "Made-up title", message: "Made-up text" }]])(
+    "has the general text for anything else (%j)",
+    (query) => {
+      show(query);
+      expect(screen.getByRole("heading").textContent).toBe("Unexpected Error");
+      expect(document.body.textContent).not.toContain("Made-up");
+    }
+  );
+
   it("shows the request id", () => {
-    show({ title: "Transfer Failed", message: "Please try again.", requestId: "8f2b1c3d4e5f6a7b-NRT" });
+    show({ code: "transfer-failed", requestId: "8f2b1c3d4e5f6a7b-NRT" });
     expect(screen.getByRole("heading").textContent).toBe("Transfer Failed");
     expect(screen.getByText("8f2b1c3d4e5f6a7b-NRT")).toBeTruthy();
   });
 
   it("shows neither details nor an id that does not look like one", () => {
-    show({ title: "T", message: "M", details: "upstream-text", requestId: "call us at example.test" });
+    show({ code: "transfer-failed", details: "upstream-text", requestId: "call us at example.test" });
     expect(document.body.textContent).not.toContain("upstream-text");
     expect(document.body.textContent).not.toContain("example.test");
     expect(document.body.textContent).not.toContain("request ID");

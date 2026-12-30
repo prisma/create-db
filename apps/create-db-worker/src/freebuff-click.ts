@@ -133,6 +133,32 @@ export class FreebuffClick extends DurableObject<Env> {
 	}
 
 	/**
+	 * Keeps the click id until the new deletion time of this project, but never
+	 * past the end of the window: Freebuff credits no click after that. The link
+	 * from the click id to the project lasts as long. Does nothing for a project
+	 * without a click id.
+	 */
+	async extend(projectID: string, projectDeleteAt: number): Promise<void> {
+		const clickId = await this.ctx.storage.get<string>('clickId');
+		if (clickId === undefined) {
+			return;
+		}
+		const windowEndsAt = await this.#windowEnd();
+		const deleteAt = Math.min(projectDeleteAt, windowEndsAt);
+		await this.ctx.storage.put({ deleteAt, windowEndsAt });
+		await this.#scheduleNext();
+		const clicks = this.env.FREEBUFF_CLICK;
+		await clicks.get(clicks.idFromName(clickObjectName(clickId))).extendLink(projectID, deleteAt);
+	}
+
+	/** Keeps the project of this click longer, unless a later database has taken its place. */
+	async extendLink(projectID: string, expiresAt: number): Promise<void> {
+		if ((await this.findProject()) === projectID) {
+			await this.linkProject(projectID, expiresAt);
+		}
+	}
+
+	/**
 	 * Links the workspace that claimed this project, now or once Freebuff accepts
 	 * the claim report. Does nothing for a project without a click id.
 	 */
@@ -174,11 +200,14 @@ export class FreebuffClick extends DurableObject<Env> {
 		if ((await this.ctx.storage.get('clickId')) === undefined) {
 			return 'no-click';
 		}
-		// A click id stored before `windowEndsAt` existed is at most one database lifetime old.
-		const windowEndsAt =
-			(await this.ctx.storage.get<number>('windowEndsAt')) ?? Date.now() + ATTRIBUTION_WINDOW_MS - MAX_TTL_MS;
+		const windowEndsAt = await this.#windowEnd();
 		await this.ctx.storage.put('windowEndsAt', windowEndsAt);
 		return this.#report('signup_completed', projectID, new Date().toISOString(), windowEndsAt);
+	}
+
+	/** A click id stored before `windowEndsAt` existed is at most one database lifetime old. */
+	async #windowEnd(): Promise<number> {
+		return (await this.ctx.storage.get<number>('windowEndsAt')) ?? Date.now() + ATTRIBUTION_WINDOW_MS - MAX_TTL_MS;
 	}
 
 	/** Reports the first payment of the workspace that claimed this project, then deletes the click id. */

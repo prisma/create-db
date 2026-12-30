@@ -14,10 +14,35 @@ export function parseDeletionDate(value: unknown): number | undefined {
 }
 
 /**
- * `2026-10-30T12:48:58Z`: ISO 8601 UTC to the second, the one form the JSON,
- * the text output and the env file carry. Rounded up to a whole second, as
- * the create service does, so never before the lifetime is over.
+ * `2026-10-30T12:48:58Z`: ISO 8601 UTC to the second, the form of every date in
+ * the JSON, the text output and the env file, except in a sentence for the user,
+ * see {@link formatDateInWords}. Rounded up to a whole second, as the create
+ * service does, so never before the lifetime is over.
  */
 export function toDeletionDate(time: number): string {
   return new Date(Math.ceil(time / 1000) * 1000).toISOString().replace(".000Z", "Z");
+}
+
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/**
+ * `30 October 2026, 12:48 UTC`: the same time in a sentence for the user. Cut
+ * to the minute, so it never promises more.
+ */
+export function formatDateInWords(deletionDate: string): string {
+  const [year, month, day] = deletionDate.slice(0, 10).split("-").map(Number);
+  return `${day} ${MONTHS[month! - 1]} ${year}, ${deletionDate.slice(11, 16)} UTC`;
 }

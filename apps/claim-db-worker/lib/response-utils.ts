@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ERROR_MESSAGES, type ErrorCode, errorPath } from "@/lib/error-messages";
 
 export function getBaseUrl(request: NextRequest): string {
   const url = new URL(request.url);
@@ -16,27 +17,23 @@ function requestIdOf(request: NextRequest): string {
 /**
  * The error page. Pass the `cause` of a failure that is worth looking into:
  * it goes to the worker's log only, next to a request id that the page shows,
- * so the two can be matched. Never put a cause into `message`.
+ * so the two can be matched.
  */
 export function redirectToError(
   request: NextRequest,
-  title: string,
-  message: string,
+  code: ErrorCode,
   cause?: string
 ): Response {
-  const params = new URLSearchParams({
-    title: title,
-    message: message,
-  });
+  let requestId: string | undefined;
   if (cause !== undefined) {
-    const requestId = requestIdOf(request);
+    requestId = requestIdOf(request);
+    const { title } = ERROR_MESSAGES[code];
     console.error(`${title} (request ${requestId}): ${cause.slice(0, 1000)}`);
-    params.set("requestId", requestId);
   }
 
-  const baseUrl = getBaseUrl(request);
-  const errorUrl = `${baseUrl}/error?${params.toString()}`;
-  return NextResponse.redirect(errorUrl);
+  return NextResponse.redirect(
+    `${getBaseUrl(request)}${errorPath(code, requestId)}`
+  );
 }
 
 export function redirectToSuccess(
@@ -44,7 +41,7 @@ export function redirectToSuccess(
   projectID: string,
   workspaceId: string,
   databaseId: string,
-  options: { recovered?: boolean } = {}
+  options: { recovered?: boolean; workspaceName?: string } = {}
 ): Response {
   const params = new URLSearchParams({
     projectID: projectID,
@@ -62,13 +59,17 @@ export function redirectToSuccess(
   const response = NextResponse.redirect(successUrl);
   // Only confirm the callback's own result. A stale or edited URL still
   // offers Console access. This short-lived UI marker grants no access.
-  response.cookies.set("claim-result", params.toString(), {
+  const cookie = {
     httpOnly: true,
     secure: request.nextUrl.protocol === "https:",
     sameSite: "lax",
     path: "/success",
     maxAge: 300,
-  });
+  } as const;
+  response.cookies.set("claim-result", params.toString(), cookie);
+  // Not in the URL, where analytics would see it and anyone could write their
+  // own. Always set, so an earlier claim's name never shows on this one.
+  response.cookies.set("claim-workspace", options.workspaceName ?? "", cookie);
   response.headers.set("Cache-Control", "no-store");
   return response;
 }
@@ -93,14 +94,16 @@ export function redirectToExpired(
 
 /**
  * The claim page of a database, to start signing in again with a click. The
- * marker makes the page say that the claim is not finished.
+ * marker makes the page say that the claim is not finished, or that the claim
+ * link has ended.
  */
 export function redirectToClaim(
   request: NextRequest,
   projectID: string,
-  region?: string
+  region?: string,
+  marker: "unfinished" | "ended" = "unfinished"
 ): Response {
-  const params = new URLSearchParams({ projectID, unfinished: "1" });
+  const params = new URLSearchParams({ projectID, [marker]: "1" });
   if (region) {
     params.set("region", region);
   }

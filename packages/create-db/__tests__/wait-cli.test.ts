@@ -162,6 +162,9 @@ async function closedPort() {
   return port;
 }
 
+const POOLED_NOT_READY =
+  "The pooled connection string does not accept connections yet; the direct one does. It usually needs up to 20 more seconds: retry it, or use the direct connection string until then. Do not create another database.";
+
 describe("create waits until the database accepts a connection", () => {
   it("returns ready: true once the database answers, after it turned connections away", async () => {
     directBehavior = startsAfter(2);
@@ -194,22 +197,63 @@ describe("create waits until the database accepts a connection", () => {
     expect(waitEvent()!.properties["wait-ms"]).toEqual(expect.any(Number));
   });
 
-  it("waits for the pooled connection string too", async () => {
+  it("returns both as ready when the pooled connection string answers soon after the direct one", async () => {
     withPooled = true;
-    pooledBehavior = startsAfter(3);
+    pooledBehavior = startsAfter(1);
 
     const result = await runCli(["--json"]);
 
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ ready: true, pooledReady: true });
     expect(direct).toMatchObject({ connections: 1, queries: 1 });
-    expect(pooled).toMatchObject({ connections: 4, queries: 1 });
+    expect(pooled).toMatchObject({ connections: 2, queries: 1 });
     expect(waitEvent()?.properties).toMatchObject({
       "wait-outcome": "ready",
       "direct-wait-attempts": 1,
       "pooled-wait-outcome": "ready",
-      "pooled-wait-attempts": 4,
+      "pooled-wait-attempts": 2,
     });
+  });
+
+  it.each(["starting", "hang"] as const)(
+    "returns once the direct connection works and says that the pooled one is not ready yet (%s)",
+    async (behavior) => {
+      withPooled = true;
+      pooledBehavior = () => behavior;
+
+      const result = await runCli(["--json"]);
+
+      expect(result.exitCode).toBe(0);
+      const output = JSON.parse(result.stdout);
+      expect(output).toMatchObject({
+        success: true,
+        ready: true,
+        pooledReady: false,
+        warnings: [{ code: "pooled_not_ready", message: POOLED_NOT_READY }],
+      });
+      expect(output.nextStep).toContain("pooledConnectionString does not accept connections yet");
+      expect(result.stderr).toBe(`Warning: ${POOLED_NOT_READY}`);
+      const event = waitEvent()!.properties;
+      expect(event).toMatchObject({
+        "wait-outcome": "pending",
+        "direct-wait-outcome": "ready",
+        "pooled-wait-outcome": "pending",
+      });
+      expect(event["wait-ms"]).toBeGreaterThanOrEqual(1000);
+      expect(event["wait-ms"]).toBeLessThan(5000);
+    }
+  );
+
+  it("says so in the plain output too: the result on stdout, one line on stderr", async () => {
+    withPooled = true;
+    pooledBehavior = () => "starting";
+
+    const result = await runCli([]);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(pooled!.url({ sslmode: "disable" }));
+    expect(result.stdout).not.toContain("Warning");
+    expect(result.stderr).toBe(`Warning: ${POOLED_NOT_READY}`);
   });
 
   it("never sends a connection string, a password or the database's host in an event", async () => {
@@ -361,6 +405,8 @@ describe("create when the database does not answer in time", () => {
       deletionDate: DELETION_DATE,
       warnings: [{ code: "database_not_ready", message: NOT_READY.replace("Warning: ", "") }],
     });
+    expect(output.userMessage).toMatch(/^Your Prisma Postgres database was created: free/);
+    expect(output.nextStep).toContain("The connection has not been confirmed yet: read warnings");
     expect(result.stderr).toBe(NOT_READY);
     expect(direct.queries).toBe(0);
     expect(waitEvent()?.properties).toMatchObject({
@@ -469,7 +515,7 @@ describe("create when the database does not answer in time", () => {
     expect(result.exitCode).toBe(0);
     // Two refused connections 250 ms apart, far below the 30 s limit.
     expect(performance.now() - started).toBeLessThan(6000);
-    const warning = `Could not reach 127.0.0.1:${port} from this machine (ECONNREFUSED), so the new database was not checked. It was created: if this network blocks that port, connect from one that allows it.`;
+    const warning = `Could not reach 127.0.0.1:${port} from this machine (ECONNREFUSED), so the database was not checked. It was created: if this network blocks that port, connect from one that allows it.`;
     expect(JSON.parse(result.stdout)).toMatchObject({
       success: true,
       ready: false,

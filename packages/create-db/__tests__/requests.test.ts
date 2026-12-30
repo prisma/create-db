@@ -189,6 +189,15 @@ describe("telemetry", () => {
     expect(events(result.requests)).toEqual([]);
   });
 
+  it("takes DO_NOT_TRACK from the environment before the one in .env", async () => {
+    writeEnvFile(["DO_NOT_TRACK=1"]);
+
+    const result = await runCli(["--region", "us-east-1"], { ...services(), DO_NOT_TRACK: "0" });
+
+    expect(result.exitCode).toBe(0);
+    expect(events(result.requests)).not.toEqual([]);
+  });
+
   it("keeps a --user-agent that was passed next to --no-telemetry", async () => {
     await runCli(["--region", "us-east-1", "--no-telemetry", "--user-agent", "agent/1.0"], services());
 
@@ -208,12 +217,46 @@ describe("telemetry", () => {
     expect(events(result.requests).length > 0).toBe(sent);
   });
 
+  it.each([
+    [[], {}, 1],
+    [["--no-telemetry"], {}, 0],
+    [["--json", "--no-telemetry"], {}, 0],
+    [[], { DO_NOT_TRACK: "1" }, 0],
+  ])("covers claim (%j %j)", async (flags, env, sent) => {
+    const result = await runCli(["claim", "proj_1", ...flags], { ...services(), ...env });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("/claim?projectID=proj_1");
+    expect(events(result.requests)).toHaveLength(sent);
+  });
+
   it("is in the help", async () => {
-    for (const args of [["--help"], ["create", "--help"], ["status", "--help"]]) {
+    for (const args of [["--help"], ["create", "--help"], ["status", "--help"], ["claim", "--help"]]) {
       const { stdout } = await runCli(args);
       expect(stdout).toContain("--no-telemetry");
       expect(stdout).not.toMatch(/^\s+--telemetry/m);
     }
+  });
+});
+
+describe("what .env sets for the app", () => {
+  it.each(["index", "cli"])("stays out of the environment of %s.mjs", async (file) => {
+    writeEnvFile(["APP_SECRET=1", "NO_COLOR=1", "CI=1", "DO_NOT_TRACK=1"]);
+    const shim = path.join(workDir, "names.cjs");
+    fs.writeFileSync(
+      shim,
+      'process.on("exit", () => require("fs").writeFileSync("names.json", JSON.stringify(Object.keys(process.env))));'
+    );
+
+    await execa("node", ["--require", shim, path.join(path.dirname(CLI_PATH), `${file}.mjs`), "--version"], {
+      cwd: workDir,
+      extendEnv: false,
+      env: { PATH: process.env.PATH ?? "" },
+    });
+
+    const names = JSON.parse(fs.readFileSync(path.join(workDir, "names.json"), "utf8"));
+    expect(names).toContain("PATH");
+    expect(names.filter((name: string) => /^(APP_SECRET|NO_COLOR|CI|DO_NOT_TRACK)$/.test(name))).toEqual([]);
   });
 });
 

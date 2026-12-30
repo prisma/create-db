@@ -10,6 +10,7 @@ import {
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 const DELETION_DATE = "2026-10-30T12:48:58Z";
 const DELETE_AT = Date.UTC(2026, 9, 30, 12, 48, 58);
 
@@ -65,6 +66,11 @@ describe("formatUtcMinute", () => {
 
 describe("formatTimeLeft", () => {
   it.each([
+    [30 * DAY, "30 days"],
+    [29 * DAY + 23 * HOUR, "29 days"],
+    [4 * DAY - 1, "3 days"],
+    [72 * HOUR + MINUTE, "3 days"],
+    [72 * HOUR + MINUTE - 1, "72 h"],
     [72 * HOUR, "72 h"],
     [72 * HOUR - 1, "71 h 59 min"],
     [24 * HOUR + 30 * MINUTE, "24 h 30 min"],
@@ -95,6 +101,17 @@ describe("describeDeletion", () => {
     );
   });
 
+  it("counts the days of a database that somebody asked to keep, up to 30", () => {
+    const leftAt = (ms: number) =>
+      describeDeletion(DELETION_DATE, DELETE_AT - ms)?.left;
+    expect(leftAt(72 * HOUR + MINUTE)).toBe("3 days");
+    expect(leftAt(29 * DAY + 23 * HOUR)).toBe("29 days");
+    expect(leftAt(30 * DAY)).toBe("30 days");
+    // Two clocks can disagree by a minute.
+    expect(leftAt(30 * DAY + MINUTE)).toBe("30 days");
+    expect(leftAt(30 * DAY + MINUTE + 1)).toBeUndefined();
+  });
+
   it.each([
     ["there is no time", undefined, DELETE_AT - HOUR],
     ["the value is not a time", "soon", DELETE_AT - HOUR],
@@ -105,7 +122,7 @@ describe("describeDeletion", () => {
     [
       "the time is further away than a database lives",
       DELETION_DATE,
-      DELETE_AT - 73 * HOUR,
+      DELETE_AT - 31 * DAY,
     ],
   ])("says nothing when %s", (_, deletionDate, now) => {
     expect(describeDeletion(deletionDate, now)).toBeUndefined();

@@ -59,8 +59,10 @@ If your app needs a new database, paste this into a private chat with your codin
 ```text
 Run npx create-postgres@latest --json once to create a temporary Postgres database for this app.
 Reuse this database. Running the command again creates a different one.
+Save connectionString as DATABASE_URL in .env, and keep that file out of version control.
+Follow the finalStep in the output, including any question for me.
 Show me the claim URL and exact deletion time it prints.
-Remind me to claim it with a free Prisma account before I share or deploy the app.
+Remind me to keep it with a free Prisma account before I share or deploy the app.
 Keep the connection string and raw JSON out of chat and logs.
 ```
 

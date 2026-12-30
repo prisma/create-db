@@ -494,6 +494,76 @@ describe('POST /create with a Freebuff click id', () => {
 	});
 });
 
+describe('a database from an ad that somebody asks to keep', () => {
+	const DAY_MS = 24 * 60 * 60_000;
+	const linkOf = (clickId: string) => namespace.get(namespace.idFromName(clickObjectName(clickId)));
+	const alarmOf = (stub: DurableObjectStub<FreebuffClick>) => runInDurableObject(stub, (_, state) => state.storage.getAlarm());
+
+	/** What a create with this click id leaves, for a database that lives three days. */
+	async function storedClick() {
+		const [projectID, clickId] = [`proj_${crypto.randomUUID()}`, `bfc_${crypto.randomUUID()}`];
+		const createdAt = Date.now();
+		vi.spyOn(Date, 'now').mockReturnValue(createdAt);
+		const stub = namespace.get(namespace.idFromName(projectID));
+		await stub.store(clickId, createdAt + 3 * DAY_MS);
+		await linkOf(clickId).linkProject(projectID, createdAt + 3 * DAY_MS);
+		return { projectID, clickId, createdAt, stub };
+	}
+
+	it('keeps its click id and the link to it until the new deletion time', async () => {
+		const { projectID, clickId, createdAt, stub } = await storedClick();
+		await stub.extend(projectID, createdAt + 10 * DAY_MS);
+
+		expect(await alarmOf(stub)).toBe(createdAt + 10 * DAY_MS);
+		expect(await alarmOf(linkOf(clickId))).toBe(createdAt + 10 * DAY_MS);
+		vi.spyOn(Date, 'now').mockReturnValue(createdAt + 10 * DAY_MS);
+		expect(await runDurableObjectAlarm(stub)).toBe(true);
+		expect(await runInDurableObject(stub, async (_, state) => (await state.storage.list()).size)).toBe(0);
+	});
+
+	it('keeps them no longer than Freebuff counts a click', async () => {
+		const { projectID, clickId, createdAt, stub } = await storedClick();
+		vi.spyOn(Date, 'now').mockReturnValue(createdAt + 2 * DAY_MS);
+		await stub.extend(projectID, createdAt + 32 * DAY_MS);
+
+		expect(await alarmOf(stub)).toBe(createdAt + ATTRIBUTION_WINDOW_MS);
+		expect(await alarmOf(linkOf(clickId))).toBe(createdAt + ATTRIBUTION_WINDOW_MS);
+	});
+
+	it('leaves the link alone when a later database of the same click has taken it', async () => {
+		const { projectID, clickId, createdAt, stub } = await storedClick();
+		await linkOf(clickId).linkProject('proj_later', createdAt + 4 * DAY_MS);
+		await stub.extend(projectID, createdAt + 10 * DAY_MS);
+
+		expect(await alarmOf(stub)).toBe(createdAt + 10 * DAY_MS);
+		expect(await linkOf(clickId).findProject()).toBe('proj_later');
+		expect(await alarmOf(linkOf(clickId))).toBe(createdAt + 4 * DAY_MS);
+	});
+
+	it('does not wait longer for the retry of a report', async () => {
+		freebuffAnswers(new Response('down', { status: 503 }));
+		const { projectID, createdAt, stub } = await storedClick();
+		await runInDurableObject(stub, async (instance: FreebuffClick) => {
+			(instance as unknown as { env: Record<string, unknown> }).env = {
+				FREEBUFF_CLICK: namespace,
+				FREEBUFF_CONVERSION_API_KEY: 'fbadv_test_key',
+			};
+			expect(await instance.reportClaim(projectID)).toBe('retrying');
+		});
+		const retryAt = await alarmOf(stub);
+		await stub.extend(projectID, createdAt + 10 * DAY_MS);
+		expect(retryAt).toBeLessThan(createdAt + DAY_MS);
+		expect(await alarmOf(stub)).toBe(retryAt);
+	});
+
+	it('stores nothing when it did not come from an ad', async () => {
+		const stub = namespace.get(namespace.idFromName(`proj_${crypto.randomUUID()}`));
+		await stub.extend('proj_1', Date.now() + 10 * DAY_MS);
+		expect(await runInDurableObject(stub, async (_, state) => (await state.storage.list()).size)).toBe(0);
+		expect(await alarmOf(stub)).toBeNull();
+	});
+});
+
 describe('findFreebuffProject', () => {
 	it('finds nothing for an unknown or malformed click id, or for a project id', async () => {
 		const createDbWorker = new CreateDbWorker(createExecutionContext(), env as any);

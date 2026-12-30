@@ -24,6 +24,7 @@ import {
 } from "@/lib/response-utils";
 import { isProjectId } from "@/lib/project-status";
 import { transferProject } from "@/lib/project-transfer";
+import { checkClaimLink } from "@/lib/claim-link";
 import { recordClaim } from "@/lib/claim-record";
 import { linkFreebuffWorkspace, reportFreebuffClaim } from "@/lib/freebuff";
 import { buildRateLimitKey } from "@/lib/server/ratelimit";
@@ -61,19 +62,11 @@ export async function GET(request: NextRequest) {
 
     // Validate required parameters
     if (!state) {
-      return redirectToError(
-        request,
-        "Missing State Parameter",
-        "Please try again."
-      );
+      return redirectToError(request, "missing-state");
     }
     // The same check as `/api/status`.
     if (!isProjectId(projectID)) {
-      return redirectToError(
-        request,
-        "Missing Project ID",
-        "Please ensure you are accessing this page with a valid project ID."
-      );
+      return redirectToError(request, "missing-project");
     }
 
     // Exchange authorization code for access token. The redirect URI must be
@@ -141,8 +134,7 @@ export async function GET(request: NextRequest) {
       failed("token-exchange");
       return redirectToError(
         request,
-        "Authentication Failed",
-        "Failed to authenticate with Prisma. Please try again.",
+        "sign-in-failed",
         errorMessage
       );
     }
@@ -194,7 +186,8 @@ export async function GET(request: NextRequest) {
             request,
             projectID.replace(/^proj_/, ""),
             claimed.workspaceId,
-            claimed.databaseId
+            claimed.databaseId,
+            { workspaceName: claimed.workspaceName }
           );
         }
 
@@ -213,9 +206,24 @@ export async function GET(request: NextRequest) {
 
       return redirectToError(
         request,
-        "Project Not Found",
-        "The project you're trying to claim doesn't exist or you don't have access to it.",
+        "project-not-found",
         errorMessage
+      );
+    }
+
+    // The claim link can end before the database does. Checked here and not
+    // before sign-in, which can start in time and come back too late.
+    const claimLink = await checkClaimLink(projectID);
+    if (claimLink === "ended") {
+      failed("link-ended");
+      return redirectToClaim(request, projectID, callback.region, "ended");
+    }
+    if (claimLink === "unknown") {
+      failed("link-check");
+      return redirectToError(
+        request,
+        "link-not-checked",
+        "No answer from the create-db worker"
       );
     }
 
@@ -231,7 +239,7 @@ export async function GET(request: NextRequest) {
       recordClaim(projectID);
 
       // Read the workspace and database ids with the user's token
-      const { workspaceId, databaseId } = await readClaimedProject(
+      const { workspaceId, workspaceName, databaseId } = await readClaimedProject(
         projectID,
         tokenData.access_token
       );
@@ -249,22 +257,21 @@ export async function GET(request: NextRequest) {
         request,
         cleanProjectId,
         workspaceId,
-        databaseId
+        databaseId,
+        { workspaceName }
       );
     } else {
       failed("transfer");
       return redirectToError(
         request,
-        "Transfer Failed",
-        "Failed to transfer the project. Please try again.",
+        "transfer-failed",
         `Status: ${transferResult.status}\nResponse: ${transferResult.error}`
       );
     }
   } catch (error) {
     return redirectToError(
       request,
-      "Unexpected Error",
-      "An unexpected error occurred. Please try again.",
+      "unexpected",
       error instanceof Error ? error.message : "Unknown error"
     );
   }
@@ -306,8 +313,7 @@ async function recoverExpiredDatabase(
     });
     return redirectToError(
       request,
-      "Database Not Created",
-      "Failed to create a new database. Please try again.",
+      "database-not-created",
       errorMessage
     );
   }
@@ -323,15 +329,14 @@ async function recoverExpiredDatabase(
     });
     return redirectToError(
       request,
-      "Transfer Failed",
-      "Failed to transfer the project. Please try again.",
+      "transfer-failed",
       `Status: ${transferResult.status}\nResponse: ${transferResult.error}`
     );
   }
 
   recordClaim(newProjectID);
 
-  const { workspaceId, databaseId } = await readClaimedProject(
+  const { workspaceId, workspaceName, databaseId } = await readClaimedProject(
     newProjectID,
     accessToken
   );
@@ -350,6 +355,6 @@ async function recoverExpiredDatabase(
     newProjectID.replace(/^proj_/, ""),
     workspaceId,
     databaseId,
-    { recovered: true }
+    { recovered: true, workspaceName }
   );
 }

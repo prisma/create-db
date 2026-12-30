@@ -20,15 +20,62 @@ import { parseRegion } from "@/lib/claim-callback";
 import type { ClaimPageVariant } from "@/lib/claim-page-variant";
 import type { SignInMethod } from "@/lib/sign-in-method";
 import { startClaimSignIn } from "@/lib/start-sign-in";
-import { describeDeletion } from "@/lib/deletion-time";
-import { useLateDeletion } from "@/lib/use-late-deletion";
+import {
+  describeDeletion,
+  formatUtcMinute,
+  parseDeletionDate,
+} from "@/lib/deletion-time";
+import { type LateStatus, useLateStatus } from "@/lib/use-late-status";
 import type { ProjectOutcome, ProjectState } from "@/lib/project-status";
+
+/**
+ * In place of the deletion notice, when the page learns only in the browser
+ * that it can't claim the database. At most two lines, like the notice.
+ */
+const GONE_NOTICES: Record<NonNullable<LateStatus["gone"]>, React.ReactNode> = {
+  claimed: (
+    <>
+      <strong className="font-semibold text-foreground">
+        This database is already claimed.
+      </strong>{" "}
+      <a href="https://console.prisma.io/" className="underline underline-offset-4">
+        Open the Console
+      </a>
+    </>
+  ),
+  deleted: (
+    <>
+      <strong className="font-semibold text-foreground">
+        This database was deleted.
+      </strong>{" "}
+      Sign in to create a new one.
+    </>
+  ),
+  unknown: (
+    <>
+      <strong className="font-semibold text-foreground">
+        This database may already be claimed or expired.
+      </strong>{" "}
+      Sign in to check.
+    </>
+  ),
+  link_ended: (
+    <>
+      <strong className="font-semibold text-foreground">
+        This link has ended.
+      </strong>{" "}
+      Use the button in our newest email.
+    </>
+  ),
+};
 
 export function ClaimContent({
   analytics,
   state,
   outcome,
   deletionDate,
+  claimLinkEndsAt,
+  claimLinkEnded,
   renderedAt,
   variant,
 }: {
@@ -39,6 +86,10 @@ export function ClaimContent({
   outcome?: ProjectOutcome;
   /** When the database is deleted unless claimed (ISO 8601 UTC), if known. */
   deletionDate?: string;
+  /** When this link ends, if the database lives longer (ISO 8601 UTC). */
+  claimLinkEndsAt?: string;
+  /** That time had passed when the server rendered the page. */
+  claimLinkEnded?: boolean;
   /** The server's clock when it rendered the page, in epoch milliseconds. */
   renderedAt?: number;
   /** The page's A/B test variant; see `claimPageVariant`. */
@@ -56,18 +107,24 @@ export function ClaimContent({
     }
   }, [pathname, projectID, router]);
 
-  // A claimed or deleted database has its own page, outside the test.
-  const testedVariant = state === "claimed_or_deleted" ? undefined : variant;
+  // The callback sends a claim that came back too late here with `ended=1`.
+  const linkEnded =
+    state !== "claimed_or_deleted" &&
+    (claimLinkEnded || searchParams.get("ended") === "1");
+
+  // A claimed or deleted database has its own page, outside the test, and so
+  // has a link that has ended.
+  const testedVariant =
+    state === "claimed_or_deleted" || linkEnded ? undefined : variant;
 
   useClaimPageView(analytics, CLAIM_PAGE_VIEWED_CLIENT_EVENT, projectID, state, outcome, testedVariant);
 
-  // Asked for only when the server rendered the page without a time. The
-  // answer changes the notice alone: a database that turns out to be claimed
-  // or deleted keeps this page, so the button never changes under the pointer.
-  const lateDeletion = useLateDeletion(
-    deletionDate ||
-      state === "claimed_or_deleted" ||
-      pathname.includes("/test/")
+  // Asked for only when the server rendered the page without a time, or
+  // without saying which of claimed and deleted it was. The answer changes the
+  // notice alone, also for a database that turns out to be claimed or deleted,
+  // so the button never changes under the pointer.
+  const late = useLateStatus(
+    deletionDate || outcome || linkEnded || pathname.includes("/test/")
       ? null
       : projectID
   );
@@ -140,7 +197,33 @@ export function ClaimContent({
   // Built from the props, never from the browser's clock or locale: the
   // server's HTML and the first render in the browser must be the same. A
   // late time only comes after that.
-  const deletion = describeDeletion(deletionDate, renderedAt) ?? lateDeletion;
+  const deletionOnTime = describeDeletion(deletionDate, renderedAt);
+  const deletion = deletionOnTime ?? late?.deletion;
+
+  // For a database that lives longer than this link.
+  const linkEnd = parseDeletionDate(claimLinkEndsAt ?? late?.claimLinkEndsAt);
+  const linkEndNotice = linkEnd !== undefined && (
+    <>
+      This link ends on{" "}
+      <time
+        dateTime={new Date(linkEnd).toISOString()}
+        className="font-semibold text-foreground"
+      >
+        {formatUtcMinute(linkEnd)}
+      </time>
+      . Then use the button in our email.
+    </>
+  );
+  // Below the deletion notice, or in its place when the server had no deletion
+  // time: a late one says nothing about the link, and must not move the page.
+  const linkEndBelow = deletionOnTime && linkEndNotice && (
+    <p className="mt-2 max-w-[48ch] text-pretty text-muted-foreground">
+      {linkEndNotice}
+    </p>
+  );
+  const insteadOfDeletion =
+    (late?.gone && GONE_NOTICES[late.gone]) ||
+    (!deletionOnTime && linkEndNotice);
 
   if (state === "claimed_or_deleted" && outcome === "claimed") {
     return (
@@ -209,9 +292,35 @@ export function ClaimContent({
           </PrismButton>
         </div>
 
-        <p className="mt-10 max-w-[48ch] text-pretty text-muted-foreground">
-          Or create a new database with{" "}
-          <code className="font-mono text-foreground">npx create-db@latest</code>
+        {/* Tall enough for a late notice, so it does not change the page's height. */}
+        <p className="mt-10 min-h-[2lh] max-w-[48ch] text-pretty text-muted-foreground max-[359px]:min-h-[3lh]">
+          {late?.gone && late.gone !== "unknown" ? (
+            GONE_NOTICES[late.gone]
+          ) : (
+            <>
+              Or create a new database with{" "}
+              <code className="font-mono text-foreground">npx create-db@latest</code>
+            </>
+          )}
+        </p>
+      </StatePanel>
+    );
+  }
+
+  if (linkEnded) {
+    return (
+      <StatePanel>
+        <Mascot expression="thinking" alt="Prismo, the Prisma mascot, thinking" className="mb-8 w-28 sm:w-32" />
+        <PrismaPostgresLogo />
+
+        <h1 className="text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06]">
+          This link has ended
+        </h1>
+
+        <p className="mt-6 max-w-[48ch] text-pretty text-muted-foreground">
+          This database can now only be kept with the button in our email. Look
+          for the newest email from Prisma, or ask your coding agent to send a
+          new one. If none comes, use another address.
         </p>
       </StatePanel>
     );
@@ -261,7 +370,7 @@ export function ClaimContent({
 
         {/* Tall enough for the longest notice, so a late time moves nothing below it. */}
         <p className="mt-8 min-h-[2lh] max-w-[48ch] text-pretty text-muted-foreground max-[359px]:min-h-[3lh]">
-          {deletion ? (
+          {insteadOfDeletion || (deletion ? (
             <>
               Deleted on{" "}
               <time
@@ -276,12 +385,13 @@ export function ClaimContent({
             <>
               Deleted{" "}
               <strong className="font-semibold text-foreground">
-                within 72 hours of creation
+                72 hours after creation or sooner
               </strong>{" "}
               unless you sign up or log in here.
             </>
-          )}
+          ))}
         </p>
+        {linkEndBelow}
 
         {/* Google and GitHub skip the login page, which shows these terms. */}
         <p className="mt-8 max-w-[52ch] text-pretty text-sm text-muted-foreground">
@@ -319,7 +429,9 @@ export function ClaimContent({
 
       {/* Tall enough for the longest notice, so a late time moves nothing below it. */}
       <p className="mt-10 min-h-[2lh] max-w-[48ch] text-pretty text-muted-foreground max-[359px]:min-h-[3lh]">
-        {deletion ? (
+        {insteadOfDeletion ? (
+          <>*{insteadOfDeletion}</>
+        ) : deletion ? (
           <>
             *Deleted on{" "}
             <time
@@ -331,17 +443,19 @@ export function ClaimContent({
             {`(in ${deletion.left}) unless you claim it.`}
           </>
         ) : (
-          // No exact time is known. 72 hours is the longest a database lives;
-          // one created with a shorter --ttl is deleted sooner.
+          // No exact time is known, and this has to hold for a database created
+          // with a shorter --ttl too. 72 hours is the longest one lives that
+          // nobody asked to keep by email.
           <>
             *Deleted{" "}
             <strong className="font-semibold text-foreground">
-              within 72 hours of creation
+              72 hours after creation or sooner
             </strong>{" "}
             unless you claim it.
           </>
         )}
       </p>
+      {linkEndBelow}
     </StatePanel>
   );
 }

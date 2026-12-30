@@ -33,7 +33,11 @@ export interface DatabaseResult {
    * when the wait was skipped or the check could not be made.
    */
   ready?: boolean;
-  /** The same for `pooledConnectionString`. Absent without one. */
+  /**
+   * The same for `pooledConnectionString`. Often `false` next to
+   * `ready: true`: the result is returned once the direct connection works, and
+   * the pooled one can need up to 20 more seconds. Absent without one.
+   */
   pooledReady?: boolean;
   claimUrl: string;
   /** When the database is deleted unless claimed: ISO 8601 UTC to the second, e.g. `2026-10-30T12:48:58Z`. */
@@ -41,6 +45,11 @@ export interface DatabaseResult {
   region: string;
   name: string;
   projectId: string;
+  /**
+   * Only from the command: an earlier run created this database, and this one
+   * got a new connection string for it. Absent for a new database.
+   */
+  reused?: true;
   userAgent?: string;
 }
 
@@ -74,6 +83,8 @@ export function isDatabaseSuccess(
 
 export interface ApiResponseData {
   id?: string;
+  /** The name that the create request asked for. */
+  name?: string;
   database?: DatabaseRecord;
 }
 
@@ -127,8 +138,18 @@ export interface ApiResponse {
    * such as `2026-10-30T12:48:58Z`. Absent from older services.
    */
   deletionDate?: string;
+  /** An {@link AgentOffer}, when the service makes one. */
+  agentOffer?: string;
+  /** An earlier request with the same `Idempotency-Key` made the database. */
+  reused?: boolean;
   error?: ApiErrorInfo;
 }
+
+/**
+ * What an agent offers its user when the task is done: to keep the database
+ * with an emailed code, or to open the claim page.
+ */
+export type AgentOffer = "email" | "link";
 
 export interface ApiErrorInfo {
   message?: string;
@@ -146,8 +167,8 @@ export interface ProgrammaticCreateOptions {
   userAgent?: string;
   ttl?: string;
   /**
-   * Wait until the database accepts a connection before resolving, for at
-   * most 30 seconds. Default `true`. With `false` the result is returned as
+   * Wait until the database accepts a direct connection before resolving, for
+   * at most 30 seconds. Default `true`. With `false` the result is returned as
    * soon as the database is created, without `ready`.
    */
   wait?: boolean;

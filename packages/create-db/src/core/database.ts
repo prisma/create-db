@@ -1,11 +1,26 @@
 import { randomUUID } from "crypto";
 import { version } from "../../package.json";
-import type { ApiResponse, Connection, CreateDatabaseResult } from "../types.js";
-import { sendAnalytics } from "../utils/analytics.js";
+import { noAnswerError } from "../cli/errors.js";
+import type {
+  AgentOffer,
+  ApiResponse,
+  Connection,
+  CreateDatabaseResult,
+} from "../types.js";
+import { flushAnalytics, isTelemetryEnabled, sendAnalytics } from "../utils/analytics.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
+import { agentName } from "../utils/agent-env.js";
 import { agentQuestionVariant } from "../utils/agent-question-variant.js";
+import { isProjectId } from "../utils/project-id.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
+import type { CreateKey } from "./create-key.js";
+import {
+  isKeyUsedUp,
+  isLostAnswer,
+  sendCreateRequest,
+  UnknownResultError,
+} from "./create-request.js";
 import { waitUntilReady, type WaitResult } from "./readiness.js";
 
 /** What happens between the create request's answer and the returned result. */
@@ -25,12 +40,26 @@ export interface CreateDatabaseOptions {
    */
   signal?: AbortSignal;
   /** Called once when the wait starts, for a progress message. */
-  onWaitStart?: () => void;
+  onWaitStart?: (isFromEarlierRun: boolean) => void;
   /** Called once with how the wait ended, for a warning. */
   onWaitEnd?: (wait: WaitResult) => void;
+  /**
+   * Called when the service has something for an agent to offer its user. Left
+   * out by a run that can't show the question.
+   */
+  onAgentOffer?: (offer: AgentOffer) => void;
+  /**
+   * Sent as `Idempotency-Key`, so the create request can be repeated when its
+   * answer is lost. Only for a service that knows such keys. See
+   * {@link sendCreateRequest}.
+   */
+  key?: CreateKey;
   /** For tests. */
   waitUntilReady?: typeof waitUntilReady;
 }
+
+/** The `error` of a create whose saved key can't get its database any more. */
+export const SAVED_KEY_USED_UP = "saved_key_used_up";
 
 export function getCommandName(): string {
   const executable = process.argv[1] || "create-db";
@@ -155,16 +184,13 @@ export async function createDatabaseCore(
     payload.freebuffClickId = freebuffClickId;
   }
 
-  const createStartedAt = performance.now();
-  const resp = await fetch(`${createDbWorkerUrl}/create`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+  const { key } = options;
+  const isSavedKey = key?.source === "saved";
 
   // The public create() API keeps its existing body-based error handling.
   const isCli = source !== "programmatic";
 
+  const createStartedAt = performance.now();
   /**
    * How long the create request has taken and, for the CLI, how long the
    * command has run, in whole milliseconds. `performance.now()` counts from the
@@ -178,6 +204,39 @@ export async function createDatabaseCore(
       ...(isCli ? { "total-duration-ms": Math.round(now) } : {}),
     };
   };
+
+  const { response: resp, repeats } = await sendCreateRequest(
+    `${createDbWorkerUrl}/create`,
+    JSON.stringify(payload),
+    key ? { key: key.value, isUsedKey: key.source !== "new" } : {}
+  ).catch(async (error: unknown) => {
+    if (!isCli || !isLostAnswer(error)) throw error;
+    const status = error instanceof UnknownResultError ? error.status : undefined;
+    void sendAnalytics(
+      "create_db:database_creation_failed",
+      {
+        region,
+        "error-type": "result_unknown",
+        ...(status === undefined ? {} : { "status-code": status }),
+        ...durations(),
+      },
+      runId,
+      createDbWorkerUrl
+    );
+    // The error ends the command.
+    await flushAnalytics();
+    throw noAnswerError(error, status, key);
+  });
+
+  // Not a failure to report: the command creates a new database instead.
+  if (isSavedKey && (await isKeyUsedUp(resp))) {
+    return {
+      success: false,
+      error: SAVED_KEY_USED_UP,
+      message: "The database of the earlier run is not available any more.",
+      status: resp.status,
+    };
+  }
 
   if (resp.status === 429) {
     void sendAnalytics(
@@ -296,6 +355,17 @@ export async function createDatabaseCore(
     utmSource: userAgent || getCommandName(),
   });
 
+  // The question has a command for an agent to run, which needs the connection
+  // string. The id goes into that command, so it has to be a plain one.
+  const offer =
+    options.onAgentOffer &&
+    connectionString &&
+    isProjectId(projectId) &&
+    (result.agentOffer === "email" || result.agentOffer === "link")
+      ? result.agentOffer
+      : undefined;
+  if (offer) options.onAgentOffer?.(offer);
+
   const ttlMsToUse =
     typeof ttlMs === "number" && Number.isFinite(ttlMs) && ttlMs > 0
       ? Math.floor(ttlMs)
@@ -307,33 +377,54 @@ export async function createDatabaseCore(
     parseDeletionDate(result.deletionDate) ?? Date.now() + ttlMsToUse
   );
 
-  // `project-id` matches the claim events (`create_db:claim_viewed`,
-  // `create_db:claim_successful`), so a database can be joined to its claim.
-  // Never add the connection string or the claim URL here.
-  void sendAnalytics(
-    "create_db:database_created",
-    {
-      ...createdEventProperties,
-      region,
-      utm_source: getCommandName(),
-      "project-id": projectId,
-      "claim-message-variant": "final",
-      // Which `finalStep` a `--json` run printed; other output has none.
-      "agent-question-variant": agentQuestionVariant(projectId),
-      "cli-version": version,
-      platform: process.platform,
-      ...durations(),
-    },
-    runId,
-    createDbWorkerUrl
-  );
+  // The service also says `reused` when this run made the database and lost the
+  // answer. The project then has the name that this run asked for.
+  const isFromEarlierRun =
+    result.reused === true &&
+    key !== undefined &&
+    key.source !== "new" &&
+    result.data?.name !== name;
+
+  // Once per database. After an earlier run it is sent only when the record says
+  // that the run did not get to it. An explicit key has no record to say so.
+  const isEventDue = !isFromEarlierRun || (isSavedKey && !key.createdEventSent);
+  // Marked before the event leaves, so it is sent at most once: a run killed in
+  // between loses it. When it can't be marked, the next run that finds the key
+  // sends it. After a run that succeeds there is none, and the event is lost.
+  if (isEventDue && isTelemetryEnabled() && (key?.markCreatedEventSent() ?? true)) {
+    // `project-id` matches the claim events (`create_db:claim_viewed`,
+    // `create_db:claim_successful`), so a database can be joined to its claim.
+    // Never add the connection string, the claim URL or the key here.
+    void sendAnalytics(
+      "create_db:database_created",
+      {
+        ...createdEventProperties,
+        region,
+        utm_source: getCommandName(),
+        "project-id": projectId,
+        "claim-message-variant": "final",
+        // Which `finalStep` a `--json` run without an offer printed; other output has none.
+        "agent-question-variant": agentQuestionVariant(projectId),
+        // Which question this run printed, when the service made an offer.
+        "agent-signup-variant": offer ?? "off",
+        agent: agentName(),
+        "cli-version": version,
+        platform: process.platform,
+        // Only when the first answer was lost or not final.
+        ...(repeats > 0 ? { "create-request-repeats": repeats } : {}),
+        ...durations(),
+      },
+      runId,
+      createDbWorkerUrl
+    );
+  }
 
   // The create service answers before the database accepts connections, so a
   // client that connects at once can be turned away for a few seconds. The
   // wait can never fail the create: the database exists either way.
   let wait: WaitResult | undefined;
   if (options.wait && typeof connectionString === "string" && connectionString.trim()) {
-    options.onWaitStart?.();
+    options.onWaitStart?.(isFromEarlierRun);
     try {
       wait = await (options.waitUntilReady ?? waitUntilReady)(
         connectionString,
@@ -396,6 +487,7 @@ export async function createDatabaseCore(
     region: database?.region?.id || region,
     name: database?.name ?? name,
     projectId,
+    ...(isFromEarlierRun ? { reused: true as const } : {}),
     userAgent,
   };
 }

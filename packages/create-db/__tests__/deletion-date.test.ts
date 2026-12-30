@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDatabaseCore } from "../src/core/database.js";
 import { lookupProjectStatus } from "../src/core/status.js";
-import { parseDeletionDate, toDeletionDate } from "../src/utils/deletion-time.js";
+import {
+  formatDateInWords,
+  parseDeletionDate,
+  toDeletionDate,
+} from "../src/utils/deletion-time.js";
 
 // DR-9407: one clock. The deletion time is the create service's own, and this
 // machine's clock is only the fallback for a service that sends none. No test
@@ -38,6 +42,32 @@ describe("parseDeletionDate", () => {
 
   it.each([...NOT_A_TIME, undefined])("refuses %j", (value) => {
     expect(parseDeletionDate(value)).toBeUndefined();
+  });
+});
+
+describe("formatDateInWords", () => {
+  it.each([
+    ["2026-10-30T12:48:58Z", "30 October 2026, 12:48 UTC"],
+    ["2027-01-01T00:00:00Z", "1 January 2027, 00:00 UTC"],
+    ["2026-12-31T23:59:59Z", "31 December 2026, 23:59 UTC"],
+    ["2028-02-29T09:05:00Z", "29 February 2028, 09:05 UTC"],
+  ])("writes %s as %s, in any time zone", (date, words) => {
+    for (const zone of ["UTC", "Pacific/Auckland", "America/Los_Angeles"]) {
+      vi.stubEnv("TZ", zone);
+      expect(formatDateInWords(date)).toBe(words);
+    }
+    vi.unstubAllEnvs();
+  });
+
+  it("knows every month", () => {
+    const months = Array.from({ length: 12 }, (_, month) =>
+      formatDateInWords(toDeletionDate(Date.UTC(2027, month, 5))).split(" ")[1]
+    );
+    expect(months).toEqual(
+      Array.from({ length: 12 }, (_, month) =>
+        new Date(Date.UTC(2027, month, 5)).toLocaleString("en-US", { month: "long", timeZone: "UTC" })
+      )
+    );
   });
 });
 

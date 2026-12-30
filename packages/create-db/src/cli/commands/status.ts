@@ -12,6 +12,7 @@ import {
 import {
   projectClaimUrl,
   lookupProjectStatus,
+  maxLifetime,
   readSavedDatabase,
   reminderClaimUrl,
   type ProjectStatus,
@@ -20,8 +21,10 @@ import { disableTelemetry } from "../../utils/analytics.js";
 import type { CliJsonError, CliWarning } from "../errors.js";
 import { TelemetryFlag } from "../flags.js";
 import {
+  CLAIM_LINK_ENDED,
   exitWhenFlushed,
   formatDeletionLine,
+  printClaimLinkEnd,
   printError,
   printJson,
   printSuccess,
@@ -88,13 +91,17 @@ function printClaimedOrDeleted({ projectId, outcome }: ProjectStatus) {
  * database of this folder. The database is the one behind `CLAIM_URL` in the
  * env file that `create-db --env` wrote. Prints what `status <projectId>`
  * prints, with the deletion time of `DATABASE_EXPIRES_AT` when the claim
- * service sends none. When the state can't be checked, the claim link and
- * the time from the file are still printed, with a note, and the command
- * exits with 0, as `claim` does. A file without a usable `CLAIM_URL` exits
- * with 1. `DATABASE_URL` is never printed.
+ * service sends none. If the comment in the file says that this time can
+ * change, or the claim link has an end of its own, there is a note instead.
+ * When the state can't be checked, the claim link and the time from the file
+ * are still printed, with a note, and the command exits with 0, as `claim`
+ * does. A file without a usable `CLAIM_URL` exits with 1. `DATABASE_URL` is
+ * never printed.
  */
 async function handleSavedStatus(input: StatusFlagsInput): Promise<void> {
-  const saved = readSavedDatabase(input.env?.trim() || ".env");
+  // As it was given: a file name can start or end with a space.
+  const envPath = input.env?.trim() ? input.env : ".env";
+  const saved = readSavedDatabase(envPath);
   if (!saved.success) {
     return failLookup(saved, input.json);
   }
@@ -123,8 +130,16 @@ async function handleSavedStatus(input: StatusFlagsInput): Promise<void> {
 
   const claimUrl = reminderClaimUrl(claimWorkerUrl, projectId);
   // The claim service's time when it sends one, else the time in the file,
-  // counted from this machine's clock.
-  const deletionDate = status?.deletionDate ?? saved.deletionDate;
+  // counted from this machine's clock. That one can be old when the file's
+  // comment says so, and it is old when the claim link has an end of its own.
+  const dateCanBeOld =
+    saved.dateCanChange || status?.claimLinkEndsAt !== undefined || status?.claimLinkEnded;
+  const deletionDate =
+    status?.deletionDate ?? (dateCanBeOld ? undefined : saved.deletionDate);
+  const undated =
+    deletionDate === undefined && saved.deletionDate !== undefined
+      ? `The deletion time could not be checked. In ${envPath} it is ${saved.deletionDate}, but it is later if somebody asked to keep the database by email. Run this again in a minute.`
+      : undefined;
   const remainingMs =
     deletionDate === undefined
       ? undefined
@@ -134,10 +149,11 @@ async function handleSavedStatus(input: StatusFlagsInput): Promise<void> {
     : `The live state of ${projectId} could not be checked: ${lookup.message}`;
 
   if (input.json) {
-    const left = remainingTime(remainingMs);
-    const warnings: CliWarning[] = unchecked
-      ? [{ code: "status_check_failed", message: unchecked }]
-      : [];
+    const left = remainingTime(remainingMs, maxLifetime(status));
+    const warnings: CliWarning[] = [
+      ...(unchecked ? [{ code: "status_check_failed" as const, message: unchecked }] : []),
+      ...(undated ? [{ code: "deletion_date_unknown" as const, message: undated }] : []),
+    ];
     printJson({
       success: true,
       projectId,
@@ -145,6 +161,9 @@ async function handleSavedStatus(input: StatusFlagsInput): Promise<void> {
       claimUrl,
       ...(deletionDate ? { deletionDate } : {}),
       ...(left === undefined ? {} : { remainingSeconds: Math.floor(left / 1000) }),
+      claimLinkEndsAt: status?.claimLinkEndsAt,
+      claimLinkEnded: status?.claimLinkEnded,
+      nextStep: status?.claimLinkEnded && CLAIM_LINK_ENDED,
       ...(warnings.length > 0 ? { warnings } : {}),
     });
     for (const warning of warnings) printWarning(warning.message);
@@ -154,9 +173,16 @@ async function handleSavedStatus(input: StatusFlagsInput): Promise<void> {
     } else {
       printSuccess(`${projectId} is unclaimed.`);
     }
-    console.log(`Claim it for free, no card: ${claimUrl}`);
-    if (deletionDate) console.log(formatDeletionLine(deletionDate, remainingMs));
+    if (!status?.claimLinkEnded) console.log(`Claim it for free, no card: ${claimUrl}`);
+    if (deletionDate) {
+      console.log(formatDeletionLine(deletionDate, remainingMs, maxLifetime(status)));
+    }
+    if (undated) console.log(undated);
+    printClaimLinkEnd(status);
   }
+
+  // Without a link that works, this was no reminder.
+  if (status?.claimLinkEnded) return exitWhenFlushed(0);
 
   // One event per reminder that printed a claim link. `project-id` matches
   // the claim events, so a claim can be joined to the reminder before it.
@@ -196,7 +222,8 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
     return failLookup(lookup, input.json);
   }
 
-  const { state, outcome, deletionDate, remainingMs } = lookup.status;
+  const { state, outcome, deletionDate, remainingMs, claimLinkEndsAt, claimLinkEnded } =
+    lookup.status;
   const claimUrl =
     state === "unclaimed" ? projectClaimUrl(claimWorkerUrl, projectId) : undefined;
 
@@ -208,11 +235,17 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
       ...(outcome ? { outcome } : {}),
       ...(claimUrl ? { claimUrl } : {}),
       ...(deletionDate ? { deletionDate } : {}),
+      claimLinkEndsAt,
+      claimLinkEnded,
+      nextStep: claimLinkEnded && CLAIM_LINK_ENDED,
     });
   } else if (state === "unclaimed") {
     printSuccess(`${projectId} is unclaimed.`);
-    console.log(`Claim it for free, no card: ${claimUrl}`);
-    if (deletionDate) console.log(formatDeletionLine(deletionDate, remainingMs));
+    if (!claimLinkEnded) console.log(`Claim it for free, no card: ${claimUrl}`);
+    if (deletionDate) {
+      console.log(formatDeletionLine(deletionDate, remainingMs, maxLifetime(lookup.status)));
+    }
+    printClaimLinkEnd(lookup.status);
   } else {
     printClaimedOrDeleted(lookup.status);
   }
