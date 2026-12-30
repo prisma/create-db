@@ -450,6 +450,23 @@ describe("outcome of a claimed or deleted database", () => {
     await expect(readProjectStatus("proj_a")).resolves.toEqual({ state: "unknown" });
   });
 
+  it("tells the caller that the database is gone before it waits for the answer", async () => {
+    const onGone = vi.fn();
+    let answer: (outcome: string) => void = () => {};
+    getProjectOutcome.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const result = readProjectStatus("proj_a", undefined, undefined, onGone);
+    await vi.waitFor(() => expect(onGone).toHaveBeenCalledTimes(1));
+    answer("deleted");
+    await expect(result).resolves.toEqual({ state: "claimed_or_deleted", outcome: "deleted" });
+
+    onGone.mockClear();
+    mockFetch.mockResolvedValue({ ok: true, status: 200 });
+    await readProjectStatus("proj_a", undefined, undefined, onGone);
+    mockFetch.mockResolvedValue({ ok: false, status: 500 });
+    await readProjectStatus("proj_a", undefined, undefined, onGone);
+    expect(onGone).not.toHaveBeenCalled();
+  });
+
   it("waits for an answer that takes longer than 250 ms", async () => {
     vi.useFakeTimers();
     try {
@@ -467,21 +484,21 @@ describe("outcome of a claimed or deleted database", () => {
     }
   });
 
+  // The caller's limit is there so that no claim waits, and here nothing can be
+  // claimed any more.
   it.each([
-    ["after 1 s", undefined, 1000],
-    ["when the caller's time is up", 300, 300],
-    ["at once when the caller has no time left", -5, 0],
-  ])("stops waiting for a slow answer %s, and keeps the state", async (_, timeLeft, ms) => {
+    ["no limit", undefined],
+    ["a shorter limit for the deletion time", 300],
+    ["no time left for the deletion time", -5],
+  ])("stops waiting for a slow answer after 1 s, and keeps the state: %s", async (_, timeLeft) => {
     vi.useFakeTimers();
     try {
       getProjectOutcome.mockReturnValue(new Promise(() => {}));
       const settled = vi.fn();
       const result = readProjectStatus("proj_a", undefined, timeLeft);
       void result.then(settled);
-      if (ms > 0) {
-        await vi.advanceTimersByTimeAsync(ms - 1);
-        expect(settled).not.toHaveBeenCalled();
-      }
+      await vi.advanceTimersByTimeAsync(999);
+      expect(settled).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(settled).toHaveBeenCalledWith({ state: "claimed_or_deleted" });
       expect(vi.getTimerCount()).toBe(0);

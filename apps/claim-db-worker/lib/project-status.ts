@@ -50,7 +50,8 @@ const LOOKUP_TIMEOUT_MS = 1500;
 // The deletion time, the end of the claim link and the outcome are extras: the
 // longest a state waits for one. Reading the record can take more than 250 ms,
 // and no claim waits for it: the claim page has a deadline of its own and
-// passes the time it has left.
+// passes the time it has left. Only for a database that is gone does the page
+// wait this long.
 const DETAIL_TIMEOUT_MS = 1000;
 
 // The longest a database lives that nobody asked to keep by email: 72 hours,
@@ -69,12 +70,15 @@ export function isProjectId(value: unknown): value is string {
  * returns the API's response text and defaults to a 1.5 s timeout (`unknown`).
  * An unclaimed database also gets its deletion time and the end of its claim
  * link, and one that is gone its outcome, when the create-db worker has them
- * within 1 s of this call. `detailTimeoutMs` shortens that.
+ * within 1 s of this call. `detailTimeoutMs` shortens that for a database that
+ * can still be claimed. `onGone` is called once the database turns out to be
+ * claimed or deleted, before the wait for which of the two.
  */
 export async function readProjectStatus(
   projectID: string,
   signal?: AbortSignal,
-  detailTimeoutMs: number = DETAIL_TIMEOUT_MS
+  detailTimeoutMs: number = DETAIL_TIMEOUT_MS,
+  onGone?: () => void
 ): Promise<ProjectStatus> {
   if (!isProjectId(projectID)) {
     return { state: "unknown" };
@@ -86,9 +90,10 @@ export async function readProjectStatus(
     readDate((worker) => worker.getDeletionDate(projectID), timeoutMs),
     readDate((worker) => worker.getClaimLinkEnd(projectID), timeoutMs),
   ]);
-  const outcomeLookup = readOutcome(projectID, timeoutMs);
+  const outcomeLookup = readOutcome(projectID, DETAIL_TIMEOUT_MS);
   const state = await readProjectState(projectID, signal);
   if (state === "claimed_or_deleted") {
+    onGone?.();
     const outcome = await outcomeLookup;
     return outcome ? { state, outcome } : { state };
   }
