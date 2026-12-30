@@ -15,6 +15,7 @@ import { agentQuestionVariant } from "../../utils/agent-question-variant.js";
 import { disableTelemetry } from "../../utils/analytics.js";
 import { TelemetryFlag } from "../flags.js";
 import {
+  CLAIM_LINK_ENDED,
   exitWhenFlushed,
   formatDeletionLine,
   openUrlInBrowser,
@@ -137,6 +138,7 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
       ...(deletionDate ? { deletionDate } : {}),
       claimLinkEndsAt: status?.claimLinkEndsAt,
       claimLinkEnded: status?.claimLinkEnded,
+      nextStep: status?.claimLinkEnded && CLAIM_LINK_ENDED,
       ...(input.open ? { opened } : {}),
     });
     await flushAnalytics();

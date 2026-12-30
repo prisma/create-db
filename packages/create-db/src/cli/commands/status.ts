@@ -21,6 +21,7 @@ import { disableTelemetry } from "../../utils/analytics.js";
 import type { CliJsonError, CliWarning } from "../errors.js";
 import { TelemetryFlag } from "../flags.js";
 import {
+  CLAIM_LINK_ENDED,
   exitWhenFlushed,
   formatDeletionLine,
   printClaimLinkEnd,
@@ -160,6 +161,7 @@ async function handleSavedStatus(input: StatusFlagsInput): Promise<void> {
       ...(left === undefined ? {} : { remainingSeconds: Math.floor(left / 1000) }),
       claimLinkEndsAt: status?.claimLinkEndsAt,
       claimLinkEnded: status?.claimLinkEnded,
+      nextStep: status?.claimLinkEnded && CLAIM_LINK_ENDED,
       ...(warnings.length > 0 ? { warnings } : {}),
     });
     for (const warning of warnings) printWarning(warning.message);
@@ -233,6 +235,7 @@ export async function handleStatus(input: StatusFlagsInput): Promise<void> {
       ...(deletionDate ? { deletionDate } : {}),
       claimLinkEndsAt,
       claimLinkEnded,
+      nextStep: claimLinkEnded && CLAIM_LINK_ENDED,
     });
   } else if (state === "unclaimed") {
     printSuccess(`${projectId} is unclaimed.`);

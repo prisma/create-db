@@ -179,6 +179,9 @@ export function formatDeletionLine(
   return `Deleted at: ${formatDeletionTime(deletionDate, remainingMs, maxMs)} unless claimed`;
 }
 
+export const CLAIM_LINK_ENDED =
+  "The claim link has ended. Use the button in Prisma's newest email, or run claim with --email again for a new one.";
+
 /**
  * One more line of `status` and `claim`, for a database that somebody asked to
  * keep by email. It lives longer than its claim link.
@@ -186,9 +189,7 @@ export function formatDeletionLine(
  */
 export function printClaimLinkEnd(status?: ProjectStatus) {
   if (status?.claimLinkEnded) {
-    console.log(
-      "The claim link has ended. Use the button in Prisma's newest email, or run claim with --email again for a new one."
-    );
+    console.log(CLAIM_LINK_ENDED);
   } else if (status?.claimLinkEndsAt) {
     console.log(
       `This link works until ${status.claimLinkEndsAt}. After that, use the button in Prisma's email, or run claim with --email again.`

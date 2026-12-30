@@ -655,6 +655,12 @@ describe("create-db claim --email", () => {
     }
   );
 
+  it("doesn't need the time when the code expires, which it only passes on", async () => {
+    keepAnswer = { status: 202, body: { ...CODE_SENT, codeExpiresAt: undefined } };
+    const { stdout } = await runCli(["claim", PROJECT_ID, "--email", EMAIL, "--json"]);
+    expect(JSON.parse(stdout)).toMatchObject({ state: "code_sent", nextStep: nextStep() });
+  });
+
   it("prints the two messages for an agent or a script without --json", async () => {
     const { stdout, stderr } = await runCli(["claim", PROJECT_ID, "--email", EMAIL]);
     expect(stdout).toBe(
@@ -676,12 +682,15 @@ describe("create-db claim --email", () => {
   it("reads the file from --env, and names it for the next command", async () => {
     const name = "apps/web/.env";
     writeEnv(`DATABASE_URL=${databaseUrl("from the named file")}`, name);
-    const { stdout } = await runCli(["claim", PROJECT_ID, "--email", EMAIL, "--json", "--env", name]);
+    const { stdout } = await runCli(
+      ["claim", PROJECT_ID, "--email", EMAIL, "--json", "--env", name],
+      { DATABASE_URL: databaseUrl("from the environment") }
+    );
     expect(JSON.parse(stdout).nextStep).toBe(nextStep(` --env ${name}`));
-    // The CLI loads .env into its environment, which comes last.
+    // Not the one in .env, which nobody named.
     expect(JSON.parse(serviceCalls()[0]!.body).proofs).toEqual([
       keepProof("from the named file", PROJECT_ID),
-      PROOF,
+      keepProof("from the environment", PROJECT_ID),
     ]);
   });
 
@@ -722,6 +731,7 @@ describe("create-db claim --email", () => {
     [[], ".env, .env.local and"],
     // A variable of the shell that isn't set.
     [["--env", ""], ".env, .env.local and"],
+    [["--env", " "], ".env, .env.local and"],
     [["--env", "missing/.env"], "missing/.env and"],
   ])("sends nothing without a connection string (%j)", async (args, files) => {
     writeEnv(`DATABASE_URL=${databaseUrl(PASSWORD, "localhost")}`);
@@ -906,6 +916,7 @@ describe("when the service says no", () => {
     ["the answer of the other call", { status: 200, body: CODE_SENT }, "not_available"],
     ["an error with a name that could be anything", { status: 400, body: { success: false, error: EMAIL, message: "No." } }, "not_available"],
     ["a page from a broken gateway", { status: 502, body: "<html></html>", headers: html }, "service_unreachable"],
+    ["a limit in front of the service", { status: 429, body: "error code: 1015" }, "service_unreachable"],
     ["a broken service", { status: 500, body: { error: "Internal error" } }, "service_unreachable"],
   ])("makes %s an error it knows", async (_, answer, error) => {
     keepAnswer = answer;
@@ -1144,6 +1155,7 @@ describe("status and claim of a database that lives longer than its claim link",
       claimLinkEndsAt: "2027-01-01T12:00:00Z",
     });
     expect(json).not.toHaveProperty("claimLinkEnded");
+    expect(json).not.toHaveProperty("nextStep");
     if (args.length === 1) expect(json.remainingSeconds).toBe((29 * 24 + 4) * 3600);
   });
 
@@ -1153,7 +1165,11 @@ describe("status and claim of a database that lives longer than its claim link",
     expect(plain.stdout.split("\n").slice(-2)).toEqual([DELETED, ENDED]);
     expect(plain.stdout).not.toContain("Claim it for free");
     const json = JSON.parse((await runCli([...args.filter(Boolean), "--json"])).stdout);
-    expect(json).toMatchObject({ claimLinkEndsAt: LINK_ENDED, claimLinkEnded: true });
+    expect(json).toMatchObject({
+      claimLinkEndsAt: LINK_ENDED,
+      claimLinkEnded: true,
+      nextStep: ENDED,
+    });
   });
 
   it("count as a reminder only while the link works", async () => {

@@ -109,7 +109,8 @@ export async function handleKeep(input: ClaimFlagsInput): Promise<void> {
   const email = input.email?.trim();
   const code = input.code?.replace(/[\s-]/g, "") ?? "";
   // As it was given: a file name can start or end with a space.
-  const files = input.env ? [input.env] : DEFAULT_ENV_FILES;
+  const env = input.env?.trim() ? input.env : undefined;
+  const files = env ? [env] : DEFAULT_ENV_FILES;
 
   const run = async (): Promise<CodeSent | Kept | KeepError> => {
     if (email !== undefined && isPlaceholder(email)) return keepError("invalid_email");
@@ -161,7 +162,7 @@ export async function handleKeep(input: ClaimFlagsInput): Promise<void> {
   const { lines, ...texts } =
     answer.state === "kept"
       ? keptTexts(answer)
-      : codeSentTexts(answer, email ?? "", claimUrl, input.env);
+      : codeSentTexts(answer, email ?? "", claimUrl, env);
   if (input.json) {
     printJson({ ...answer, ...texts });
   } else if (isPlainOutput()) {

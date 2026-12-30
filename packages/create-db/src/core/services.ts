@@ -1,9 +1,14 @@
-import dotenv from "dotenv";
 import pc from "picocolors";
 import { CliError, serviceUnreachableError } from "../cli/errors.js";
 import { exitWhenFlushed } from "../cli/output.js";
-import { sendAnalytics, flushAnalytics } from "../utils/analytics.js";
+import {
+  disableTelemetry,
+  flushAnalytics,
+  isTelemetryEnabled,
+  sendAnalytics,
+} from "../utils/analytics.js";
 import { isPlainOutput } from "../utils/agent-env.js";
+import { readEnvFile } from "../utils/env-utils.js";
 import { createDatabaseCore, type CreateDatabaseOptions } from "./database.js";
 import { MAX_WAIT_CAP_MS } from "./readiness.js";
 import {
@@ -14,8 +19,7 @@ import {
   type ServiceHealth,
 } from "./regions.js";
 
-// Which services to talk to comes only from the environment of the process,
-// so it is read before the .env file of the current folder is loaded.
+// Which services to talk to comes only from the environment of the process.
 const CREATE_DB_WORKER_URL =
   process.env.CREATE_DB_WORKER_URL || "https://create-db-temp.prisma.io";
 const CLAIM_DB_WORKER_URL =
@@ -25,7 +29,13 @@ const urlsFromEnvironment = {
   CLAIM_DB_WORKER_URL: Boolean(process.env.CLAIM_DB_WORKER_URL),
 };
 
-const envFile = dotenv.config({ quiet: true }).parsed ?? {};
+// The .env file of the current folder is for the user's app. It is read but not
+// loaded, so nothing it sets changes how this process runs. DO_NOT_TRACK is the
+// exception, and the environment wins over it.
+const envFile = readEnvFile(".env")?.variables ?? {};
+if (!isTelemetryEnabled({ DO_NOT_TRACK: process.env.DO_NOT_TRACK ?? envFile.DO_NOT_TRACK })) {
+  disableTelemetry();
+}
 
 /** The service URLs that the .env file sets and that are not used, by name. */
 export function unusedEnvFileUrls(): string[] {

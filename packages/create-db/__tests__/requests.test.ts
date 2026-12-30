@@ -189,6 +189,15 @@ describe("telemetry", () => {
     expect(events(result.requests)).toEqual([]);
   });
 
+  it("takes DO_NOT_TRACK from the environment before the one in .env", async () => {
+    writeEnvFile(["DO_NOT_TRACK=1"]);
+
+    const result = await runCli(["--region", "us-east-1"], { ...services(), DO_NOT_TRACK: "0" });
+
+    expect(result.exitCode).toBe(0);
+    expect(events(result.requests)).not.toEqual([]);
+  });
+
   it("keeps a --user-agent that was passed next to --no-telemetry", async () => {
     await runCli(["--region", "us-east-1", "--no-telemetry", "--user-agent", "agent/1.0"], services());
 
@@ -227,6 +236,28 @@ describe("telemetry", () => {
       expect(stdout).toContain("--no-telemetry");
       expect(stdout).not.toMatch(/^\s+--telemetry/m);
     }
+  });
+});
+
+describe("what .env sets for the app", () => {
+  it.each(["index", "cli"])("stays out of the environment of %s.mjs", async (file) => {
+    writeEnvFile(["APP_SECRET=1", "NO_COLOR=1", "CI=1", "DO_NOT_TRACK=1"]);
+    const out = path.join(workDir, "names.json");
+    const shim = path.join(workDir, "names.cjs");
+    fs.writeFileSync(
+      shim,
+      `process.on("exit", () => require("fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify(Object.keys(process.env))));`
+    );
+
+    await execa("node", ["--require", shim, path.join(path.dirname(CLI_PATH), `${file}.mjs`), "--version"], {
+      cwd: workDir,
+      extendEnv: false,
+      env: { PATH: process.env.PATH ?? "" },
+    });
+
+    const names = JSON.parse(fs.readFileSync(out, "utf8"));
+    expect(names).toContain("PATH");
+    expect(names.filter((name: string) => /^(APP_SECRET|NO_COLOR|CI|DO_NOT_TRACK)$/.test(name))).toEqual([]);
   });
 });
 

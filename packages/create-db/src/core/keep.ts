@@ -73,7 +73,7 @@ const CodeSentAnswer = z.object({
   deletionDate: UtcTime,
   /** When the public claim link stops working. */
   claimLinkEndsAt: UtcTime.optional().catch(undefined),
-  codeExpiresAt: UtcTime,
+  codeExpiresAt: UtcTime.optional().catch(undefined),
 });
 export type CodeSent = z.infer<typeof CodeSentAnswer>;
 
@@ -182,8 +182,8 @@ async function post<Answer>(
 
   const known = z.union([answers, ErrorAnswer]).safeParse(answer);
   if (known.success) return known.data;
-  // An older service doesn't have these calls.
-  return keepError(status >= 500 ? "service_unreachable" : "not_available");
+  // An older service doesn't have these calls. A 429 of this kind comes from in front of it.
+  return keepError(status >= 500 || status === 429 ? "service_unreachable" : "not_available");
 }
 
 /** Has the service email the user a code and a button, and keep the database for longer. */
