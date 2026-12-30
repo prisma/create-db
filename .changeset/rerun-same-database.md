@@ -2,7 +2,7 @@
 "create-db": minor
 ---
 
-Running `create-db` again after a run that failed or was killed can now give the same database instead of another one. It works in the same folder, within an hour of the first run, when the create service supports `Idempotency-Key`. The result then has a new connection string, `"reused": true` in the `--json` output, and a line on stderr in the other modes.
+Running `create-db` again after a run that failed or was killed can now give the same database instead of another one. It can work in the same folder, within an hour of the first run, when the create service supports `Idempotency-Key`. The result then has `"reused": true` in the `--json` output, and a line on stderr in the other modes.
 
 For this, the command saves a random key in the user's cache folder before the create request, readable by that user only, and deletes it when the run succeeds. If it can't be saved, the create works as before.
 

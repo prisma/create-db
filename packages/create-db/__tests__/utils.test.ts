@@ -37,7 +37,7 @@ describe("type guards", () => {
 });
 
 describe("isUrl()", () => {
-  it.each(["postgresql", "prisma+postgres", "a-b", "a+b", "a.b", "x_1"])(
+  it.each(["postgresql", "prisma+postgres", "pg", "a-b", "a+b", "a.b"])(
     "knows a connection string with the scheme %s",
     (scheme) => {
       const url = `${scheme}://user:not-a-real-secret@db.example.test:5432/postgres`;
