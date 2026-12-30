@@ -58,11 +58,12 @@ export function readEnvFile(
 }
 
 /**
- * Whether a value given as a file name or an id is a URL. It can be a connection
- * string, which has a password, so no message repeats it. `C://app/.env` is a file.
+ * Whether a value given as a file name or an id is a URL: two characters of a
+ * scheme before `://`. A single one is a drive letter, so `C://app/.env` is a file.
+ * A URL can be a connection string, which has a password, so no message repeats it.
  */
 export function isUrl(value: string): boolean {
-  return /\w\w:\/\//.test(value);
+  return /[\w+.-]{2}:\/\//.test(value);
 }
 
 /** Said instead of a message that names the file, when {@link isUrl} is true for it. */
