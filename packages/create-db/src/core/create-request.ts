@@ -50,6 +50,13 @@ export function isLostAnswer(cause: unknown): boolean {
   return typeof code === "string" && LOST_ANSWER_CODES.has(code);
 }
 
+/**
+ * Whether the status alone says that no database was made. A 408 does not say
+ * that, and a 409 only with its text.
+ */
+const isRefusal = (status: number) =>
+  status >= 400 && status < 500 && status !== 408 && status !== 409;
+
 /** The service's name for an error, such as `create_in_progress`. */
 async function errorName(response: Response): Promise<unknown> {
   const body = (await response.clone().json().catch(() => null)) as { error?: unknown } | null;
@@ -144,6 +151,8 @@ export async function sendCreateRequest(
       // Read here: an answer that breaks off halfway is lost as well. The error
       // of that has no code in some versions of Node.js.
       const text = await answer.text().catch((error: unknown) => {
+        // With a key that was used before, the text can say why it is refused.
+        if (!isUsedKey && isRefusal(answer.status)) return "";
         throw new UnknownResultError(answer.status, { cause: error });
       });
       const response = new Response(text || null, {

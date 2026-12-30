@@ -46,7 +46,7 @@ To keep the database, open the link and claim it with a free Prisma account befo
 - If the command failed or was killed before it printed a result, run it again in the same folder, within an hour of the first run. You get the same database if one was created. See [Running the command again](#running-the-command-again).
 - The command returns once the direct connection works, so you can connect with `connectionString` right away. The pooled connection can need up to 20 more seconds. Check the field for the connection string you use: `ready` for `connectionString`, `pooledReady` for `pooledConnectionString`. If it is `false`, the database exists but that connection string had not answered yet: try it again for up to 30 seconds, and don't create another database. See [Waiting for the database](#waiting-for-the-database).
 - If a time limit stops the command during the wait (SIGTERM or SIGINT), the complete result is still on stdout and in the env file, and the exit code is 143 or 130. If the env file could not be written, the exit code is 1, and stdout still has the result. Use that result; don't run the command again.
-- `--env .env` writes `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT`, the UTC deletion time. If `connectionString` is null, the CLI still writes `CLAIM_URL` and `DATABASE_EXPIRES_AT` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
+- `--env .env` writes `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT`, the UTC deletion time. If `connectionString` is null, the CLI still writes `CLAIM_URL` and `DATABASE_EXPIRES_AT` but keeps any existing `DATABASE_URL`. That URL can belong to another database. Do not use it for this one.
 - `connectionString` (and `DATABASE_URL`) is a Postgres connection string, `postgresql://…`, for Prisma ORM, `psql` or any Postgres driver: the direct endpoint, or the pooled one if the service returns no direct endpoint.
 - `pooledConnectionString` (and `DATABASE_URL_POOLED`) is the pooled connection string. Use it in the app at runtime, and `connectionString` for migrations and Prisma Studio. See [Pooled and direct connection strings](#pooled-and-direct-connection-strings).
 
@@ -118,10 +118,10 @@ After a run that succeeded (exit code 0), the command creates another database. 
 
 For this, the command saves a random key before the create request and deletes it when the run succeeds. The key is in a file that only your user can read, in `create-db` in your cache folder: `$XDG_CACHE_HOME` or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows. If the file can't be written, the create works as usual, and another run creates another database. The same goes for a create service that does not support such keys.
 
-**Your own key:** in a sandbox that loses the cache folder between runs, pass a key yourself. Every run with the same key gives the same database, also after a run that succeeded, and nothing is saved.
+**Your own key:** in a sandbox that loses the cache folder between runs, pass a key yourself. Every run with the same key gives the same database, also after a run that succeeded, and nothing is saved. Run the first line once, and keep the file out of git:
 
 ```bash
-(umask 077; uuidgen > .create-db-key)   # once; keep this file out of git
+(umask 077; uuidgen > .create-db-key)
 CREATE_DB_IDEMPOTENCY_KEY="$(cat .create-db-key)" npx create-db --region us-east-1
 ```
 
@@ -333,7 +333,7 @@ CLAIM_URL="https://create-db.prisma.io/claim?projectID=..."
 DATABASE_EXPIRES_AT="2026-10-30T12:48:58Z"
 ```
 
-`DATABASE_URL` is the direct connection string, for migrations and Prisma Studio (the pooled one if the service returns no direct endpoint). `DATABASE_URL_POOLED` is the pooled one, for the app at runtime: the same two names the Prisma Postgres integration for Vercel sets. If the service returns no pooled connection string, no `DATABASE_URL_POOLED` is written. A `DATABASE_URL_POOLED` line the file already has is then left unchanged, and the CLI says on stderr that it does not belong to the new `DATABASE_URL`.
+`DATABASE_URL` is the direct connection string, for migrations and Prisma Studio (the pooled one if the service returns no direct endpoint). `DATABASE_URL_POOLED` is the pooled one, for the app at runtime: the same two names the Prisma Postgres integration for Vercel sets. If the service returns no pooled connection string, no `DATABASE_URL_POOLED` is written. A `DATABASE_URL_POOLED` line the file already has is then left unchanged, and the CLI says on stderr that it can be for another database than `DATABASE_URL`.
 
 `DATABASE_EXPIRES_AT` is when the database is deleted unless it is claimed, in ISO 8601 UTC: the same value as `deletionDate` in the JSON output. Claiming the database keeps it, and the line then no longer applies. It is the deadline of the database behind `CLAIM_URL`. If the CLI kept an existing `DATABASE_URL` because no connection string was returned, it is not the deadline of that `DATABASE_URL`.
 
@@ -351,9 +351,9 @@ With `--json`, a failed command exits with code 1 and prints one JSON object on 
 
 A path for `--env` that is empty or can't be written, such as one in a folder that doesn't exist, is an `invalid_flag` error, and no database is created. If the write fails only after the database was created, for example on a full disk, stdout still contains the success object with `success: true`, `connectionString` and `claimUrl`. The file error goes to stderr. Save the returned values yourself, or run the command again in the same folder, within an hour of the first run, to get the same database.
 
-If the service created a project without a connection string, use the claim URL to claim that project and get it there. If the exit code was 1, as it is with `--json`, you can also run the command again in the same folder, within an hour of the first run, to get one. If it was 0, a warning on stderr says that there is no connection string, and running the command again creates another database. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which still points to the previous database.
+If the service created a project without a connection string, use the claim URL to claim that project and get it there. If the exit code was 1, as it is with `--json`, you can also run the command again in the same folder, within an hour of the first run, to get one. If it was 0, a warning on stderr says that there is no connection string, and running the command again creates another database. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which can belong to another database.
 
-Without `--json`, a failed create request prints the message, the hint and, if the service sent one, the retry time on stderr. In a terminal the message is on stdout.
+Without `--json`, a failed create request prints the message, the hint and, if the service sent one, the retry time on stderr. In a terminal, without `--env` and `--quiet`, the message of a refused request is on stdout.
 
 For errors with `success: false`, `error` says what failed, `retryable` says whether another attempt can work, and `hint` says what to do.
 

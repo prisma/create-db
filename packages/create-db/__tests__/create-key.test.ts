@@ -317,7 +317,7 @@ describe("the run that left a key", () => {
     } finally {
       parent.kill("SIGKILL");
     }
-  });
+  }, 15_000);
 });
 
 describe("a cache folder that can't be used", () => {

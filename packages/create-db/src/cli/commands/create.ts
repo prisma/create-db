@@ -75,8 +75,8 @@ function listKeys(keys: EnvKey[]): string {
 
 /**
  * Said on stderr in every mode when --env kept an existing DATABASE_URL: the
- * file then holds the old URL next to the new database's CLAIM_URL and
- * DATABASE_EXPIRES_AT.
+ * file then has it next to the CLAIM_URL and DATABASE_EXPIRES_AT of this run,
+ * which can be for another database.
  */
 function keptDatabaseUrlNote(envPath: string, { reused }: DatabaseResult): string {
   const owner = reused
@@ -88,7 +88,7 @@ function keptDatabaseUrlNote(envPath: string, { reused }: DatabaseResult): strin
 /**
  * Said on stderr in every mode when --env wrote a new DATABASE_URL and left
  * an existing DATABASE_URL_POOLED alone, as no pooled connection string was
- * returned next to it: the two then point at different databases. "Separate"
+ * returned next to it: the two can then point at different databases. "Separate"
  * because a service with no direct endpoint returns the pooled string as the
  * connection string, and DATABASE_URL then holds it.
  */
@@ -542,7 +542,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
           printError(replacedNote(writeResult.replaced, envPath!));
         }
         // --quiet keeps stdout for the connection string; the note still has
-        // to be said, as the file now mixes two databases.
+        // to be said, as the file can now mix two databases.
         if (writeResult.kept.includes("DATABASE_URL")) {
           printError(keptDatabaseUrlNote(envPath!, result));
         } else if (writeResult.kept.includes("DATABASE_URL_POOLED")) {
@@ -616,15 +616,16 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   spinner.start(firstKey?.region ?? region);
 
   let wait: WaitResult | undefined;
+  let isFromEarlierRun = false;
   let announced = false;
-  const announceCreated = (message?: string) => {
+  const announceCreated = () => {
     if (announced) return;
     announced = true;
-    spinner.success(message);
+    spinner.success(isFromEarlierRun ? "Found your database." : undefined);
   };
   // SIGINT and SIGTERM stop the wait, not the process: see createWaitInterrupt.
   // The spinner is ended at the signal, before it prints its own cancel line.
-  const interrupt = createWaitInterrupt(() => announceCreated());
+  const interrupt = createWaitInterrupt(announceCreated);
   const { created, key } = await createWithKey(firstKey, (requestKey) =>
     createDatabase(
       requestKey?.region ?? region,
@@ -637,7 +638,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         key: requestKey,
         wait: input.wait,
         signal: interrupt.signal,
-        onWaitStart: () => {
+        onWaitStart: (isReused) => {
+          isFromEarlierRun = isReused;
           interrupt.listen();
           spinner.waiting();
         },
@@ -662,7 +664,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
   const result = withOutputMode(created, "default");
 
-  announceCreated(result.reused && "Your database is ready.");
+  isFromEarlierRun = result.reused === true;
+  announceCreated();
   if (result.reused) printReusedNote();
   printDatabaseResult(result, remainingLifetime(result, key ? key.ttlMs : input.ttl));
 

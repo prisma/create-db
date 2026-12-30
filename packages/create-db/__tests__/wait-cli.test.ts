@@ -515,7 +515,7 @@ describe("create when the database does not answer in time", () => {
     expect(result.exitCode).toBe(0);
     // Two refused connections 250 ms apart, far below the 30 s limit.
     expect(performance.now() - started).toBeLessThan(6000);
-    const warning = `Could not reach 127.0.0.1:${port} from this machine (ECONNREFUSED), so the new database was not checked. It was created: if this network blocks that port, connect from one that allows it.`;
+    const warning = `Could not reach 127.0.0.1:${port} from this machine (ECONNREFUSED), so the database was not checked. It was created: if this network blocks that port, connect from one that allows it.`;
     expect(JSON.parse(result.stdout)).toMatchObject({
       success: true,
       ready: false,

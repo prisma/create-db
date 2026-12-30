@@ -40,7 +40,7 @@ export interface CreateDatabaseOptions {
    */
   signal?: AbortSignal;
   /** Called once when the wait starts, for a progress message. */
-  onWaitStart?: () => void;
+  onWaitStart?: (isFromEarlierRun: boolean) => void;
   /** Called once with how the wait ended, for a warning. */
   onWaitEnd?: (wait: WaitResult) => void;
   /**
@@ -423,7 +423,7 @@ export async function createDatabaseCore(
   // wait can never fail the create: the database exists either way.
   let wait: WaitResult | undefined;
   if (options.wait && typeof connectionString === "string" && connectionString.trim()) {
-    options.onWaitStart?.();
+    options.onWaitStart?.(isFromEarlierRun);
     try {
       wait = await (options.waitUntilReady ?? waitUntilReady)(
         connectionString,

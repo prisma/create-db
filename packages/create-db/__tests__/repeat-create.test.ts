@@ -6,7 +6,7 @@ import type { AddressInfo, Socket } from "net";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
-import { sendCreateRequest } from "../src/core/create-request.js";
+import { isKeyUsedUp, sendCreateRequest } from "../src/core/create-request.js";
 
 // Repeating a create request whose answer was lost. The service is a local
 // stand-in that keeps one database per Idempotency-Key, as the create worker's
@@ -28,7 +28,7 @@ type Step =
   | "cut-chunks-and-close"
   /** The connection drops, and the next one is refused. */
   | "drop-and-stop"
-  | { status: number; error: string; retryAfter?: number };
+  | { status: number; error: string; retryAfter?: number; isCut?: boolean };
 
 let server: http.Server;
 let serviceUrl: string;
@@ -61,6 +61,10 @@ beforeAll(async () => {
       requests.push({ key, body, at: Date.now() });
       const step = steps.shift() ?? "ok";
       if (typeof step === "object") {
+        if (step.isCut) {
+          res.writeHead(step.status, { "Content-Length": 100 });
+          return void res.write("{", () => req.socket.destroy());
+        }
         return json(
           step.status,
           { error: step.error, message: "Repeat with the same Idempotency-Key." },
@@ -171,6 +175,8 @@ describe("a service that knows Idempotency-Key", () => {
     ["a gateway gives up", [{ status: 504, error: "timeout" }]],
     ["the service has an error", [{ status: 500, error: "other", retryAfter: 1 }]],
     ["the result is not known yet", ["drop", { status: 409, error: "create_in_progress", retryAfter: 1 }]],
+    ["a 408 breaks off", [{ status: 408, error: "other", isCut: true }]],
+    ["a 409 breaks off", [{ status: 409, error: "create_in_progress", isCut: true }]],
     ["the key can't be looked up", [{ status: 503, error: "idempotency_unavailable", retryAfter: 1 }]],
   ])("still gives one database when %s", async (_, given) => {
     steps = [...given];
@@ -320,6 +326,36 @@ describe("a service that knows Idempotency-Key", () => {
     const result = await runCli("--json");
     expect(result.exitCode).toBe(1);
     expect(requests).toHaveLength(1);
+  });
+
+  it.each([
+    [400, "api_error"],
+    [429, "rate_limited"],
+  ])("knows a refusal by its status when the text breaks off (%i)", async (status, error) => {
+    steps = [{ status, error: "other", isCut: true }];
+    const result = await runCli("--json");
+    expect(result.exitCode).toBe(1);
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({ error, status });
+    expect(result.stdout).not.toContain("may have been created");
+  });
+
+  it("asks again when the reason breaks off for a key that was used before", async () => {
+    const broken = new ReadableStream({ start: (body) => body.error(new Error("terminated")) });
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(broken, { status: 410 }))
+      .mockResolvedValueOnce(Response.json({ error: "database_gone" }, { status: 410 }));
+    try {
+      const { response, repeats } = await sendCreateRequest(
+        "https://create.example.test/create",
+        "{}",
+        { key: "test-key", isUsedKey: true, sleep: async () => {} }
+      );
+      expect(repeats).toBe(1);
+      expect(await isKeyUsedUp(response)).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("never shows or reports the key, and keeps no file after a success", async () => {

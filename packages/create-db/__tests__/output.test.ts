@@ -925,6 +925,11 @@ describe("formatJsonResult", () => {
     expect(json.finalStep).toBe(formatFinalStep(sampleResult));
   });
 
+  it.each(["email", "link"] as const)("has no lifetime for an earlier run's database (%s)", (offer) => {
+    const { userMessage } = formatJsonResult({ ...sampleResult, reused: true }, [], undefined, offer);
+    expect(userMessage).toContain(" UTC unless you keep it");
+  });
+
   it("does not call a database ready that did not answer", () => {
     const json = formatJsonResult({ ...sampleResult, ready: false });
     const confirmed = formatJsonResult({ ...sampleResult, ready: true });

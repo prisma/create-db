@@ -194,6 +194,17 @@ async function killDuringCreate(args: string[] = ["--json"], env?: Record<string
   expect(result.stdout).toBe("");
 }
 
+/** The next database accepts connections and never answers. */
+async function silentDatabase(onConnection: () => void) {
+  const silent = net.createServer((socket) => {
+    socket.on("error", () => {});
+    onConnection();
+  });
+  await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+  databaseHost = `127.0.0.1:${(silent.address() as AddressInfo).port}`;
+  return silent;
+}
+
 /** The files with keys that a run left. */
 const savedFiles = () =>
   fs
@@ -254,16 +265,33 @@ describe("after a kill during the create", () => {
     expect(stdout).not.toContain(REUSED_NOTE);
   });
 
-  it("the terminal output says so on stderr", async () => {
+  it.each([{ NO_COLOR: "1" }, {}])("the terminal output says so on stderr (%j)", async (env) => {
     await killDuringCreate();
-    const second = await start([], { ...terminalEnv(), NO_COLOR: "1" });
+    const second = await start([], { ...terminalEnv(), ...env });
     expect(second.exitCode).toBe(0);
     expect(second.stderr).toBe(REUSED_NOTE);
-    expect(second.stdout).toContain("Creating database in us-west-1");
-    expect(second.stdout).toContain("Your database is ready.");
+    // The animated line starts after 80 ms, so a fast answer can come first.
+    if (env.NO_COLOR) expect(second.stdout).toContain("Creating database in us-west-1");
+    expect(second.stdout).toContain("Found your database.");
     expect(second.stdout).not.toContain("created successfully");
     expect(databases.size).toBe(1);
     expect(savedFiles()).toEqual([path.join(homeDir, "terminal.cjs")]);
+  });
+
+  it.runIf(process.platform !== "win32").each<[string, string, number]>([
+    ["does not answer in time", "600", 0],
+    ["is not waited for after Ctrl+C", "15000", 130],
+  ])("a terminal calls it neither new nor ready when it %s", async (_, waitMs, code) => {
+    await killDuringCreate();
+    let run: ReturnType<typeof start> | undefined;
+    const silent = await silentDatabase(() => void (code === 130 && run!.kill("SIGINT")));
+    run = start([], { ...terminalEnv(), CREATE_DB_WAIT_MS: waitMs });
+    const { exitCode, stdout, stderr } = await run;
+    silent.close();
+    expect(exitCode).toBe(code);
+    expect(stdout).toContain("Found your database.");
+    expect(stdout).not.toMatch(/ready|created successfully/);
+    expect(stderr).toContain(REUSED_NOTE);
   });
 
   it("a run in another folder gets its own database", async () => {
@@ -408,7 +436,7 @@ describe("after a run that failed or was stopped", () => {
     expect(result.stderr).toContain("Failed to write");
   };
 
-  it("of a failed --env write, the next run writes the same database", async () => {
+  it("a failed --env write: the next run writes the same database", async () => {
     await failedEnvWrite();
     expect(createdEvents()).toEqual(["proj_1"]);
 
@@ -422,7 +450,7 @@ describe("after a run that failed or was stopped", () => {
     expect(savedFiles()).toEqual([]);
   });
 
-  it("of a run without telemetry, the next one sends the event", async () => {
+  it("a run without telemetry: the next one sends the event", async () => {
     onCreated = () => fs.mkdirSync(path.join(workDir, "bad.env"));
     await start(["--json", "--env", "bad.env", "--no-telemetry"]);
     onCreated = undefined;
@@ -431,7 +459,7 @@ describe("after a run that failed or was stopped", () => {
     expect(createdEvents()).toEqual(["proj_1"]);
   });
 
-  it("of a lost answer, the next run gets the same database, and the hint says so", async () => {
+  it("a lost answer: the next run gets the same database, and the hint says so", async () => {
     steps = ["drop", "drop", "drop"];
     const first = await start(["--json"]);
     expect(first.exitCode).toBe(1);
@@ -444,7 +472,7 @@ describe("after a run that failed or was stopped", () => {
     expect(createdEvents()).toEqual(["proj_1"]);
   });
 
-  it("of a missing connection string, the next run gets one", async () => {
+  it("a missing connection string: the next run gets one", async () => {
     hasConnectionString = false;
     const first = await start(["--json"]);
     expect(first.exitCode).toBe(1);
@@ -460,7 +488,7 @@ describe("after a run that failed or was stopped", () => {
     });
   });
 
-  it("of a missing connection string, no key is kept when the command exits with 0", async () => {
+  it("a missing connection string: no key is kept when the command exits with 0", async () => {
     hasConnectionString = false;
     for (const args of [[], ["--quiet"], ["--env", ".env"]]) {
       expect((await start(args)).exitCode).toBe(0);
@@ -469,7 +497,7 @@ describe("after a run that failed or was stopped", () => {
     expect(databases.size).toBe(3);
   });
 
-  it("of a missing connection string, the next one says that the database is not new", async () => {
+  it("a missing connection string: the next one says that the database is not new", async () => {
     hasConnectionString = false;
     fs.writeFileSync(path.join(workDir, ".env"), "DATABASE_URL=postgresql://old\n");
     const first = JSON.parse((await start(["--json"])).stdout);
@@ -484,7 +512,7 @@ describe("after a run that failed or was stopped", () => {
     expect(second.stderr).not.toContain("the new database");
   });
 
-  it("of a missing connection string, the warning says what the next run does", async () => {
+  it("a missing connection string: the warning says what the next run does", async () => {
     hasConnectionString = false;
     const again = /^Warning: The database was created but .* Running create-db again creates another database\.$/m;
     const same = /^Warning: The database was created but .* Run create-db again in this folder within an hour/m;
@@ -533,7 +561,7 @@ describe("after a run that failed or was stopped", () => {
   describe.each([
     ["a 408", 408, { status: 408, error: "busy" }],
     ["a success that can't be used", 201, "empty"],
-  ] as const)("of %s", (_, status, step) => {
+  ] as const)("%s", (_, status, step) => {
     it.each<[string, string[], string]>([
       ["plain", [], "Run the command again in this folder within an hour"],
       ["--quiet", ["--quiet"], "Run the command again in this folder within an hour"],
@@ -558,7 +586,7 @@ describe("after a run that failed or was stopped", () => {
     });
   });
 
-  it("of a 409, the hint says to retry, and that works", async () => {
+  it("a 409: the hint says to retry, and that works", async () => {
     const refusal = { status: 409, error: "other" };
     steps = [refusal, refusal];
     const first = await start(["--quiet"]);
@@ -575,7 +603,7 @@ describe("after a run that failed or was stopped", () => {
   it.each<[string, () => void]>([
     ["a missing connection string", () => (hasConnectionString = false)],
     ["a lost answer", () => (steps = ["drop", "drop", "drop"])],
-  ])("of %s, the next run gets the same database at once in another container", async (_, fail) => {
+  ])("%s: the next run gets the same database at once in another container", async (_, fail) => {
     fail();
     expect((await start(["--json"])).exitCode).toBe(1);
     hasConnectionString = true;
@@ -586,16 +614,10 @@ describe("after a run that failed or was stopped", () => {
   });
 
   it.runIf(process.platform !== "win32")(
-    "143 of a stopped wait, the next run gets the same database at once in another container",
+    "a stopped wait (exit code 143): the next run gets the same database at once in another container",
     async () => {
       let run: ReturnType<typeof start> | undefined;
-      // Accepts connections and never answers.
-      const silent = net.createServer((socket) => {
-        socket.on("error", () => {});
-        run!.kill("SIGTERM");
-      });
-      await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
-      databaseHost = `127.0.0.1:${(silent.address() as AddressInfo).port}`;
+      const silent = await silentDatabase(() => void run!.kill("SIGTERM"));
       run = start(["--json"], { CREATE_DB_WAIT_MS: "15000" });
       expect((await run).exitCode).toBe(143);
       silent.close();
@@ -618,7 +640,7 @@ describe("after a run that failed or was stopped", () => {
     }
   );
 
-  it.each([400, 409, 429])("of a clear refusal (%i), no key is left", async (status) => {
+  it.each([400, 409, 429])("a clear refusal (%i): no key is left", async (status) => {
     steps = [{ status, error: "other" }];
     expect((await start(["--json"])).exitCode).toBe(1);
     expect(requests).toHaveLength(1);

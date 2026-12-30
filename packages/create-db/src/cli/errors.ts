@@ -372,7 +372,7 @@ export function readinessWarning(
       message: unreachable(
         hosts.direct,
         wait.direct.lastFailure,
-        "so the new database was not checked. It was created: if this network blocks that port, connect from one that allows it."
+        "so the database was not checked. It was created: if this network blocks that port, connect from one that allows it."
       ),
     };
   }
