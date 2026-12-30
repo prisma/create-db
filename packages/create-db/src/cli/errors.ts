@@ -1,3 +1,4 @@
+import type { CreateKey } from "../core/create-key.js";
 import type { WaitResult } from "../core/readiness.js";
 import { RegionSchema, type DatabaseError } from "../types.js";
 import { TTL_ALLOWED_VALUES_TEXT } from "../utils/ttl.js";
@@ -13,6 +14,8 @@ export type CliErrorCode =
   | "invalid_flag"
   | "invalid_region"
   | "invalid_ttl"
+  | "invalid_idempotency_key"
+  | "idempotency_unsupported"
   | "interactive_needs_tty"
   | "service_unreachable"
   | "rate_limited"
@@ -80,6 +83,10 @@ export const HINTS = {
     "Check the internet connection and https://www.prisma-status.com/, then retry.",
   no_answer:
     "Run the command again to get a new database. If the first one exists, it is deleted by itself, as nobody can claim it.",
+  no_answer_key_kept:
+    "Run the command again in this folder within an hour, best after a minute. If the service has the database, you get that one, otherwise a new one.",
+  no_answer_explicit_key:
+    "Run the command again with the same key, best after a minute. If the service has the database, you get that one, otherwise a new one.",
   rate_limited: "Wait and retry. Reuse a database you already created if you can.",
   api_error_retryable: "Retry in a few seconds.",
   api_error_client:
@@ -88,7 +95,37 @@ export const HINTS = {
     "Report it at https://github.com/prisma/create-db/issues with the message.",
   no_connection_string:
     "Use claimUrl to claim this database and get its connection string. Running create-db again creates another database.",
+  no_connection_string_key_kept:
+    "Run create-db again in this folder within an hour to get a connection string for this database, or use claimUrl to claim it.",
+  no_connection_string_explicit_key:
+    "Run create-db again with the same key to get a connection string for this database, or use claimUrl to claim it.",
+  invalid_idempotency_key:
+    "Use the output of uuidgen, save it, and pass the same key again only to get the same database. Or leave the key out.",
+  idempotency_unsupported:
+    "Leave out --idempotency-key and CREATE_DB_IDEMPOTENCY_KEY to create a database without a key.",
 } as const;
+
+/** What to do when the service refuses an explicit key, by the name of its error. */
+const REFUSED_KEY_HINTS = new Map<unknown, string>([
+  ["invalid_idempotency_key", HINTS.invalid_idempotency_key],
+  [
+    "database_gone",
+    "The database of this key was claimed or deleted. For another database use a new key, such as the output of uuidgen.",
+  ],
+  [
+    "no_more_credentials",
+    "Use a connection string you already have for this database. For another database use a new key, such as the output of uuidgen.",
+  ],
+  [
+    "idempotency_key_mismatch",
+    "Pass the same --region and --ttl as in the first run with this key. For another database use a new key, such as the output of uuidgen.",
+  ],
+]);
+
+/** The advice for a create that failed because of its explicit key, if it did. */
+export function refusedKeyHint(error: DatabaseError): string | undefined {
+  return REFUSED_KEY_HINTS.get(error.details);
+}
 
 /** A failure with a known `--json` error code, thrown inside a command. */
 export class CliError extends Error {
@@ -131,12 +168,20 @@ export function serviceUnreachableError(): CliError {
  * The create request went out and no usable answer came back, so nobody can say
  * whether a database exists.
  * @param status - The HTTP status, when the service did answer
+ * @param key - The key of the request, if it had one
  */
-export function noAnswerError(cause?: unknown, status?: number): CliError {
+export function noAnswerError(cause?: unknown, status?: number, key?: CreateKey): CliError {
   const error = new CliError(
     status === undefined ? "service_unreachable" : "api_error",
     `The create request was sent, but its result is not known${status === undefined ? "" : ` (HTTP ${status})`}. A database may have been created.`,
-    { retryable: true, hint: HINTS.no_answer }
+    {
+      retryable: true,
+      hint: key?.isKept
+        ? HINTS.no_answer_key_kept
+        : key?.source === "explicit"
+          ? HINTS.no_answer_explicit_key
+          : HINTS.no_answer,
+    }
   );
   error.cause = cause;
   return error;
@@ -163,12 +208,39 @@ export function envPathError(envPath: string, problem: string): CliError {
   );
 }
 
-export function noConnectionStringError(): CliError {
+/** The key given with `--idempotency-key` or in the environment can't be used. Never names it. */
+export function invalidIdempotencyKeyError(source: string): CliError {
+  return new CliError(
+    "invalid_idempotency_key",
+    `${source} is not a version 4 UUID. No database was created.`,
+    { hint: HINTS.invalid_idempotency_key }
+  );
+}
+
+export function idempotencyUnsupportedError(): CliError {
+  return new CliError(
+    "idempotency_unsupported",
+    "The create service does not support idempotency keys. No database was created.",
+    { hint: HINTS.idempotency_unsupported }
+  );
+}
+
+/** @param key - The key of the create request, if it had one */
+export function noConnectionStringError(key?: CreateKey): CliError {
+  const isExplicit = key?.source === "explicit";
   return new CliError(
     "no_connection_string",
     "The database was created but the service returned no connection string.",
-    // The database exists, so another attempt would create a second one.
-    { retryable: false, hint: HINTS.no_connection_string }
+    // The database exists. Without a key for the next attempt, that would
+    // create a second one.
+    {
+      retryable: isExplicit || key?.isKept === true,
+      hint: isExplicit
+        ? HINTS.no_connection_string_explicit_key
+        : key?.isKept
+          ? HINTS.no_connection_string_key_kept
+          : HINTS.no_connection_string,
+    }
   );
 }
 
@@ -317,7 +389,8 @@ export function databaseErrorToJson(err: DatabaseError): CliJsonError {
     error: "api_error",
     message: err.message,
     retryable,
-    hint: retryable ? HINTS.api_error_retryable : HINTS.api_error_client,
+    hint:
+      refusedKeyHint(err) ?? (retryable ? HINTS.api_error_retryable : HINTS.api_error_client),
     ...(err.status !== undefined ? { status: err.status } : {}),
     // Kept from the service error printed before this change.
     ...(err.raw !== undefined ? { raw: err.raw } : {}),

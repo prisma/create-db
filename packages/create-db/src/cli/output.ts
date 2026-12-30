@@ -426,6 +426,13 @@ export function printClaimReminder(
 }
 
 /**
+ * Say on stderr that no new database was made. `--json` has `reused` instead.
+ */
+export function printReusedNote() {
+  console.error("This is the database that an earlier run created, not a new one.");
+}
+
+/**
  * Print data as formatted JSON.
  * @param data - Data to serialize and print
  */
@@ -624,7 +631,7 @@ export function writeEnvFile(
 /**
  * Why `writeEnvFile` would fail for this path, checked before the database is
  * created: a command that fails afterwards has already used up a create, and
- * running it again makes a second database. It changes nothing on disk. A path
+ * running it again can make a second database. It changes nothing on disk. A path
  * that passes can still fail later, for example on a full disk.
  * @param envPath - The path given with `--env`
  * @returns The reason, or undefined when the path looks writable

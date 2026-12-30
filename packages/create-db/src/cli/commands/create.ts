@@ -3,8 +3,10 @@ import { select, isCancel } from "@clack/prompts";
 import { randomUUID } from "crypto";
 
 import type { CreateFlagsInput } from "../flags.js";
-import type { AgentOffer, RegionId, DatabaseResult } from "../../types.js";
-import { getCommandName } from "../../core/database.js";
+import type { AgentOffer, CreateDatabaseResult, DatabaseError, DatabaseResult, RegionId } from "../../types.js";
+import { isUuidV4, type CreateKey } from "../../core/create-key.js";
+import { getCommandName, SAVED_KEY_USED_UP } from "../../core/database.js";
+import type { ServiceHealth } from "../../core/regions.js";
 import { connectionHost, type WaitResult } from "../../core/readiness.js";
 import { agentName, isPlainOutput } from "../../utils/agent-env.js";
 import { readUserEnvFile } from "../../utils/env-utils.js";
@@ -17,15 +19,20 @@ import {
   fetchRegions,
   validateRegionId,
   createDatabase,
+  getCreateKey,
+  idempotencyKeyFromEnv,
 } from "../../core/services.js";
 import {
   browserWarning,
   clipboardWarning,
   databaseErrorToJson,
   envPathError,
+  idempotencyUnsupportedError,
   interactiveNeedsTtyError,
+  invalidIdempotencyKeyError,
   noConnectionStringError,
   readinessWarning,
+  refusedKeyHint,
   type CliWarning,
 } from "../errors.js";
 import { createWaitInterrupt } from "../interrupt.js";
@@ -47,6 +54,7 @@ import {
   printSuccess,
   printWarning,
   printClaimReminder,
+  printReusedNote,
   formatJsonResult,
   formatPooledLine,
   withOutputMode,
@@ -87,7 +95,7 @@ function keptPooledUrlNote(envPath: string): string {
 /**
  * Run --copy and --open once the database exists. A helper that fails only
  * warns on stderr and the command still exits with 0: an agent retries on a
- * non-zero exit, and every retry creates another database.
+ * non-zero exit, and that would not help here.
  * @returns The warnings, for the `--json` result
  */
 async function applyCopyAndOpen(
@@ -164,10 +172,65 @@ async function exitAfterInterrupt(code: number): Promise<never> {
   return exitWhenFlushed(code);
 }
 
+/**
+ * The key from `--idempotency-key` or the environment, if there is one. Only
+ * its form is checked here: the service also refuses keys that people copy
+ * from documentation.
+ */
+function readExplicitKey(input: CreateFlagsInput): string | undefined {
+  const isFlag = input.idempotencyKey !== undefined;
+  const value = isFlag ? input.idempotencyKey : idempotencyKeyFromEnv();
+  if (value !== undefined && !isUuidV4(value)) {
+    throw invalidIdempotencyKeyError(isFlag ? "--idempotency-key" : "CREATE_DB_IDEMPOTENCY_KEY");
+  }
+  return value;
+}
+
+/** Without support, every run with the user's key would make another database. */
+function checkKeySupport({ idempotencyKeys }: ServiceHealth, explicitKey?: string): void {
+  if (explicitKey !== undefined && !idempotencyKeys) throw idempotencyUnsupportedError();
+}
+
+/**
+ * Whether a failed create with a new key made no database for sure: nothing was
+ * sent, or the service refused. A timeout (408) can come from a server in between.
+ */
+function hasNoDatabase({ status }: DatabaseError): boolean {
+  return status === undefined || (status >= 400 && status < 500 && status !== 408);
+}
+
+/**
+ * Create the database, or get the one that the key of an earlier run made.
+ * When that one can't be had any more, create a new one, once.
+ * @returns The result, and the key it was made with
+ */
+async function createWithKey(
+  firstKey: CreateKey | undefined,
+  create: (key: CreateKey | undefined) => Promise<CreateDatabaseResult>
+): Promise<{ created: CreateDatabaseResult; key: CreateKey | undefined }> {
+  let key = firstKey;
+  let created = await create(key);
+  if (key && !created.success && created.error === SAVED_KEY_USED_UP) {
+    const { region, ttlMs } = key;
+    key.forget();
+    key = getCreateKey(undefined, { region, isRegionChosen: true, ttlMs });
+    created = await create(key);
+  }
+  if (key?.source === "new" && !created.success && hasNoDatabase(created)) key.forget();
+  return { created, key };
+}
+
+/**
+ * How long the database still lives, for the hint next to its deletion time:
+ * the lifetime that was asked for, or what is left of an earlier run's database.
+ */
+function remainingLifetime(result: DatabaseResult, ttlMs: number | undefined) {
+  return result.reused ? Date.parse(result.deletionDate) - Date.now() : ttlMs;
+}
+
 export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   const cliRunId = randomUUID();
   const CLI_NAME = getCommandName();
-  const ttlMs = input.ttl;
 
   // JSON keeps stdout available for a pipe. Its prompt goes to stderr.
   const promptOutput = input.json ? process.stderr : process.stdout;
@@ -183,7 +246,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     typeof envPath === "string" && envPath.trim().length > 0;
 
   // Checked before anything is sent: once the database exists, a command that
-  // fails and is run again creates another one.
+  // fails and is run again can create another one.
   const envProblem = envEnabled ? envPathProblem(envPath) : undefined;
   if (envProblem) {
     const error = envPathError(envPath!, envProblem);
@@ -191,6 +254,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     console.error(`${error.message}\n${error.hint}`);
     return exitWhenFlushed(1);
   }
+
+  const explicitKey = readExplicitKey(input);
 
   if (!input.telemetry) disableTelemetry();
 
@@ -216,7 +281,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       "has-quiet-flag": input.quiet,
       "has-open-flag": input.open,
       "has-no-wait-flag": !input.wait,
-      "ttl-ms": ttlMs,
+      "ttl-ms": input.ttl,
       "user-agent": userAgent || undefined,
       "cli-version": version,
       "node-version": process.version,
@@ -226,7 +291,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     cliRunId
   );
 
-  let region: RegionId = input.region ?? "us-east-1";
+  let region: string = input.region ?? "us-east-1";
+  let isRegionChosen = input.region !== undefined;
 
   if (!input.region) {
     region = (await fetchClosestRegion()) ?? region;
@@ -256,6 +322,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       }
 
       region = selectedRegion as RegionId;
+      isRegionChosen = true;
       void sendAnalyticsEvent(
         "create_db:region_selected",
         { region, "selection-method": "interactive" },
@@ -270,7 +337,11 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       );
     }
 
-    const { idempotencyKeys } = await ensureOnline({ json: input.json });
+    const health = await ensureOnline({ json: input.json });
+    checkKeySupport(health, explicitKey);
+    const firstKey = health.idempotencyKeys
+      ? getCreateKey(explicitKey, { region, isRegionChosen, ttlMs: input.ttl })
+      : undefined;
     let wait: WaitResult | undefined;
     let offer: AgentOffer | undefined;
     // An agent asks the user, so plain output has the question only when one
@@ -280,22 +351,25 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       (input.json || (agentName() !== "none" && !input.quiet));
     // SIGINT and SIGTERM stop the wait, not the process: see createWaitInterrupt.
     const interrupt = createWaitInterrupt();
-    const created = await createDatabase(
-      region,
-      userAgent,
-      cliRunId,
-      "cli",
-      ttlMs,
-      { "has-json-flag": input.json },
-      {
-        idempotencyKeys,
-        wait: input.wait,
-        signal: interrupt.signal,
-        onWaitStart: interrupt.listen,
-        onWaitEnd: (ended) => (wait = ended),
-        ...(canAsk ? { onAgentOffer: (made: AgentOffer) => (offer = made) } : {}),
-      }
+    const { created, key } = await createWithKey(firstKey, (requestKey) =>
+      createDatabase(
+        requestKey?.region ?? region,
+        userAgent,
+        cliRunId,
+        "cli",
+        requestKey ? requestKey.ttlMs : input.ttl,
+        { "has-json-flag": input.json },
+        {
+          key: requestKey,
+          wait: input.wait,
+          signal: interrupt.signal,
+          onWaitStart: interrupt.listen,
+          onWaitEnd: (ended) => (wait = ended),
+          ...(canAsk ? { onAgentOffer: (made: AgentOffer) => (offer = made) } : {}),
+        }
+      )
     ).finally(interrupt.release);
+    const ttlMs = key ? key.ttlMs : input.ttl;
     const stopCode = interrupt.exitCode();
     // After a signal the result is printed first; the events follow it.
     if (stopCode === undefined) await flushAnalytics();
@@ -333,7 +407,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         printJson(formatJsonResult(result, warnings, ttlMs, offer, writtenTo));
       } else {
         printJson({
-          ...noConnectionStringError().toJson(),
+          ...noConnectionStringError(key).toJson(),
           claimUrl: result.claimUrl,
           deletionDate: result.deletionDate,
           projectId: result.projectId,
@@ -351,11 +425,16 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         printError(keptPooledUrlNote(envPath!));
       }
       if (!result.connectionString) return exitWhenFlushed(1);
-      return stopCode === undefined ? flushOutput() : exitAfterInterrupt(stopCode);
+      if (stopCode !== undefined) return exitAfterInterrupt(stopCode);
+      await flushOutput();
+      key?.forget();
+      return;
     }
 
     if (!created.success) {
       printError(created.message);
+      const hint = refusedKeyHint(created);
+      if (hint) printError(hint);
       return exitWhenFlushed(1);
     }
 
@@ -364,6 +443,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     const printQuestion = (writtenTo?: string) => {
       if (offer) console.log(formatPlainQuestion(result, offer, writtenTo));
     };
+    const remainingMs = remainingLifetime(result, ttlMs);
+    if (result.reused) printReusedNote();
 
     if (envEnabled) {
       const writeResult = writeEnvFile(
@@ -377,13 +458,13 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       if (!writeResult.success) {
         if (input.quiet) {
           console.log(result.connectionString ?? "");
-          printClaimReminder(result, "stderr", ttlMs);
+          printClaimReminder(result, "stderr", remainingMs);
         } else {
           console.log(`Connection string: ${result.connectionString ?? ""}`);
           if (result.pooledConnectionString) {
             console.log(formatPooledLine(result.pooledConnectionString));
           }
-          printClaimReminder(result, "stdout", ttlMs);
+          printClaimReminder(result, "stdout", remainingMs);
           printQuestion();
         }
         for (const warning of waitWarnings(result, wait)) printWarning(warning.message);
@@ -410,7 +491,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         if (writeResult.kept.includes("DATABASE_URL_POOLED")) {
           printError(keptPooledUrlNote(envPath!));
         }
-        printClaimReminder(result, "stdout", ttlMs);
+        printClaimReminder(result, "stdout", remainingMs);
         printQuestion(envPath);
       } else if (writeResult.kept.includes("DATABASE_URL")) {
         // --quiet keeps stdout for the connection string; the note still has
@@ -423,9 +504,9 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
     if (input.quiet) {
       console.log(result.connectionString ?? "");
-      printClaimReminder(result, "stderr", ttlMs);
+      printClaimReminder(result, "stderr", remainingMs);
     } else if (!envEnabled) {
-      printPlainDatabaseResult(result, ttlMs);
+      printPlainDatabaseResult(result, remainingMs);
       printQuestion();
     }
 
@@ -433,10 +514,13 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     if (stopCode !== undefined) return exitAfterInterrupt(stopCode);
     await applyCopyAndOpen(input, result, mode);
 
-    return flushOutput();
+    await flushOutput();
+    key?.forget();
+    return;
   }
 
-  const { idempotencyKeys } = await ensureOnline();
+  const health = await ensureOnline();
+  checkKeySupport(health, explicitKey);
 
   showIntro();
 
@@ -458,6 +542,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     }
 
     region = selectedRegion as RegionId;
+    isRegionChosen = true;
     void sendAnalyticsEvent(
       "create_db:region_selected",
       { region, "selection-method": "interactive" },
@@ -472,8 +557,12 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     );
   }
 
+  const firstKey = health.idempotencyKeys
+    ? getCreateKey(explicitKey, { region, isRegionChosen, ttlMs: input.ttl })
+    : undefined;
+
   const spinner = createSpinner();
-  spinner.start(region);
+  spinner.start(firstKey?.region ?? region);
 
   let wait: WaitResult | undefined;
   let announced = false;
@@ -485,28 +574,32 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   // SIGINT and SIGTERM stop the wait, not the process: see createWaitInterrupt.
   // The spinner is ended at the signal, before it prints its own cancel line.
   const interrupt = createWaitInterrupt(announceCreated);
-  const created = await createDatabase(
-    region,
-    userAgent,
-    cliRunId,
-    "cli",
-    ttlMs,
-    { "has-json-flag": input.json },
-    {
-      idempotencyKeys,
-      wait: input.wait,
-      signal: interrupt.signal,
-      onWaitStart: () => {
-        interrupt.listen();
-        spinner.waiting();
-      },
-      onWaitEnd: (ended) => (wait = ended),
-    }
+  const { created, key } = await createWithKey(firstKey, (requestKey) =>
+    createDatabase(
+      requestKey?.region ?? region,
+      userAgent,
+      cliRunId,
+      "cli",
+      requestKey ? requestKey.ttlMs : input.ttl,
+      { "has-json-flag": input.json },
+      {
+        key: requestKey,
+        wait: input.wait,
+        signal: interrupt.signal,
+        onWaitStart: () => {
+          interrupt.listen();
+          spinner.waiting();
+        },
+        onWaitEnd: (ended) => (wait = ended),
+      }
+    )
   ).finally(interrupt.release);
   const stopCode = interrupt.exitCode();
 
   if (!created.success) {
     spinner.error(created.message);
+    const hint = refusedKeyHint(created);
+    if (hint) printError(hint);
     await flushAnalytics();
     process.exit(1);
   }
@@ -514,7 +607,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   const result = withOutputMode(created, "default");
 
   announceCreated();
-  printDatabaseResult(result, ttlMs);
+  if (result.reused) printReusedNote();
+  printDatabaseResult(result, remainingLifetime(result, key ? key.ttlMs : input.ttl));
 
   for (const warning of waitWarnings(result, wait)) printWarning(warning.message);
   if (stopCode === undefined) await applyCopyAndOpen(input, result, "default");
@@ -522,4 +616,5 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   showOutro();
   if (stopCode !== undefined) return exitAfterInterrupt(stopCode);
   await flushAnalytics();
+  key?.forget();
 }

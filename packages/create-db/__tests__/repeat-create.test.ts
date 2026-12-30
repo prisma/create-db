@@ -315,7 +315,7 @@ describe("a service that knows Idempotency-Key", () => {
     expect(requests).toHaveLength(1);
   });
 
-  it("never shows, stores or reports the key", async () => {
+  it("never shows or reports the key, and keeps no file after a success", async () => {
     steps = ["drop"];
     const result = await runCli("--env", ".env");
     expect(result.exitCode).toBe(0);
@@ -324,7 +324,8 @@ describe("a service that knows Idempotency-Key", () => {
     for (const text of [result.stdout, result.stderr, env, JSON.stringify(events), requests[0]!.body]) {
       expect(text).not.toContain(key);
     }
-    expect(fs.readdirSync(workDir)).toEqual([".env"]);
+    const files = fs.readdirSync(workDir, { recursive: true, withFileTypes: true });
+    expect(files.filter((file) => file.isFile()).map(({ name }) => name)).toEqual([".env"]);
   });
 });
 
