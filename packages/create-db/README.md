@@ -130,6 +130,8 @@ CREATE_DB_IDEMPOTENCY_KEY="$(cat .create-db-key)" npx create-db --region us-east
 - Pass the same `--region` and `--ttl` each time. With other values the command fails.
 - If the database was claimed or deleted, or the key was used for five new connection strings, the command fails and creates nothing. Use a new key for another database.
 
+Behind an HTTP proxy, set `NODE_USE_ENV_PROXY=1` (Node.js 22.21+ or 24+): Node.js does not use `HTTP_PROXY` and `HTTPS_PROXY` by itself. The check that waits for the database does not go through the proxy.
+
 `--interactive` needs a terminal for input and for the region picker. The picker
 uses stdout by default and stderr with `--json`. In CI or an agent, use
 `--region <id>` instead. Run `create-db regions` to list the IDs.
@@ -259,12 +261,22 @@ When using `--json` with `create`, the output includes:
 | `readFirst` | Which fields are secret. The other fields can be read and shown to the user. |
 | `agentGuidance` | Optional Prisma skills and app hosting on Prisma Compute. Claim the database before deploying. |
 | `userMessage` | A sentence to show the user as is, with the claim URL and the deletion time. |
-| `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. With a `pooledConnectionString`, which connection string to use for what, and to retry the pooled one if it is not ready yet. |
+| `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. With a `pooledConnectionString`, which connection string to use for what, and to retry the pooled one if it is not ready yet. When `ready` is `false`, it says that the connection is not confirmed, and `userMessage` says "was created" instead of "is ready". |
 | `finalStep` | Include the full claim URL and exact UTC deletion time in the private final reply. For half of the databases it also asks whether to keep the database, and says how to open the claim page on a yes. |
 
 The JSON contains the database password in `connectionString` and `pooledConnectionString` when a connection is available. Keep the JSON out of logs and public files. Only share the claim URL with the person who requested the database.
 
-Add `--env <path>` to also write `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and leaves any existing `DATABASE_URL` unchanged. A path that can't be written is an error before anything is created. If the write fails later, the JSON is still printed and the command exits with code 1.
+Add `--env <path>` to also write `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and leaves any existing `DATABASE_URL` unchanged. A path that can't be written, or is empty, is an error before anything is created. If the write fails later, the JSON is still printed and the command exits with code 1.
+
+With `--env`, the object also has `envFile`, once the file is written. It has key names only, never values. `written` lists every key the file got from this run, and `replaced` the ones of them that already had a value there, which is now gone:
+
+```json
+"envFile": {
+  "path": ".env",
+  "written": ["DATABASE_URL", "DATABASE_URL_POOLED", "CLAIM_URL", "DATABASE_EXPIRES_AT"],
+  "replaced": ["DATABASE_URL"]
+}
+```
 
 `--copy` and `--open` also work with `--json`. If the clipboard or the browser can't be used, the database still exists, so the command exits with code 0 and the object lists what failed in `warnings`:
 
@@ -312,7 +324,7 @@ When using `--json` with `regions`, the output is an array of region objects:
 
 ### Environment File Output
 
-When using `--env`, the following variables are written to the specified file. If the file already has `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` or `DATABASE_EXPIRES_AT`, that line gets the new value in place, and any later duplicate of the key is removed; keys it lacks are appended. Other lines are left unchanged.
+When using `--env`, the following variables are written to the specified file. If the file already has `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` or `DATABASE_EXPIRES_AT`, that line gets the new value in place, and any later duplicate of the key is removed; keys it lacks are appended. Other lines are left unchanged. When a line got a new value, the CLI names its key: in the `Wrote ...` line, or on stderr with `--json` and `--quiet`.
 
 ```env
 DATABASE_URL="postgresql://user:pass@host:5432/postgres?sslmode=require"
@@ -337,9 +349,11 @@ Keep your database for free: https://create-db.prisma.io/claim?projectID=... . D
 
 With `--json`, a failed command exits with code 1 and prints one JSON object on stdout. Interactive prompts go to stderr. Check the exit code as well as `success`.
 
-A path for `--env` that can't be written, such as one in a folder that doesn't exist, is an `invalid_flag` error, and no database is created. If the write fails only after the database was created, for example on a full disk, stdout still contains the success object with `success: true`, `connectionString` and `claimUrl`. The file error goes to stderr. Save the returned values yourself, or run the command again in the same folder within an hour to get the same database.
+A path for `--env` that is empty or can't be written, such as one in a folder that doesn't exist, is an `invalid_flag` error, and no database is created. If the write fails only after the database was created, for example on a full disk, stdout still contains the success object with `success: true`, `connectionString` and `claimUrl`. The file error goes to stderr. Save the returned values yourself, or run the command again in the same folder within an hour to get the same database.
 
-If the service created a project without a connection string, use the claim URL to claim that project and get it there. If the exit code was 1, as it is with `--json`, you can also run the command again in the same folder within an hour to get one. If it was 0, running the command again creates another database. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which still points to the previous database.
+If the service created a project without a connection string, use the claim URL to claim that project and get it there. If the exit code was 1, as it is with `--json`, you can also run the command again in the same folder within an hour to get one. If it was 0, a warning on stderr says that there is no connection string, and running the command again creates another database. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which still points to the previous database.
+
+Without `--json`, a failed command prints the message, the hint and the retry time, if the service sent one, on stderr.
 
 For errors with `success: false`, `error` says what failed, `retryable` says whether another attempt can work, and `hint` says what to do.
 
@@ -356,13 +370,14 @@ For errors with `success: false`, `error` says what failed, `retryable` says whe
 | `error` | `retryable` | When |
 |---------|-------------|------|
 | `invalid_flag` | `false` | An unknown flag or argument, or an `--env` path that can't be written |
+| `invalid_project_id` | `false` | The project ID given to `status` or `claim` is not valid |
 | `no_claim_url` | `false` | `status` without a project ID found no env file, or no usable `CLAIM_URL` in it |
 | `invalid_region` | `false` | An unknown or unavailable `--region` |
 | `invalid_ttl` | `false` | A `--ttl` outside `30m` or `1h` to `72h` |
 | `invalid_idempotency_key` | `false` | `--idempotency-key` or `CREATE_DB_IDEMPOTENCY_KEY` is not a version 4 UUID |
 | `idempotency_unsupported` | `false` | A key was given, and the create service does not support keys |
 | `interactive_needs_tty` | `false` | `--interactive` without a terminal |
-| `service_unreachable` | `true` | The Prisma Postgres API can't be reached, or the result of the create request is not known. The message then says that a database may have been created, and `hint` says what running the command again does |
+| `service_unreachable` | `true` | The Prisma Postgres API can't be reached or does not answer within 10 seconds, or the result of the create request is not known. The message then says that a database may have been created, and `hint` says what running the command again does |
 | `rate_limited` | `true` | Too many requests; `retryAfterSeconds` is included when the service says how long to wait |
 | `api_error` | `true` for a 5xx, a missing HTTP status or a create whose result is not known, otherwise `false` | The API refused the request or returned an unusable response |
 | `no_connection_string` | `true` when running the command again gives the same database, otherwise `false` | The database was created without a connection string; `claimUrl`, `deletionDate` and `projectId` are included |
@@ -393,6 +408,8 @@ if (!result.success) {
 
 const { connectionString, pooledConnectionString, claimUrl, deletionDate } = result;
 ```
+
+`create()` rejects when the service can't be reached, so also catch errors.
 
 `create()` resolves once the direct connection works, after 30 seconds at most, so you can connect with `connectionString` right away. `result.ready` is `true` when `connectionString` answered a query and `false` when it had not by the end of the wait. `result.pooledReady` says the same for `pooledConnectionString`, which can need up to 20 more seconds: when it is `false`, retry that connection before you treat it as an error. A database that is not ready in time is still a success: `create()` never fails because of the wait. Pass `wait: false` to get the result as soon as the database is created, without `ready`:
 

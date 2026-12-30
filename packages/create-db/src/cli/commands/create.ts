@@ -25,14 +25,15 @@ import {
 import {
   browserWarning,
   clipboardWarning,
+  databaseErrorAdvice,
   databaseErrorToJson,
   envPathError,
   idempotencyUnsupportedError,
   interactiveNeedsTtyError,
   invalidIdempotencyKeyError,
+  missingConnectionStringText,
   noConnectionStringError,
   readinessWarning,
-  refusedKeyHint,
   type CliWarning,
 } from "../errors.js";
 import { createWaitInterrupt } from "../interrupt.js";
@@ -90,6 +91,25 @@ function keptDatabaseUrlNote(envPath: string): string {
  */
 function keptPooledUrlNote(envPath: string): string {
   return `No separate pooled connection string was returned, so the existing DATABASE_URL_POOLED in ${envPath} was left unchanged. It is not for the new database: use DATABASE_URL, or remove DATABASE_URL_POOLED.`;
+}
+
+/**
+ * Said on stderr with --json and --quiet, where stdout does not say it: the
+ * old values, such as the URL of another database, are gone.
+ */
+function replacedNote(replaced: EnvKey[], envPath: string): string {
+  return `Replaced the existing ${listKeys(replaced)} in ${envPath}.`;
+}
+
+/** The keys that --env wrote, in the order of the file. Never their values. */
+function writtenKeys(result: DatabaseResult, kept: EnvKey[]): EnvKey[] {
+  const keys: EnvKey[] = [
+    "DATABASE_URL",
+    ...(result.pooledConnectionString ? (["DATABASE_URL_POOLED"] as const) : []),
+    "CLAIM_URL",
+    "DATABASE_EXPIRES_AT",
+  ];
+  return keys.filter((key) => !kept.includes(key));
 }
 
 /**
@@ -252,8 +272,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   }
 
   const envPath = input.env;
-  const envEnabled =
-    typeof envPath === "string" && envPath.trim().length > 0;
+  const envEnabled = envPath !== undefined;
 
   // Checked before anything is sent: once the database exists, a command that
   // fails and is run again can create another one.
@@ -402,6 +421,15 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
             envComment
           )
         : null;
+      const envFile = writeResult?.success
+        ? {
+            envFile: {
+              path: envPath!,
+              written: writtenKeys(result, writeResult.kept),
+              replaced: writeResult.replaced,
+            },
+          }
+        : {};
 
       // Keep the recovery link even if the service omitted the connection
       // string or the local file could not be written.
@@ -414,19 +442,23 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
             ? notReady
             : [...notReady, ...(await applyCopyAndOpen(input, result, "json"))];
         const writtenTo = writeResult?.success ? envPath : undefined;
-        printJson(formatJsonResult(result, warnings, ttlMs, offer, writtenTo));
+        printJson(formatJsonResult({ ...result, ...envFile }, warnings, ttlMs, offer, writtenTo));
       } else {
         printJson({
           ...noConnectionStringError(key).toJson(),
           claimUrl: result.claimUrl,
           deletionDate: result.deletionDate,
           projectId: result.projectId,
+          ...envFile,
         });
       }
 
       if (writeResult && !writeResult.success) {
         printError(`Failed to write environment variables to ${envPath}: ${writeResult.error}`);
         return exitWhenFlushed(1);
+      }
+      if (writeResult?.replaced.length) {
+        printError(replacedNote(writeResult.replaced, envPath!));
       }
       if (writeResult?.kept.includes("DATABASE_URL")) {
         printError(keptDatabaseUrlNote(envPath!));
@@ -443,8 +475,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
     if (!created.success) {
       printError(created.message);
-      const hint = refusedKeyHint(created, key);
-      if (hint) printError(hint);
+      printError(databaseErrorAdvice(created, key));
       return exitWhenFlushed(1);
     }
 
@@ -455,6 +486,9 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     };
     const remainingMs = remainingLifetime(result, ttlMs);
     if (result.reused) printReusedNote();
+    const warnIfNoConnectionString = (isFailure: boolean) => {
+      if (!result.connectionString) printWarning(missingConnectionStringText(key, isFailure));
+    };
 
     if (envEnabled) {
       const writeResult = writeEnvFile(
@@ -477,24 +511,18 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
           printClaimReminder(result, "stdout", remainingMs);
           printQuestion();
         }
+        warnIfNoConnectionString(true);
         for (const warning of waitWarnings(result, wait)) printWarning(warning.message);
         printError(`Failed to write environment variables to ${envPath}: ${writeResult.error}`);
         return exitWhenFlushed(1);
       }
 
       if (!input.quiet) {
-        const keys: EnvKey[] = [
-          "DATABASE_URL",
-          ...(result.pooledConnectionString ? (["DATABASE_URL_POOLED"] as const) : []),
-          "CLAIM_URL",
-          "DATABASE_EXPIRES_AT",
-        ];
-        const written = keys.filter((key) => !writeResult.kept.includes(key));
-        const replacedNote =
+        const replaced =
           writeResult.replaced.length > 0
             ? ` (replaced the existing ${listKeys(writeResult.replaced)})`
             : "";
-        printSuccess(`Wrote ${listKeys(written)} to ${envPath}${replacedNote}`);
+        printSuccess(`Wrote ${listKeys(writtenKeys(result, writeResult.kept))} to ${envPath}${replaced}`);
         if (writeResult.kept.includes("DATABASE_URL")) {
           printError(keptDatabaseUrlNote(envPath!));
         }
@@ -503,12 +531,17 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         }
         printClaimReminder(result, "stdout", remainingMs);
         printQuestion(envPath);
-      } else if (writeResult.kept.includes("DATABASE_URL")) {
+      } else {
+        if (writeResult.replaced.length > 0) {
+          printError(replacedNote(writeResult.replaced, envPath!));
+        }
         // --quiet keeps stdout for the connection string; the note still has
         // to be said, as the file now mixes two databases.
-        printError(keptDatabaseUrlNote(envPath!));
-      } else if (writeResult.kept.includes("DATABASE_URL_POOLED")) {
-        printError(keptPooledUrlNote(envPath!));
+        if (writeResult.kept.includes("DATABASE_URL")) {
+          printError(keptDatabaseUrlNote(envPath!));
+        } else if (writeResult.kept.includes("DATABASE_URL_POOLED")) {
+          printError(keptPooledUrlNote(envPath!));
+        }
       }
     }
 
@@ -520,6 +553,8 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       printQuestion();
     }
 
+    // Without a connection string, --copy exits with 1.
+    warnIfNoConnectionString(input.copy);
     for (const warning of waitWarnings(result, wait)) printWarning(warning.message);
     if (stopCode !== undefined) return exitAfterInterrupt(stopCode);
     await applyCopyAndOpen(input, result, mode);
@@ -608,8 +643,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
   if (!created.success) {
     spinner.error(created.message);
-    const hint = refusedKeyHint(created, key);
-    if (hint) printError(hint);
+    printError(databaseErrorAdvice(created, key));
     await flushAnalytics();
     process.exit(1);
   }

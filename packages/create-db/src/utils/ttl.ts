@@ -4,7 +4,6 @@ export const MAX_TTL_MS = 72 * 60 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 export const TTL_HELP_DESCRIPTION = "Auto-delete after (30m, 1h-72h)";
 export const TTL_ALLOWED_VALUES_TEXT = "30m, or 1h-72h";
-export const TTL_RANGE_TEXT = "30m to 72h";
 export const TTL_EXAMPLES_TEXT = [
   "Examples:",
   "npx create-db --ttl 72h",

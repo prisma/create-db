@@ -12,6 +12,7 @@ import { createDbCli } from "./index.js";
 import { isPlainOutput } from "./utils/agent-env.js";
 import {
   argumentErrorToJson,
+  plainArgumentError,
   toCliJsonError,
   withoutKeys,
   type CliJsonError,
@@ -133,7 +134,11 @@ function prompts(): Prompter {
 const plainCliErrors: TrpcCliRunParams = {
   logger: {
     error: (...parts) =>
-      console.error(...parts.map((part) => (typeof part === "string" ? withoutKeys(part) : part))),
+      console.error(
+        ...parts.map((part) =>
+          typeof part === "string" ? plainArgumentError(withoutKeys(part)) : part
+        )
+      ),
   },
 };
 

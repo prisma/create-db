@@ -429,6 +429,31 @@ describe("after exit code 1", () => {
     expect(databases.size).toBe(3);
   });
 
+  it("of a missing connection string, the warning says what the next run does", async () => {
+    hasConnectionString = false;
+    const again = /^Warning: The database was created but .* Running create-db again creates another database\.$/m;
+    const same = /^Warning: The database was created but .* Run create-db again in this folder within an hour/m;
+    const sameKey = /^Warning: The database was created but .* Run create-db again with the same key/m;
+    for (const [args, exitCode, warning] of [
+      [[], 0, again],
+      [["--quiet"], 0, again],
+      [["--env", ".env"], 0, again],
+      [["--quiet", "--idempotency-key", randomUUID()], 0, sameKey],
+      // Last, as its key is kept.
+      [["--quiet", "--copy"], 1, same],
+    ] as const) {
+      const result = await start([...args]);
+      expect(result.exitCode).toBe(exitCode);
+      expect(result.stderr).toMatch(warning);
+      expect(result.stderr).not.toContain("claimUrl");
+      expect(result.stdout).not.toContain("Warning");
+    }
+    const count = databases.size;
+    hasConnectionString = true;
+    expect(JSON.parse((await start(["--json"])).stdout).reused).toBe(true);
+    expect(databases.size).toBe(count);
+  });
+
   it.each<[string, () => void]>([
     ["a missing connection string", () => (hasConnectionString = false)],
     ["a lost answer", () => (steps = ["drop", "drop", "drop"])],

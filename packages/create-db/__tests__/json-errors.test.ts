@@ -157,6 +157,54 @@ async function closedPortUrl() {
   return `http://127.0.0.1:${port}`;
 }
 
+describe("create errors without --json", () => {
+  const plainFailure = async (args: string[], nodeArgs?: string[]) => {
+    const result = await runCli(["--region", "us-east-1", ...args], serviceUrl, nodeArgs);
+    expect(result.exitCode).toBe(1);
+    return result;
+  };
+
+  it.each([[[]], [["--quiet"]]])("have the hint and the retry time of --json (%j)", async (args) => {
+    createMode = "rate_limited";
+    expect(await plainFailure(args)).toMatchObject({
+      stdout: "",
+      stderr:
+        "Rate limit exceeded\nWait and retry. Reuse a database you already created if you can.\nRetry after 30 s.",
+    });
+    for (const mode of ["server_error", "client_error"] as const) {
+      createMode = mode;
+      const { output } = await jsonFailure(["--json", "--region", "us-east-1"]);
+      expect((await plainFailure(args)).stderr).toBe(`${output.message}\n${output.hint}`);
+    }
+  });
+
+  it("have them in a terminal too", async () => {
+    createMode = "rate_limited";
+    const shim = path.join(workDir, "terminal.cjs");
+    fs.writeFileSync(shim, "process.stdin.isTTY = process.stdout.isTTY = true;");
+    const result = await plainFailure([], ["--require", shim]);
+    expect(result.stdout).toContain("Rate limit exceeded");
+    expect(result.stderr).toContain("Wait and retry.");
+    expect(result.stderr).toContain("Retry after 30 s.");
+  });
+});
+
+describe("a flag without its value", () => {
+  it.each([[["--env"]], [["status", "--env"]]])("is named, with and without --json (%j)", async (args) => {
+    const text = "--env needs a value, for example --env .env";
+    expect((await jsonFailure([...args, "--json"])).output.message).toBe(text);
+    const plain = await runCli(args);
+    expect(plain.exitCode).toBe(1);
+    expect(plain.stderr.split("\n")[0]).toBe(`error: ${text}`);
+  });
+
+  it("joined short flags have a hint", async () => {
+    const hint = "Write short flags separately: -c -j";
+    expect((await jsonFailure(["-cj"])).output.hint).toBe(hint);
+    expect((await runCli(["-cq"])).stderr.split("\n")[1]).toBe("Write short flags separately: -c -q");
+  });
+});
+
 describe("create --json errors", () => {
   it("rejects a malformed claim URL before requesting a database", async () => {
     createMode = "no_connection_string";

@@ -1,5 +1,5 @@
 import pc from "picocolors";
-import { CliError, serviceUnreachableError } from "../cli/errors.js";
+import { CliError, proxyHint, serviceUnreachableError } from "../cli/errors.js";
 import { exitWhenFlushed } from "../cli/output.js";
 import {
   disableTelemetry,
@@ -126,6 +126,8 @@ export async function ensureOnline(options: { json?: boolean } = {}): Promise<Se
         `Check your internet connection or visit ${pc.green("https://www.prisma-status.com/")}\n`
       )
     );
+    const hint = proxyHint();
+    if (hint) console.error(pc.dim(`${hint}\n`));
     return exitWhenFlushed(1);
   }
 }

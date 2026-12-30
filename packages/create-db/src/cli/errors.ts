@@ -72,7 +72,7 @@ export const HINTS = {
   invalid_project_id:
     "Use the projectId that create-db printed, such as proj_abc123.",
   no_claim_url:
-    "Pass the project id: create-db status <projectId>. Or create a database and save its claim link: npx create-db@latest --env .env",
+    "Pass the project id: create-db status <projectId>. Or name the env file that has CLAIM_URL: create-db status --env .env.local. Only if you have no database yet, create one: npx create-db@latest --env .env",
   invalid_flag: "Run create-db --help to see the flags.",
   invalid_claim_flag: "Run create-db claim --help to see the flags.",
   invalid_region: `Use one of: ${REGION_IDS.join(", ")}. Or leave out --region to use the nearest one.`,
@@ -168,11 +168,28 @@ export class CliError extends Error {
   }
 }
 
+/**
+ * Node.js uses the proxy of the environment only when told to, so the command
+ * can fail where npx and curl work. The versions are the ones the Node.js
+ * documentation names for NODE_USE_ENV_PROXY.
+ */
+export function proxyHint(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const hasProxy = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy;
+  return hasProxy && env.NODE_USE_ENV_PROXY !== "1"
+    ? "A proxy is set in the environment: with Node.js 22.21+ or 24+, run the command with NODE_USE_ENV_PROXY=1."
+    : undefined;
+}
+
+/** What to do when a service can't be reached. */
+export function serviceUnreachableHint(): string {
+  return [HINTS.service_unreachable, proxyHint()].filter(Boolean).join(" ");
+}
+
 export function serviceUnreachableError(): CliError {
   return new CliError(
     "service_unreachable",
     "Cannot reach the Prisma Postgres API server.",
-    { retryable: true, hint: HINTS.service_unreachable }
+    { retryable: true, hint: serviceUnreachableHint() }
   );
 }
 
@@ -213,7 +230,7 @@ export function interactiveNeedsTtyError(json = true): CliError {
 export function envPathError(envPath: string, problem: string): CliError {
   return new CliError(
     "invalid_flag",
-    `Cannot write to ${envPath} (--env): ${problem}. No database was created.`,
+    `Cannot write to ${envPath.trim() ? envPath : '""'} (--env): ${problem}. No database was created.`,
     {
       hint: "Use a path in a folder that exists and that you can write to, for example --env .env.",
     }
@@ -254,6 +271,21 @@ export function noConnectionStringError(key?: CreateKey): CliError {
           : HINTS.no_connection_string,
     }
   );
+}
+
+/**
+ * Said on stderr when the output without `--json` has no connection string.
+ * @param key - The key of the create request, if it had one
+ * @param isFailure - Whether the command exits with 1. Only then is a saved key
+ *   kept, and running the command again gives the same database.
+ */
+export function missingConnectionStringText(
+  key: CreateKey | undefined,
+  isFailure: boolean
+): string {
+  const nextKey = isFailure || key?.source === "explicit" ? key : undefined;
+  const { message, hint } = noConnectionStringError(nextKey);
+  return `${message} ${hint?.replace("claimUrl", "the claim URL")}`;
 }
 
 /**
@@ -412,6 +444,18 @@ export function databaseErrorToJson(err: DatabaseError, key?: CreateKey): CliJso
 }
 
 /**
+ * What to do after a failed create, for the output without `--json`: the
+ * hint, and when to retry if the service said so.
+ * @param key - The key of the request, if it had one
+ */
+export function databaseErrorAdvice(error: DatabaseError, key?: CreateKey): string {
+  const { hint, retryAfterSeconds } = databaseErrorToJson(error, key);
+  return [hint, retryAfterSeconds && `Retry after ${retryAfterSeconds} s.`]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
  * Remove what can be an idempotency key from a message of the CLI parser: any
  * UUID, and the value of an unknown option, such as a misspelled one.
  */
@@ -419,6 +463,39 @@ export function withoutKeys(message: string): string {
   return message
     .replace(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/gi, "<hidden>")
     .replace(/(unknown option '-[^'=]*)=.*/, "$1'");
+}
+
+const EXAMPLE_VALUES: Record<string, string> = {
+  "--env": ".env",
+  "--region": "us-east-1",
+  "--user-agent": "my-agent/1.0",
+};
+
+/** The parser reads a flag without its value as `true` and complains about the type. */
+function withMissingValue(message: string): string {
+  return message.replace(
+    /^(error: )?option '(?:-\w, )?(--env|--region|--user-agent) [^']*' argument 'true' is invalid\.[^\n]*/,
+    (_, prefix = "", flag: string) =>
+      `${prefix}${flag} needs a value, for example ${flag} ${EXAMPLE_VALUES[flag]}`
+  );
+}
+
+/** The parser reads `-cj` as `-c` with the value `j`. */
+function joinedFlagsHint(message: string): string | undefined {
+  const [, first, rest] =
+    /^(?:error: )?option '(-\w), --[\w-]+' argument '([rijetcqou]+)' is invalid\. Invalid input: expected boolean, received string/.exec(
+      message
+    ) ?? [];
+  return first && rest
+    ? `Write short flags separately: ${[first, ...[...rest].map((flag) => `-${flag}`)].join(" ")}`
+    : undefined;
+}
+
+/** An argument error of the CLI parser as printed without `--json`. The usage text can follow it. */
+export function plainArgumentError(message: string): string {
+  const hint = joinedFlagsHint(message);
+  const [first, ...rest] = withMissingValue(message).split("\n");
+  return [first, ...(hint ? [hint] : []), ...rest].join("\n");
 }
 
 /**
@@ -439,16 +516,19 @@ export function argumentErrorToJson(message: string, command?: string): CliJsonE
     success: false,
     error: code,
     // The TTL message ends with a list of examples for people; the hint has one.
-    message: message.split(/\n\s*\n/)[0]!.trim(),
+    message: withMissingValue(message).split(/\n\s*\n/)[0]!.trim(),
     retryable: false,
     hint:
-      code === "invalid_flag" && command === "claim" ? HINTS.invalid_claim_flag : HINTS[code],
+      joinedFlagsHint(message) ??
+      (code === "invalid_flag" && command === "claim" ? HINTS.invalid_claim_flag : HINTS[code]),
   };
 }
 
 /** Whether an error means the service could not be reached at all. */
 export function isNetworkError(cause: unknown): boolean {
   if (!(cause instanceof Error)) return false;
+  // The time limit of a request: see regions.ts.
+  if (cause.name === "TimeoutError") return true;
   // fetch() rejects with a TypeError ("fetch failed") whose cause carries the
   // system error code.
   const code = (cause as { cause?: { code?: string } }).cause?.code;

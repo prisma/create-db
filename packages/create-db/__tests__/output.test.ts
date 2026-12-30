@@ -910,6 +910,21 @@ describe("formatJsonResult", () => {
     expect(json.finalStep).toBe(formatFinalStep(sampleResult));
   });
 
+  it("does not call a database ready that did not answer", () => {
+    const json = formatJsonResult({ ...sampleResult, ready: false });
+    const confirmed = formatJsonResult({ ...sampleResult, ready: true });
+    expect(json.userMessage).toBe(confirmed.userMessage.replace("is ready", "was created"));
+    expect(json.userMessage).not.toContain("is ready");
+    expect(json.nextStep).toBe(
+      confirmed.nextStep.replace(
+        "Ask the user",
+        "The connection has not been confirmed yet: read warnings, and do not create another database. Ask the user"
+      )
+    );
+    expect(json.readFirst).toBe(confirmed.readFirst);
+    expect(json.finalStep).toBe(confirmed.finalStep);
+  });
+
   it("keeps the same keys and nextStep as before without a pooled connection string", () => {
     const json = formatJsonResult(sampleResult);
     expect(Object.keys(json)).toEqual([

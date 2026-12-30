@@ -405,6 +405,8 @@ describe("create when the database does not answer in time", () => {
       deletionDate: DELETION_DATE,
       warnings: [{ code: "database_not_ready", message: NOT_READY.replace("Warning: ", "") }],
     });
+    expect(output.userMessage).toMatch(/^Your Prisma Postgres database was created: free/);
+    expect(output.nextStep).toContain("The connection has not been confirmed yet: read warnings");
     expect(result.stderr).toBe(NOT_READY);
     expect(direct.queries).toBe(0);
     expect(waitEvent()?.properties).toMatchObject({
