@@ -655,6 +655,11 @@ describe("create-db claim --email", () => {
     }
   );
 
+  it("takes a blank --env as not given", async () => {
+    const { stdout } = await runCli(["claim", PROJECT_ID, "--email", EMAIL, "--json", "--env", " "]);
+    expect(JSON.parse(stdout).nextStep).toBe(nextStep());
+  });
+
   it("doesn't need the time when the code expires, which it only passes on", async () => {
     keepAnswer = { status: 202, body: { ...CODE_SENT, codeExpiresAt: undefined } };
     const { stdout } = await runCli(["claim", PROJECT_ID, "--email", EMAIL, "--json"]);
