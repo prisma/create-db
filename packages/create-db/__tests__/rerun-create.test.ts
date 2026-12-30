@@ -408,21 +408,19 @@ describe("after a kill during the create", () => {
     expect(JSON.parse((await start(["--json"])).stdout)).toMatchObject({ projectId: "proj_1" });
   });
 
-  it("a lasting refusal of the saved key has a hint that names a way out", async () => {
+  it("a refusal that is not about the key keeps its own hint, and the key", async () => {
     await killDuringCreate();
     const refusal = { status: 403, error: "forbidden" };
     steps = [refusal, refusal];
     const json = JSON.parse((await start(["--json"])).stdout);
     expect(json).toMatchObject({ error: "api_error", status: 403, retryable: false });
-    expect(json.hint).toContain("pass --idempotency-key with a new key");
+    expect(json.hint).toMatch(/^Running the same command again will fail the same way\. Check the message/);
     const plain = await start([]);
     expect(plain.exitCode).toBe(1);
     expect(plain.stderr).toContain(json.hint);
     expect(databases.size).toBe(1);
 
-    // The way out works, and the first database can still be had later.
-    const other = await start(["--json", "--idempotency-key", randomUUID()]);
-    expect(JSON.parse(other.stdout)).toMatchObject({ projectId: "proj_2" });
+    // Once the service answers again, the run gets the first database.
     expect(JSON.parse((await start(["--json"])).stdout)).toMatchObject({ projectId: "proj_1" });
   });
 });
