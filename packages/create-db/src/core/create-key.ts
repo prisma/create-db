@@ -190,23 +190,42 @@ function readFile(file: string): string | undefined {
   }
 }
 
-/** The record in a text, or undefined when it is broken or too old. */
+/** The record in a text, of any age, or undefined when it is broken. */
 function parseRecord(text: string): KeyRecord | undefined {
   try {
-    const record = RecordSchema.parse(JSON.parse(text));
-    const age = Date.now() - record.createdAt;
-    return age >= 0 && age <= MAX_AGE_MS ? record : undefined;
+    return RecordSchema.parse(JSON.parse(text));
   } catch {
     return undefined;
   }
 }
 
+/** The same, but undefined when it is too old for another run, or from the future. */
+function parseUsableRecord(text: string): KeyRecord | undefined {
+  const record = parseRecord(text);
+  const age = record ? Date.now() - record.createdAt : NaN;
+  return age >= 0 && age <= MAX_AGE_MS ? record : undefined;
+}
+
 /** The text of a record: JSON, filled up with spaces. */
 const recordText = (record: KeyRecord) => JSON.stringify(record).padEnd(RECORD_LENGTH);
 
-/** Fails when the file exists. */
+/**
+ * Fails when the file exists, and when the next run could not use it: some file
+ * systems show every file as open to others, or as one of another user.
+ */
 function writeNewFile(file: string, record: KeyRecord): void {
-  fs.writeFileSync(file, recordText(record), { flag: "wx", mode: 0o600 });
+  const text = recordText(record);
+  fs.writeFileSync(file, text, { flag: "wx", mode: 0o600 });
+  let found: string | undefined;
+  try {
+    found = readFile(file);
+  } catch {
+    // It looks like a file of another user.
+  }
+  if (found === text) return;
+  // The record of another run that started at the same moment stays.
+  if (!found || !parseRecord(found)) fs.rmSync(file, { force: true });
+  throw new Error("Can't be read back");
 }
 
 /**
@@ -312,6 +331,7 @@ function keyOfRecord(file: string, record: KeyRecord, source: "new" | "saved"): 
   const change = (action: (current: KeyRecord) => void): boolean => {
     try {
       const text = readFile(file);
+      // Of any age: the clock can have been set since the run started.
       const current = text ? parseRecord(text) : undefined;
       if (current?.key === record.key) action(current);
       return true;
@@ -349,7 +369,7 @@ function takeRecord(file: string, text: string, request: CreateKeyRequest): Crea
     fs.renameSync(taken, file);
     return undefined;
   }
-  const found = parseRecord(text);
+  const found = parseUsableRecord(text);
   if (found === undefined || !isSameRequest(found, request)) {
     fs.rmSync(taken);
     const record = newRecord(request);
@@ -397,7 +417,7 @@ export function openCreateKey(
       writeNewFile(file, record);
       return keyOfRecord(file, record, "new");
     }
-    const found = parseRecord(text);
+    const found = parseUsableRecord(text);
     if (found && isRunning(found.run)) return notKept();
     return takeRecord(file, text, request) ?? notKept();
   } catch {

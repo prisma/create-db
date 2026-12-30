@@ -1,6 +1,7 @@
 import type { CreateKey } from "../core/create-key.js";
 import type { WaitResult } from "../core/readiness.js";
 import { RegionSchema, type DatabaseError } from "../types.js";
+import { ENV_IS_A_FILE, isUrl } from "../utils/env-utils.js";
 import { TTL_ALLOWED_VALUES_TEXT } from "../utils/ttl.js";
 
 /**
@@ -232,9 +233,12 @@ export function interactiveNeedsTtyError(json = true): CliError {
 
 /** `--env` names a path that can't be written; found before the create request. */
 export function envPathError(envPath: string, problem: string): CliError {
+  const message = isUrl(envPath)
+    ? ENV_IS_A_FILE
+    : `Cannot write to ${envPath.trim() ? envPath : '""'} (--env): ${problem}.`;
   return new CliError(
     "invalid_flag",
-    `Cannot write to ${envPath.trim() ? envPath : '""'} (--env): ${problem}. No database was created.`,
+    `${message} No database was created.`,
     { hint: "Use the path of a file that you can write to, in a folder that exists." }
   );
 }

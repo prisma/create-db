@@ -163,6 +163,20 @@ describe("a saved key", () => {
     expect(fs.statSync(recordFile()).mode & 0o777).toBe(0o600);
   });
 
+  it.each([
+    ["set back", -5000],
+    ["set to more than an hour later", HOUR_MS + 5000],
+  ])("is still found by its own run when the clock is %s", (_, change) => {
+    const key = open();
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + change);
+    expect(key.markCreatedEventSent()).toBe(true);
+    key.markEnded();
+    expect(readRecord()).toMatchObject({ createdEventSent: true, run: { hasEnded: true } });
+    key.forget();
+    expect(fs.readdirSync(folder)).toEqual([]);
+  });
+
   it("does not change the record of a later run", () => {
     const first = open();
     const second = open({ ttlMs: HOUR_MS });
@@ -219,6 +233,17 @@ describe("a saved key", () => {
     expect(second.value).not.toBe(first.value);
     expect(readRecord().key).toBe(first.value);
     expect(fs.readdirSync(folder)).toHaveLength(1);
+  });
+
+  it("stays when another run that started at the same moment can't keep its own", () => {
+    const other = "5b0c4a3e-93f1-4d6e-8a57-2f6f0c1f7a11";
+    const write = fs.writeFileSync;
+    vi.spyOn(fs, "writeFileSync").mockImplementationOnce((file, data) => {
+      // The other run replaces the record before this run reads it back.
+      write(file, JSON.stringify({ ...JSON.parse(String(data)), key: other }), { mode: 0o600 });
+    });
+    expect(open()).toMatchObject({ source: "new", isKept: false });
+    expect(readRecord().key).toBe(other);
   });
 
   it("is deleted after an hour, also when its folder is never used again", () => {
@@ -372,6 +397,25 @@ describe("a cache folder that can't be used", () => {
     }) as typeof fs.lstatSync);
     expectNotKept();
     expect(fs.readFileSync(file, "utf8")).toBe(before);
+  });
+
+  // As on some mounted disks, whatever the mode and the owner of a file are.
+  it.runIf(isPosix).each<[string, (stat: fs.Stats) => void]>([
+    ["shows every file as open to others", (stat) => (stat.mode |= 0o077)],
+    ["shows every file as someone else's", (stat) => stat.uid++],
+  ])("%s", (_, change) => {
+    const lstat = fs.lstatSync;
+    vi.spyOn(fs, "lstatSync").mockImplementation(((target: string) => {
+      const stat = lstat(target);
+      if (stat.isFile()) change(stat);
+      return stat;
+    }) as typeof fs.lstatSync);
+    expectNotKept();
+    expect(fs.readdirSync(folder)).toEqual([]);
+    vi.spyOn(fs, "rmSync").mockImplementation(() => {
+      throw new Error("read-only");
+    });
+    expectNotKept();
   });
 
   it.runIf(isPosix)("belongs to someone else", () => {

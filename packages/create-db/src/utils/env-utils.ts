@@ -58,6 +58,17 @@ export function readEnvFile(
 }
 
 /**
+ * Whether a value given as a file name or an id is a URL. It can be a connection
+ * string, which has a password, so no message repeats it. `C://app/.env` is a file.
+ */
+export function isUrl(value: string): boolean {
+  return /\w\w:\/\//.test(value);
+}
+
+/** Said instead of a message that names the file, when {@link isUrl} is true for it. */
+export const ENV_IS_A_FILE = "--env takes the name of a file, not a URL.";
+
+/**
  * `--env` with this file and a space before it, for a command that someone is
  * told to run. Empty without a file. A name with other than plain characters is
  * quoted, so a shell takes it as it is, and one that starts with a dash gets

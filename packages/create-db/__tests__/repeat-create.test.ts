@@ -28,12 +28,14 @@ type Step =
   | "cut-chunks-and-close"
   /** The connection drops, and the next one is refused. */
   | "drop-and-stop"
+  /** Something answers, but not with valid HTTP. */
+  | "not-http"
   | { status: number; error: string; retryAfter?: number; isCut?: boolean };
 
 let server: http.Server;
 let serviceUrl: string;
 let workDir: string;
-/** The body of `GET /health`. */
+/** The body of `GET /health`. A string is sent as it is. */
 let health: unknown;
 let steps: Step[];
 let requests: { key?: string; body: string; at: number }[];
@@ -49,7 +51,9 @@ beforeAll(async () => {
         res.writeHead(status, { "Content-Type": "application/json", ...headers });
         res.end(JSON.stringify(data));
       };
-      if (req.url === "/health") return json(200, health);
+      if (req.url === "/health") {
+        return typeof health === "string" ? void res.end(health) : json(200, health);
+      }
       if (req.url === "/regions") return json(200, [{ id: "us-east-1", status: "available" }]);
       if (req.url === "/analytics") {
         events.push(JSON.parse(body));
@@ -75,6 +79,7 @@ beforeAll(async () => {
       const reused = databases.has(owner);
       if (!reused) databases.set(owner, `proj_${databases.size + 1}`);
       if (step === "drop") return void req.socket.destroy();
+      if (step === "not-http") return void req.socket.end("garbage\r\n\r\n");
       if (step === "drop-and-stop") {
         server.close();
         server.closeAllConnections();
@@ -172,6 +177,7 @@ describe("a service that knows Idempotency-Key", () => {
     ["the answer breaks off before the connection closes", ["cut-and-close"]],
     ["the answer has no length and breaks off", ["cut-chunks-and-close"]],
     ["the connection drops twice", ["drop", "drop"]],
+    ["the answer is not valid HTTP", ["not-http"]],
     ["a gateway gives up", [{ status: 504, error: "timeout" }]],
     ["the service has an error", [{ status: 500, error: "other", retryAfter: 1 }]],
     ["the result is not known yet", ["drop", { status: 409, error: "create_in_progress", retryAfter: 1 }]],
@@ -378,9 +384,12 @@ describe("a service that does not say it knows Idempotency-Key", () => {
     ["an empty body", {}],
     ["another type", { idempotencyKeys: "true" }],
     ["null", null],
-  ])("gets one request without a key, also when the answer is lost (%s)", async (_, body) => {
+    ["no JSON", "OK"],
+    ["nothing", ""],
+    ["today's answer", { status: "ok" }, "not-http"],
+  ] as [string, unknown, Step?][])("gets one request without a key, also when the answer is lost (%s)", async (_, body, step = "drop") => {
     health = body;
-    steps = ["drop"];
+    steps = [step];
     const result = await runCli("--json");
 
     expect(result.exitCode).toBe(1);

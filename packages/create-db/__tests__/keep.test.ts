@@ -754,15 +754,17 @@ describe("create-db claim --email", () => {
     expect(JSON.parse(calls[0]!.body).telemetry).toBe(false);
   });
 
-  it.each(["<email>", "<anna@mail.example.dev>", "you@example.com", "ANNA@EXAMPLE.ORG", " a@example.net "])(
-    "sends nothing for a placeholder: %j",
+  it.each(["<email>", "<anna@mail.example.dev>", "you@example.com", "ANNA@EXAMPLE.ORG", " a@example.net ", DIRECT])(
+    "sends nothing for a placeholder or a connection string: %j",
     async (email) => {
       const result = await runCli(["claim", PROJECT_ID, "--email", email, "--json"]);
       expect(JSON.parse(result.stdout)).toEqual(contract.keepError("invalid_email"));
       expect(result.exitCode).toBe(1);
       expect(serviceCalls()).toEqual([]);
       expect(claimEvent()).toMatchObject({ result: "invalid_email", "has-email-flag": true });
-      expect(JSON.stringify(events())).not.toContain(email.trim());
+      for (const text of [JSON.stringify(events()), result.stdout, result.stderr]) {
+        expect(text).not.toContain(email.trim());
+      }
     }
   );
 
@@ -1105,7 +1107,7 @@ describe("flags that don't go together", () => {
   const BOTH = "Use --email first, and then --code with the code from the email, not both at once.";
   const OPEN = "--open does not work with --email or --code.";
   const ENV = "--env only works with --email or --code.";
-  const FILE = "--env takes the name of a file, not a connection string.";
+  const FILE = "--env takes the name of a file, not a URL.";
 
   it.each([
     [["--email", EMAIL, "--code", CODE], BOTH],
@@ -1118,7 +1120,10 @@ describe("flags that don't go together", () => {
     [["--email", EMAIL, "--env", "mysql://user:secret@example.test/db"], FILE],
   ])("%j", async (args, message) => {
     writeEnv(`DATABASE_URL="${DIRECT}"\n`);
-    const hint = "Run create-db claim --help to see the flags.";
+    const hint =
+      message === ENV
+        ? "To get the claim link, leave out --env."
+        : "Run create-db claim --help to see the flags.";
     const json = await runCli(["claim", PROJECT_ID, ...args, "--json"]);
     expect(JSON.parse(json.stdout)).toEqual({
       success: false,
@@ -1299,9 +1304,10 @@ describe("status and claim of a database that lives longer than its claim link",
     statusAnswer = kept({ claimLinkEndsAt: LINK_ENDED, claimLinkEnded: true });
     const plain = await runCli(args.filter(Boolean));
     expect(plain.stdout.split("\n").slice(-2)).toEqual([DELETED, ENDED]);
-    expect(plain.stdout).not.toContain("Claim it for free");
+    expect(plain.stdout).not.toContain("http");
     const json = JSON.parse((await runCli([...args.filter(Boolean), "--json"])).stdout);
     expect(json).toMatchObject({
+      claimUrl: expect.stringContaining(`/claim?projectID=${PROJECT_ID}`),
       claimLinkEndsAt: LINK_ENDED,
       claimLinkEnded: true,
       nextStep: ENDED,

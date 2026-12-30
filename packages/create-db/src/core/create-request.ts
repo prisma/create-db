@@ -46,8 +46,10 @@ export class UnknownResultError extends Error {
 export function isLostAnswer(cause: unknown): boolean {
   if (!(cause instanceof Error)) return false;
   if (cause.name === "TimeoutError" || cause instanceof UnknownResultError) return true;
-  const code = (cause as { cause?: { code?: unknown } }).cause?.code;
-  return typeof code === "string" && LOST_ANSWER_CODES.has(code);
+  const inner = (cause as { cause?: { name?: unknown; code?: unknown } }).cause;
+  // Something answered, but not with valid HTTP. Newer versions of Node.js give it no code.
+  if (inner?.name === "HTTPParserError") return true;
+  return typeof inner?.code === "string" && LOST_ANSWER_CODES.has(inner.code);
 }
 
 /**

@@ -171,13 +171,15 @@ const waitHelp =
   "  then exits with 130 or 143.";
 const rerunHelp =
   "Running the command again:\n" +
-  "  After a run that failed or was stopped, the next one in the same folder gives\n" +
-  "  the same database, within an hour of the first run, with \"reused\": true in\n" +
-  "  --json. After a run that succeeded, it creates another one.\n" +
-  "  If files outside the project are lost between runs, set the environment variable\n" +
-  "  CREATE_DB_IDEMPOTENCY_KEY to the output of uuidgen, and to the same value for\n" +
-  "  the next run, with the same --region and --ttl. Keep it private: whoever has it\n" +
-  "  can connect to the database.";
+  "  After a run that succeeded, the command creates another database. After one\n" +
+  "  that failed or was stopped, it can give you the same one, with \"reused\": true\n" +
+  "  in --json: in the same folder, within an hour of the first run, without\n" +
+  "  another --region or --ttl, and if the create service supports it.\n" +
+  "  For this, it saves a key in your cache folder. If that folder can't be\n" +
+  "  written, or is lost between runs, set your own key in the environment variable\n" +
+  "  CREATE_DB_IDEMPOTENCY_KEY: the output of uuidgen, and the same key, --region\n" +
+  "  and --ttl for every run. You can then get the same database after a success\n" +
+  "  too. Keep the key private: whoever has it can connect to the database.";
 const agentHelp =
   "For agents: use --json. Give the user claimUrl and the exact deletionDate.\n" +
   "Create one database per task. Pass --user-agent <agent>/<version> when you create\n" +

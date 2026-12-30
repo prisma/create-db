@@ -389,7 +389,8 @@ export async function createDatabaseCore(
   // that the run did not get to it. An explicit key has no record to say so.
   const isEventDue = !isFromEarlierRun || (isSavedKey && !key.createdEventSent);
   // Marked before the event leaves, so it is sent at most once: a run killed in
-  // between loses it. When it can't be marked, the next run sends it.
+  // between loses it. When it can't be marked, the next run that finds the key
+  // sends it. After a run that succeeds there is none, and the event is lost.
   if (isEventDue && isTelemetryEnabled() && (key?.markCreatedEventSent() ?? true)) {
     // `project-id` matches the claim events (`create_db:claim_viewed`,
     // `create_db:claim_successful`), so a database can be joined to its claim.

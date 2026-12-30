@@ -68,8 +68,7 @@ export type ClaimFlagsInput = z.infer<typeof ClaimFlags>;
 /**
  * `create-db claim <projectId>`: prints (or opens) the claim URL of a
  * database, with its state when the check works and its deletion time when
- * the claim service knows it. The link is given in every
- * state, as the claim page handles each: for `claimed_or_deleted` it offers
+ * the claim service knows it. For `claimed_or_deleted` the claim page offers
  * sign-in, which opens a database that is the visitor's and offers a new one
  * for a deleted one. An invalid id or worker URL exits 1 without
  * making a request or opening a browser.
@@ -111,7 +110,7 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
     }
   }
 
-  // One event per run that gives the claim link. For a database whose agent asks
+  // One event per run with a valid project id. For a database whose agent asks
   // whether to keep it, a run is the best sign of a yes. `project-id` matches
   // the create and claim events. Never add the claim URL here.
   void sendAnalyticsEvent(
@@ -160,7 +159,7 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   if (opened) {
     printSuccess("Opened the claim page in your browser.");
   }
-  console.log(`Claim URL: ${claimUrl}`);
+  if (!status?.claimLinkEnded) console.log(`Claim URL: ${claimUrl}`);
   if (deletionDate) {
     console.log(formatDeletionLine(deletionDate, status?.remainingMs, maxLifetime(status)));
   }

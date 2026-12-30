@@ -2,7 +2,7 @@ import fs from "fs";
 
 import { HINTS, serviceUnreachableHint, type CliJsonError } from "../cli/errors.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
-import { readEnvFile } from "../utils/env-utils.js";
+import { ENV_IS_A_FILE, isUrl, readEnvFile } from "../utils/env-utils.js";
 import { isProjectId } from "../utils/project-id.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
 import { buildClaimUrl, isClaimWorkerUrl } from "./claim-url.js";
@@ -112,6 +112,7 @@ export function readSavedDatabase(envPath: string): SavedDatabase | SavedDatabas
 
   const file = readEnvFile(envPath);
   if (!file) {
+    if (isUrl(envPath)) return fail(ENV_IS_A_FILE);
     // A folder, or a file this user may not read, is there but is no env file.
     return fail(
       fs.existsSync(envPath)
@@ -166,7 +167,9 @@ export function claimLinkProblem(
     return {
       success: false,
       error: "invalid_project_id",
-      message: `"${projectId}" is not a project id.`,
+      message: isUrl(projectId)
+        ? "That is a URL, not a project id."
+        : `"${projectId}" is not a project id.`,
       retryable: false,
       hint: HINTS.invalid_project_id,
     };

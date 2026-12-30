@@ -24,7 +24,7 @@ import { claimLinkProblem, projectClaimUrl } from "../../core/status.js";
 import { agentName, isPlainOutput } from "../../utils/agent-env.js";
 import { agentQuestionVariant } from "../../utils/agent-question-variant.js";
 import { formatDateInWords } from "../../utils/deletion-time.js";
-import { DEFAULT_ENV_FILES, envFlag } from "../../utils/env-utils.js";
+import { DEFAULT_ENV_FILES, ENV_IS_A_FILE, envFlag, isUrl } from "../../utils/env-utils.js";
 import { CliError, HINTS } from "../errors.js";
 import { exitWhenFlushed, printError, printJson } from "../output.js";
 import type { ClaimFlagsInput } from "./claim.js";
@@ -76,25 +76,25 @@ function keptTexts({ workspaceId, projectId, databaseId }: Kept): Texts {
 
 function checkFlags({ email, code, env, open }: ClaimFlagsInput) {
   let problem: string | undefined;
+  let hint: string = HINTS.invalid_claim_flag;
   if (email !== undefined && code !== undefined) {
     problem = "Use --email first, and then --code with the code from the email, not both at once.";
   } else if (email === undefined && code === undefined) {
     problem = "--env only works with --email or --code.";
+    hint = "To get the claim link, leave out --env.";
   } else if (open) {
     problem = "--open does not work with --email or --code.";
-  } else if (env && /\w{2,}:\/\//.test(env)) {
-    // Without the value: it has the password. `C://app/.env` is a file.
-    problem = "--env takes the name of a file, not a connection string.";
+  } else if (env && isUrl(env)) {
+    problem = ENV_IS_A_FILE;
   }
-  if (problem) {
-    throw new CliError("invalid_flag", problem, {
-      hint: HINTS.invalid_claim_flag,
-    });
-  }
+  if (problem) throw new CliError("invalid_flag", problem, { hint });
 }
 
-/** Blank, the placeholder of the command that an agent was given, or an address it made up. */
-const isPlaceholder = (email: string) => /^$|[<>]|@example\.(com|org|net)$/i.test(email);
+/**
+ * Blank, the placeholder of the command that an agent was given, an address it
+ * made up, or a connection string, which has an @ too and must not be sent.
+ */
+const isNoAddress = (email: string) => /^$|[<>:]|@example\.(com|org|net)$/i.test(email);
 
 /**
  * `create-db claim <projectId>` with `--email` or `--code`, for a user who said
@@ -113,7 +113,7 @@ export async function handleKeep(input: ClaimFlagsInput): Promise<void> {
   const files = input.env ? [input.env] : DEFAULT_ENV_FILES;
 
   const run = async (): Promise<CodeSent | Kept | KeepError> => {
-    if (email !== undefined && isPlaceholder(email)) return keepError("invalid_email");
+    if (email !== undefined && isNoAddress(email)) return keepError("invalid_email");
     if (email === undefined && !/^\d{6}$/.test(code)) return keepError("invalid_code");
     const { proofs, unread } = findProofs(projectId, files);
     // .env and .env.local may be missing, but not a file that was named.

@@ -107,7 +107,7 @@ export const CreateFlags = z.object({
     .string()
     .optional()
     .describe(
-      "Random version 4 UUID, a password for the database: the same key gives the same database"
+      "Random version 4 UUID, a password for the database, to get the same database again"
     ),
 });
 

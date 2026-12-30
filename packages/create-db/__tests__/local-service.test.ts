@@ -55,8 +55,8 @@ let serviceDeletionDate: unknown;
 let regionsStatus = 200;
 /** A path the stand-in never answers, or only with the headers. */
 let silentPath: "/regions" | "/health" | "/health body" | undefined;
-/** A path the stand-in answers by closing the connection without a response. */
-let droppedPath: "/regions" | "/create" | undefined;
+/** A path the stand-in answers by closing the connection without a response, or halfway. */
+let droppedPath: "/regions" | "/create" | "/health body" | undefined;
 /** How long the create service takes to answer. */
 let createDelayMs = 0;
 // What the create service sends as the pooled endpoint's connection string;
@@ -79,6 +79,10 @@ beforeAll(async () => {
       if (silentPath === "/health body" && req.url === "/health") {
         res.writeHead(200, { "Content-Type": "application/json" });
         return void res.write("{");
+      }
+      if (droppedPath === "/health body" && req.url === "/health") {
+        res.writeHead(200, { "Content-Length": 100 });
+        return void res.write("{", () => req.socket.destroy());
       }
       if (req.url === "/health") return json(healthStatus, {});
       if (req.url === "/regions") {
@@ -444,6 +448,23 @@ describe("service errors", () => {
     });
   });
 
+  // Not as a service without support for keys: that hint would say to leave the key out.
+  it.each([[[]], [["--idempotency-key", "0b8e2f0c-51d4-4c1e-9d0b-6f1f3a5c7e21"]]])(
+    "ends as unreachable when the health answer breaks off (%j)",
+    async (key) => {
+      droppedPath = "/health body";
+      const plain = await runCli([...key, ...REGION]);
+      expect(plain.exitCode).toBe(1);
+      expect(plain.stderr).toBe(UNREACHABLE);
+      const json = await runCli([...key, ...REGION, "--json"]);
+      expect(JSON.parse(json.stdout)).toMatchObject({
+        error: "service_unreachable",
+        retryable: true,
+      });
+      expect(createRequests).toBe(0);
+    }
+  );
+
   it.each([false, true])("names the proxy setting of Node.js (terminal: %s)", async (terminal) => {
     const env = {
       ...(terminal ? terminalEnv() : {}),
@@ -757,6 +778,29 @@ describe("claim link handoff", () => {
     expect(result.stdout).toBe(CONNECTION_STRING);
     expect(result.stderr).toContain(CLAIM_ORIGIN);
     expect(result.stderr).toContain("Failed to write environment variables");
+  });
+
+  describe("a connection string given by mistake is not repeated", () => {
+    const FILE = "--env takes the name of a file, not a URL.";
+    const ID = "That is a URL, not a project id.";
+
+    it.each([
+      ["create --env", ["--env", CONNECTION_STRING], "invalid_flag", `${FILE} No database was created.`],
+      ["status --env", ["status", "--env", CONNECTION_STRING], "no_claim_url", FILE],
+      ["status", ["status", CONNECTION_STRING], "invalid_project_id", ID],
+      ["claim", ["claim", CONNECTION_STRING], "invalid_project_id", ID],
+    ])("%s", async (_, args, error, message) => {
+      const plain = await runCli(args);
+      const json = await runCli([...args, "--json"]);
+      expect(plain.stderr).toContain(message);
+      expect(JSON.parse(json.stdout)).toMatchObject({ success: false, error, message });
+      for (const { exitCode, stdout, stderr } of [plain, json]) {
+        expect(exitCode).toBe(1);
+        expect(stdout + stderr).not.toContain("not-a-real-secret");
+      }
+      expect(createRequests).toBe(0);
+      expect(JSON.stringify(analytics)).not.toContain("not-a-real-secret");
+    });
   });
 
   describe("--env with a path that can't be written creates nothing", () => {
