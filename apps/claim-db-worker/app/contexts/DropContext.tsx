@@ -2,6 +2,9 @@
 
 import React, { createContext, useContext, useState, ReactNode } from "react";
 
+/** Which button opened the claim page, as its `utm_medium`. */
+type ClaimMedium = "claim_button" | "connect_copy";
+
 interface DropContextType {
   projectId: string;
   setProjectId: (projectId: string) => void;
@@ -11,7 +14,7 @@ interface DropContextType {
   ) => void;
   isLoading: boolean;
   setIsLoading: (loading: boolean) => void;
-  handleClaimDatabase: () => void;
+  handleClaimDatabase: (medium?: ClaimMedium) => void;
 }
 
 const DropContext = createContext<DropContextType | undefined>(undefined);
@@ -21,8 +24,8 @@ export function DropProvider({ children }: { children: ReactNode }) {
   const [timeRemaining, setTimeRemaining] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  const handleClaimDatabase = () => {
-    const claimUrl = `${window.location.origin}/claim?projectID=${projectId}&utm_source=create-db-frontend&utm_medium=claim_button`;
+  const handleClaimDatabase = (medium: ClaimMedium = "claim_button") => {
+    const claimUrl = `${window.location.origin}/claim?projectID=${projectId}&utm_source=create-db-frontend&utm_medium=${medium}`;
     window.open(claimUrl, "_blank");
     setTimeRemaining(null);
   };

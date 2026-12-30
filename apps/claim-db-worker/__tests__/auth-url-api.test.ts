@@ -82,6 +82,7 @@ describe("claimCampaign", () => {
     [{ utm_source: "create-db", utm_medium: "cli", utm_content: "reminder-2" }, { utm_source: "create-db", utm_medium: "cli" }],
     [{ utm_source: "create-db", utm_medium: "cli", utm_content: ["reminder"] }, { utm_source: "create-db", utm_medium: "cli" }],
     [{ utm_source: "create-db-frontend", utm_medium: "claim_button" }, { utm_source: "create-db-frontend", utm_medium: "claim_button" }],
+    [{ utm_source: "create-db-frontend", utm_medium: "connect_copy" }, { utm_source: "create-db-frontend", utm_medium: "connect_copy" }],
     [{ utm_source: "claude-code/my-app", utm_medium: "cli" }, { utm_source: "create-db", utm_medium: "cli" }],
     [{ utm_source: "x", utm_medium: "email", utm_content: "free text" }, { utm_source: "create-db-frontend", utm_medium: "claim_button" }],
     [null, { utm_source: "create-db-frontend", utm_medium: "claim_button" }],

@@ -71,6 +71,7 @@ describe("classifyUtm", () => {
     expect(classifyUtm(new URLSearchParams("utm_source=chatgpt.com"))).toBe("chatgpt");
     expect(classifyUtm(new URLSearchParams("utm_source=Perplexity-app"))).toBe("perplexity");
     expect(classifyUtm(new URLSearchParams("utm_source=create-db-frontend&utm_medium=claim_button"))).toBeUndefined();
+    expect(classifyUtm(new URLSearchParams("utm_source=chatgpt.com&utm_medium=connect_copy"))).toBeUndefined();
     expect(classifyUtm(new URLSearchParams("utm_source=create-db&utm_medium=cli"))).toBeUndefined();
     expect(classifyUtm(new URLSearchParams("utm_source=create_db_web"))).toBeUndefined();
     expect(classifyUtm(new URLSearchParams("utm_source=freebuff"))).toBeUndefined();

@@ -27,7 +27,9 @@ const KNOWN_SOURCES = new Set([
   "create-db-frontend",
   "create_db_web",
 ]);
-const KNOWN_MEDIUMS = new Set(["cli", "claim_button"]);
+// `connect_copy` is the "Keep it for free" button on the connect page, shown
+// after the connection string was copied.
+const KNOWN_MEDIUMS = new Set(["cli", "claim_button", "connect_copy"]);
 const KNOWN_CONTENT = new Set(["default", "json", "env", "quiet", "reminder"]);
 
 /** The tags the claim button used before it passed the CLI's on. */
