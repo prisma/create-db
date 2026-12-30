@@ -11,7 +11,7 @@ const instructions = `Use create-db when a task needs temporary PostgreSQL and n
 - Connect the MCP server https://create-db.prisma.io/mcp (Streamable HTTP, no sign-in) and call create_temporary_prisma_postgres_database once per task.
 - Or send POST https://create-db.prisma.io/v1/databases with Content-Type: application/json.
 - Both return the JSON described above, without ready and pooledReady, and do not wait for the database. If the first connection fails, retry the connection for up to 30 seconds instead of creating another database.
-- After invalid_request, invalid_region or invalid_ttl, correct the request and send it again. After any other error, send it again only if retryable is true. The advice below on running the command again in the same folder does not apply here: once a request has created a database, another request creates a second one.
+- Running the command again in the same folder, as described below, works only with the command: a repeated request never returns an earlier database. After invalid_request, invalid_region, invalid_ttl or rate_limited, no database was created, so correct the request or wait, and send it again. After any other error, send it again at most once, and only if retryable is true: the first request may have created a database that nobody can reach.
 - The re-check above needs a terminal. Without one, skip it and give the user the claimUrl and deletionDate from the create response.
 
 ## Recovery
