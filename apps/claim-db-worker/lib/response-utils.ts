@@ -41,7 +41,7 @@ export function redirectToSuccess(
   projectID: string,
   workspaceId: string,
   databaseId: string,
-  options: { recovered?: boolean } = {}
+  options: { recovered?: boolean; workspaceName?: string } = {}
 ): Response {
   const params = new URLSearchParams({
     projectID: projectID,
@@ -59,13 +59,17 @@ export function redirectToSuccess(
   const response = NextResponse.redirect(successUrl);
   // Only confirm the callback's own result. A stale or edited URL still
   // offers Console access. This short-lived UI marker grants no access.
-  response.cookies.set("claim-result", params.toString(), {
+  const cookie = {
     httpOnly: true,
     secure: request.nextUrl.protocol === "https:",
     sameSite: "lax",
     path: "/success",
     maxAge: 300,
-  });
+  } as const;
+  response.cookies.set("claim-result", params.toString(), cookie);
+  // Not in the URL, where analytics would see it and anyone could write their
+  // own. Always set, so an earlier claim's name never shows on this one.
+  response.cookies.set("claim-workspace", options.workspaceName ?? "", cookie);
   response.headers.set("Cache-Control", "no-store");
   return response;
 }
