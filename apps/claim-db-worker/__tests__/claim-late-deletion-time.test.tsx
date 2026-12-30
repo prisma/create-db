@@ -1,5 +1,6 @@
 // A claim page that the server rendered without a deletion time asks
-// /api/status for it once, and shows it if there is one.
+// /api/status for it once, and shows it if there is one, or that the database
+// was claimed or deleted already.
 import React, { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -20,7 +21,7 @@ vi.mock("next/navigation", () => {
 const HOUR = 60 * 60 * 1000;
 const SERVER_TIME = Date.UTC(2026, 9, 30, 10, 48, 58);
 const DELETION_DATE = "2026-10-30T12:48:58Z";
-const FALLBACK = "*Deleted within 72 hours of creation unless you claim it.";
+const FALLBACK = "*Deleted 72 hours after creation or sooner unless you claim it.";
 const EXACT = "*Deleted on 2026-10-30 12:48 UTC (in 2 h) unless you claim it.";
 
 const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
@@ -264,10 +265,16 @@ describe("sends no request", () => {
       { ...known, renderedAt: SERVER_TIME + 3 * HOUR },
     ],
     [
-      "when the database may be claimed or deleted",
+      "when the server said that the database was claimed",
       "projectID=proj_a",
       "/claim",
-      { state: "claimed_or_deleted" },
+      { state: "claimed_or_deleted", outcome: "claimed" },
+    ],
+    [
+      "when the server said that the database was deleted",
+      "projectID=proj_a",
+      "/claim",
+      { state: "claimed_or_deleted", outcome: "deleted" },
     ],
     ["without a project id", "", "/claim", {}],
     ["with an empty project id", "projectID=", "/claim", {}],
@@ -303,17 +310,6 @@ describe("without a usable answer", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the page as it is when the database turns out to be claimed or deleted", async () => {
-    fetchMock.mockResolvedValue(answer({ state: "claimed_or_deleted" }));
-    render(<ClaimContent />);
-    const button = screen.getByRole("button", { name: "Claim database" });
-    await wait(10_000);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(notice()).toBe(FALLBACK);
-    expect(screen.getByRole("button", { name: "Claim database" })).toBe(button);
-    expect(screen.getByText("Claim your database")).toBeInTheDocument();
-  });
-
   it("gives up after three seconds", async () => {
     fetchMock.mockImplementation(pending);
     render(<ClaimContent />);
@@ -325,6 +321,101 @@ describe("without a usable answer", () => {
     await wait(60_000);
     expect(notice()).toBe(FALLBACK);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a database that turns out to be claimed or deleted", () => {
+  const CLAIMED = "This database is already claimed. Open the Console";
+  const DELETED = "This database was deleted. Sign in to create a new one.";
+  const UNKNOWN = "This database may already be claimed or expired. Sign in to check.";
+
+  it.each([
+    ["claimed", { outcome: "claimed" }, CLAIMED],
+    ["deleted", { outcome: "deleted" }, DELETED],
+    ["one of the two", {}, UNKNOWN],
+    ["something this page does not know", { outcome: "moved" }, UNKNOWN],
+    ["claimed, with a time by mistake", { outcome: "claimed", deletionDate: DELETION_DATE }, CLAIMED],
+  ])("says so in the notice, and keeps the button: %s", async (_, body, text) => {
+    // Needs no clock, so a missing Date header does not matter.
+    fetchMock.mockResolvedValue(
+      answer({ state: "claimed_or_deleted", ...body }, { date: null })
+    );
+    render(<ClaimContent />);
+    const button = screen.getByRole("button", { name: "Claim database" });
+    expect(notice()).toBe(FALLBACK);
+
+    await wait(10_000);
+    expect(notice()).toBe(`*${text}`);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Claim database" })).toBe(button);
+    expect(button).toBeEnabled();
+    expect(document.querySelector("time")).toBeNull();
+  });
+
+  it.each([
+    ["claimed", { outcome: "claimed" }, CLAIMED],
+    ["deleted", { outcome: "deleted" }, DELETED],
+    ["still not known", {}, "Or create a new database with npx create-db@latest"],
+  ])("says which of the two when the server could not: %s", async (_, body, text) => {
+    fetchMock.mockResolvedValue(answer({ state: "claimed_or_deleted", ...body }));
+    render(<ClaimContent state="claimed_or_deleted" />);
+    const button = screen.getByRole("button", { name: "Sign in to check" });
+    expect(notice()).toBe("Or create a new database with npx create-db@latest");
+
+    await wait(10_000);
+    expect(notice()).toBe(text);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Sign in to check" })).toBe(button);
+    expect(button).toBeEnabled();
+  });
+
+  it("links a claimed one to the Console", async () => {
+    fetchMock.mockResolvedValue(answer({ state: "claimed_or_deleted", outcome: "claimed" }));
+    render(<ClaimContent />);
+    await wait(0);
+    expect(screen.getByRole("link", { name: "Open the Console" })).toHaveAttribute(
+      "href",
+      "https://console.prisma.io/"
+    );
+  });
+
+  it("says so on the page with every sign-up option too", async () => {
+    fetchMock.mockResolvedValue(answer({ state: "claimed_or_deleted", outcome: "deleted" }));
+    render(<ClaimContent variant="sign-up-options" />);
+    await wait(0);
+    expect(screen.getByText("This database was deleted.").parentElement).toHaveTextContent(DELETED);
+    expect(screen.getByRole("button", { name: "Continue with Google" })).toBeEnabled();
+    expect(screen.queryByText(/72 hours/)).toBeNull();
+  });
+
+  it("does not show one database's state for another", async () => {
+    fetchMock.mockResolvedValueOnce(answer({ state: "claimed_or_deleted", outcome: "claimed" }));
+    const { rerender } = render(<ClaimContent />);
+    await wait(0);
+    expect(notice()).toBe(`*${CLAIMED}`);
+
+    fetchMock.mockImplementation(pending);
+    visit("projectID=proj_b");
+    rerender(<ClaimContent />);
+    expect(notice()).toBe(FALLBACK);
+  });
+
+  it("sends the same view event as before, once", async () => {
+    fetchMock.mockResolvedValue(answer({ state: "claimed_or_deleted", outcome: "claimed" }));
+    render(
+      <ClaimContent
+        analytics={{ key: "phc_gone", host: "https://proxyhog.example.com" }}
+      />
+    );
+    await wait(0);
+    await vi.waitFor(() => expect(posthogMock.capture).toHaveBeenCalled());
+    await wait(1000);
+    expect(posthogMock.capture.mock.calls).toEqual([
+      [
+        "create_db:claim_page_viewed_client",
+        { "project-id": "proj_a", "claim-message-variant": "final" },
+      ],
+    ]);
   });
 });
 

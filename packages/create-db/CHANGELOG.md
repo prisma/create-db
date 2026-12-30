@@ -1,5 +1,73 @@
 # create-db
 
+## 1.12.0
+
+### Minor Changes
+
+- 88cb711: Test a question at the end of an agent's task: for half of new databases (split by project id) the `finalStep` of `--json` has the agent ask "Do you want to keep this database?" and, on a yes, run `create-db claim <projectId> --open`, which opens the claim page in the user's browser. The claim URL and the deletion time are in both versions, and nothing else differs between the two. `create_db:database_created` records the version as `agent-question-variant`.
+
+  `create-db claim` now sends one `create_db:claim_command_ran` event per run, with the project ID, the state of the database and whether the browser opened, never the claim URL. Both events say in `agent` whether Claude Code (`claude`), Cursor (`cursor`) or Codex (`codex`) ran the command, or `none`. Turn them off with `--no-telemetry`, which `claim` now has too, or `DO_NOT_TRACK=1`.
+
+  `--open` on Windows now opens the whole claim URL. Before, the URL was cut at its first `&` and the command reported that the browser could not be opened. When the default browser is missing, the command says so.
+
+  The `--json` output of a create starts with a new field, `readFirst`. It says that only the connection strings are secret, because some agents hid every value to protect the password and never showed the claim URL.
+
+- 8c7dea6: `create-db` now works when the `.env` file of the current folder can't be read. Before, it stopped without creating a database.
+
+  `--env` with `--json` or `--quiet` now says on stderr which existing keys had another value that it replaced. The `--json` output has a new field `envFile` with the path and the names of the written and replaced keys, never their values. It is there only when `--env` wrote a file.
+
+  Errors say more about what to do:
+
+  - A failed create prints the hint without `--json` too.
+  - After an HTTP 408 on a create, or a 409 that can pass, the hint says to run the command again, and `retryable` in the `--json` error is `true`. Before, it said that the command would fail the same way. A success that the command can't use gets the same, when the service supports `Idempotency-Key`.
+  - When the service accepts the connection but does not answer the first checks within 10 seconds, the command ends with `service_unreachable` instead of hanging.
+  - A URL given by mistake as the `--env` file or the project ID, such as a connection string, is not repeated in the error.
+  - When the service can't be reached and a proxy is set in the environment, the hint names `NODE_USE_ENV_PROXY=1`.
+  - `create-db status` without a database in `.env` now suggests `--env <file>` before creating a new one.
+  - `--env`, `--region` and `--user-agent` without a value say that the value is missing, and joined short flags such as `-cj` get a hint.
+  - `create()` names the allowed `ttl` values.
+
+  When the database did not answer during the wait, `userMessage` in the `--json` output says that it was created, not that it is ready, and `nextStep` says that the connection is not confirmed.
+
+  When the service returns no connection string, the output without `--json` has a warning on stderr. The exit code is unchanged.
+
+- 8c7dea6: `create-db` and `create()` no longer load the `.env` file of the current folder into their process, so what it sets for your app doesn't change how they run. `DO_NOT_TRACK` in `.env` still turns the analytics events off. `CREATE_DB_WAIT_MS`, `NO_COLOR` and `CI` now count only when the environment sets them. If a script relied on `import "create-db"` to load `.env`, load the file yourself, for example with `node --env-file=.env`.
+- 6c6d9ec: `--env` with a path that can't be written now fails before a database is created, with exit code 1 and a message that says why. With `--json` the error is `invalid_flag`. Before, the database was created first, so running the command again with a corrected path made a second one. A write that fails later, for example on a full disk, still prints the result and exits with code 1.
+
+  An empty path, such as `--env "$ENV_FILE"` with the variable unset, fails the same way. Before, the database was created, no file was written and the connection string was printed.
+
+  The `no_connection_string` error of `--json` now has `retryable: false` when running the command again would create another database. The database exists in that case, and `hint` says how to get its connection string.
+
+- 44dfd99: When the answer to the create request is lost, the error now says so: a database may have been created, and `hint` says what running the command again does. Before, it said that the API could not be reached.
+
+  The command can also repeat a create request without making a second database. It does this only when the create service says on `/health` that it knows `Idempotency-Key`. It repeats at most twice, and never waits longer than 10 seconds for it. `create()` is unchanged.
+
+- 8c7dea6: Running `create-db` again after a run that failed or was killed can now give the same database instead of another one. It can work in the same folder, within an hour of the first run, when the create service supports `Idempotency-Key`. The result then has `"reused": true` in the `--json` output, and a line on stderr in the other modes.
+
+  For this, the command saves a random key in the user's cache folder before the create request, readable by that user only, and deletes it when the run succeeds. If it can't be saved, the create works as before.
+
+  For sandboxes that lose the cache folder, `--idempotency-key <uuid>` and the environment variable `CREATE_DB_IDEMPOTENCY_KEY` take a key from the user. With the same key you can get the same database again, also after a run that succeeded. Pass the same `--region` and `--ttl` with it each time. The key is a password for the database, so use the output of `uuidgen`. The new `--json` errors are `invalid_idempotency_key` and `idempotency_unsupported`. `no_connection_string` has `retryable: true` when running the command again can give the same database.
+
+  `create()` is unchanged.
+
+- d6d4a17: `create-db` and `create()` now return once the direct connection works, instead of waiting for the pooled one too. In about 1 of 4 creates the pooled connection needs about 15 seconds longer than the direct one, and the command waited 18 to 22 seconds for it.
+
+  The pooled connection gets one more second. If it has not answered by then, the result has `"ready": true` and `"pooledReady": false`. The CLI also prints a warning on stderr, and `--json` has a `pooled_not_ready` entry in `warnings` and says in `nextStep` to retry the pooled connection. An app that connects with `pooledConnectionString` right after a create should check `pooledReady`, or retry for up to 30 seconds.
+
+  `--no-wait`, `wait: false` and `CREATE_DB_WAIT_MS` work as before.
+
+- a3eb4b9: `--no-telemetry` and `DO_NOT_TRACK=1` turn the analytics events of `create-db` and `create-db status` off. `DO_NOT_TRACK=1` also covers `create()`. `PRISMA_ACTOR_NAME` and `PRISMA_ACTOR_PROJECT` in `.env` are then not read. The README lists what the events hold.
+
+  Without `--region`, the create service now picks the closest region from where the request comes from. The CLI no longer asks a third-party service for the location.
+
+  `CREATE_DB_WORKER_URL` and `CLAIM_DB_WORKER_URL` are now read only from the environment of the command, no longer from the `.env` file of the current folder. When they are set only there, a line on stderr says that they are not used.
+
+### Patch Changes
+
+- 8c7dea6: The prompts in the READMEs now ask the agent to save the connection string in `.env`, and to follow the `finalStep` in the output, including any question for you.
+
+  The help says that `--user-agent` is only for creating a database, not for `claim`. After a wrong flag of `claim`, `regions` or `status`, `--json` names the help of that command. `create-db status --env` takes a file name that starts or ends with a space as it is.
+
 ## 1.11.0
 
 ### Minor Changes

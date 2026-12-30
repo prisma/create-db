@@ -5,9 +5,13 @@ import { PosthogEventCapture } from './analytics';
 import { closestRegion } from './closest-region';
 import { parseTtlMsInput, isTtlMsInRange } from './ttl';
 import { FreebuffClick, type ReportOutcome, clickObjectName, parseFreebuffClickId, workspaceObjectName } from './freebuff-click';
-import { ProjectExpiry, type ProjectOutcome, toDeletionDate, withDeletionDate } from './project-expiry';
+import { ProjectExpiry, type ProjectOutcome, projectRecord, toDeletionDate } from './project-expiry';
 import { handleAgentApi, isAgentApiOpen } from './agent-api';
-import { type AnalyticsEvent, createProject, finishCreate, storeFreebuffClick } from './create-project';
+import { handleKeep } from './keep';
+import { confirmKeepLink, declineKeepLink, readKeepLink } from './keep/actions';
+import { goesOn } from './keep/background';
+import type { KeepState, KeepView } from './keep/contract';
+import { type AnalyticsEvent, createAnswer, createProject, finishCreate, openRecord, storeFreebuffClick } from './create-project';
 import { type Answer, IdempotentCreate, errorAnswer, idempotencyObjectName, parseIdempotencyKey } from './idempotent-create';
 
 /** A workspace id without its `wksp_` prefix. */
@@ -24,6 +28,7 @@ interface Env {
 	PROGRAMMATIC_RATE_LIMITER: RateLimit;
 	MCP_RATE_LIMITER: RateLimit;
 	AGENT_API_RATE_LIMITER: RateLimit;
+	KEEP_RATE_LIMITER: RateLimit;
 	CREATE_DB_DATASET: AnalyticsEngineDataset;
 	FREEBUFF_CLICK: DurableObjectNamespace<FreebuffClick>;
 	PROJECT_EXPIRY: DurableObjectNamespace<ProjectExpiry>;
@@ -33,6 +38,10 @@ interface Env {
 	POSTHOG_API_HOST?: string;
 	/** `on` opens the MCP endpoint and the `/v1` HTTP API. Anything else, or nothing, keeps them closed. */
 	AGENT_API?: string;
+	/** `off`, `quiet`, `test`, `on` or `closed`: how far keeping a database by email is switched on. Anything else, or nothing, is `off`. */
+	AGENT_SIGNUP?: string;
+	/** The platform that the calls for `AGENT_SIGNUP` go to. Default: `https://api.prisma.io`. */
+	PLATFORM_API_URL?: string;
 }
 
 export { DeleteDbWorkflow, DeleteStaleProjectsWorkflow, FreebuffClick, ProjectExpiry, IdempotentCreate };
@@ -112,6 +121,13 @@ export const handler = {
 		});
 		if (agentResponse) {
 			return agentResponse;
+		}
+
+		// --- Keeping a database with an emailed code ---
+		// It has a limit of its own as well.
+		const keepResponse = await handleKeep(request, { env, ctx, clientIP });
+		if (keepResponse) {
+			return keepResponse;
 		}
 
 		// Key by IP + route so /health doesn't burn the same budget as /create
@@ -290,7 +306,7 @@ export const handler = {
 					// The limit is counted here because it is kept per Cloudflare location.
 					const answer = creates
 						.get(creates.idFromName(await idempotencyObjectName(key)))
-						.create({ region, name, userAgent, ttlMs: parsedTtlMs, analytics: analyticsData, freebuffClickId }, limitCreate);
+						.create({ region, name, userAgent, source, ttlMs: parsedTtlMs, analytics: analyticsData, freebuffClickId }, limitCreate);
 					// The create goes on when the client disconnects.
 					ctx.waitUntil(answer.catch(() => {}));
 					return toResponse(await answer);
@@ -313,16 +329,17 @@ export const handler = {
 			}
 
 			const created = await createProject(env, { region, name, userAgent, ttlMs: parsedTtlMs });
-			ctx.waitUntil(finishCreate(env, created, { region, ttlMs: parsedTtlMs, analytics: analyticsData }));
+			const recorded = openRecord(env, created);
+			ctx.waitUntil(Promise.all([recorded, finishCreate(env, created, { region, ttlMs: parsedTtlMs, analytics: analyticsData })]));
 
 			// Before answering, so that a claim always finds the click id.
 			if (freebuffClickId) {
 				await storeFreebuffClick(env, freebuffClickId, created);
 			}
 
-			// Clients that do not know `deletionDate` ignore it; nothing else in the
-			// Management API's answer changes.
-			return new Response(created.ok ? withDeletionDate(created.text, created.deleteAt) : created.text, {
+			// Clients that do not know `deletionDate` and `agentOffer` ignore them;
+			// nothing else in the Management API's answer changes.
+			return new Response(await createAnswer(env, created, { source, recorded }), {
 				status: created.status,
 				headers: { 'Content-Type': 'application/json' },
 			});
@@ -422,18 +439,17 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 	}
 
 	/**
-	 * When an unclaimed project is deleted, as ISO 8601 UTC: the time its delete
-	 * workflow sleeps until. Null when there is no record: the project was
-	 * created before records were kept, or the time has passed. It does not say
-	 * whether the project was claimed since. The claim worker calls this through
-	 * its service binding.
+	 * When an unclaimed project is deleted, as ISO 8601 UTC. Null when there is
+	 * no record: the project was created before records were kept, or the time has
+	 * passed. It does not say whether the project was claimed since. The claim
+	 * worker calls this through its service binding.
 	 */
 	async getDeletionDate(projectID: string): Promise<string | null> {
 		if (typeof projectID !== 'string' || !projectID) {
 			return null;
 		}
-		const expiry = this.env.PROJECT_EXPIRY;
-		const deleteAt = await expiry.get(expiry.idFromName(projectID)).read();
+		const deleteAt = await projectRecord(this.env.PROJECT_EXPIRY, projectID).read();
+		// While a deployment rolls out, the record may still run the older code, which also returns a time that has passed.
 		return deleteAt === null || deleteAt <= Date.now() ? null : toDeletionDate(deleteAt);
 	}
 
@@ -446,8 +462,7 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 		if (typeof projectID !== 'string' || !projectID) {
 			return;
 		}
-		const expiry = this.env.PROJECT_EXPIRY;
-		await expiry.get(expiry.idFromName(projectID)).storeOutcome('claimed');
+		await projectRecord(this.env.PROJECT_EXPIRY, projectID).storeOutcome('claimed');
 	}
 
 	/**
@@ -460,7 +475,41 @@ export default class CreateDbWorker extends WorkerEntrypoint<Env> {
 		if (typeof projectID !== 'string' || !projectID) {
 			return null;
 		}
-		const expiry = this.env.PROJECT_EXPIRY;
-		return expiry.get(expiry.idFromName(projectID)).readOutcome();
+		return projectRecord(this.env.PROJECT_EXPIRY, projectID).readOutcome();
+	}
+
+	/**
+	 * When the claim link of a project stops working, as ISO 8601 UTC. Null while
+	 * the link works as long as the database lives, which is so until somebody
+	 * asks to keep it by email. Throws when the record does not answer, so the
+	 * claim worker can tell that from a link without an end.
+	 */
+	async getClaimLinkEnd(projectID: string): Promise<string | null> {
+		if (typeof projectID !== 'string' || !projectID) {
+			return null;
+		}
+		const endsAt = await projectRecord(this.env.PROJECT_EXPIRY, projectID).readClaimLinkEnd();
+		return endsAt === null ? null : toDeletionDate(endsAt);
+	}
+
+	/**
+	 * What the page behind the button in the email shows. It changes nothing.
+	 * Only the claim worker, which serves the page, can call this and the two
+	 * methods below.
+	 */
+	readKeepLink(token: string): Promise<KeepView> {
+		return readKeepLink({ env: this.env, ctx: this.ctx }, token);
+	}
+
+	/** The button "Keep my database": makes the account and moves the database there. */
+	confirmKeepLink(token: string): Promise<KeepState> {
+		const context = { env: this.env, ctx: this.ctx };
+		return goesOn(context, confirmKeepLink(context, token));
+	}
+
+	/** The button "This wasn't me". */
+	declineKeepLink(token: string): Promise<KeepState> {
+		const context = { env: this.env, ctx: this.ctx };
+		return goesOn(context, declineKeepLink(context, token));
 	}
 }

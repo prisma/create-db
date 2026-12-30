@@ -405,6 +405,8 @@ describe("create when the database does not answer in time", () => {
       deletionDate: DELETION_DATE,
       warnings: [{ code: "database_not_ready", message: NOT_READY.replace("Warning: ", "") }],
     });
+    expect(output.userMessage).toMatch(/^Your Prisma Postgres database was created: free/);
+    expect(output.nextStep).toContain("The connection has not been confirmed yet: read warnings");
     expect(result.stderr).toBe(NOT_READY);
     expect(direct.queries).toBe(0);
     expect(waitEvent()?.properties).toMatchObject({
@@ -513,7 +515,7 @@ describe("create when the database does not answer in time", () => {
     expect(result.exitCode).toBe(0);
     // Two refused connections 250 ms apart, far below the 30 s limit.
     expect(performance.now() - started).toBeLessThan(6000);
-    const warning = `Could not reach 127.0.0.1:${port} from this machine (ECONNREFUSED), so the new database was not checked. It was created: if this network blocks that port, connect from one that allows it.`;
+    const warning = `Could not reach 127.0.0.1:${port} from this machine (ECONNREFUSED), so the database was not checked. It was created: if this network blocks that port, connect from one that allows it.`;
     expect(JSON.parse(result.stdout)).toMatchObject({
       success: true,
       ready: false,

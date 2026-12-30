@@ -79,8 +79,9 @@ function claimUrl(projectId: string, channel: Channel): string {
 /**
  * What the limit counts as one caller: an IPv4 address, or the /64 network of an
  * IPv6 address, because one connection usually has a whole /64 to pick from.
+ * With 48, it is the larger network that one home connection can have.
  */
-export function callerKey(ip: string): string {
+export function callerKey(ip: string, prefixLength: 64 | 48 = 64): string {
 	const address = ip.toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
 	if (!address.includes(':')) {
 		return address;
@@ -92,9 +93,9 @@ export function callerKey(ip: string): string {
 		groups.push(...Array<string>(Math.max(0, 8 - groups.length - last.length)).fill('0'), ...last);
 	}
 	return `${groups
-		.slice(0, 4)
+		.slice(0, prefixLength / 16)
 		.map((group) => group.replace(/^0+(?=.)/, ''))
-		.join(':')}::/64`;
+		.join(':')}::/${prefixLength}`;
 }
 
 /** The product name of a `User-Agent`, such as `claude-code`, or `other`. */

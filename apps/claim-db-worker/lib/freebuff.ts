@@ -1,4 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { errorPath } from "@/lib/error-messages";
 
 /** The create-db worker, as this worker calls it through its service binding. */
 type CreateDbWorker = {
@@ -30,19 +31,11 @@ export async function freebuffClaimTarget(clickId: string): Promise<string> {
   } catch {
     // Without the error itself, which could quote the click id.
     console.error("Failed to look up the database of a Freebuff click");
-    return `/error?${new URLSearchParams({
-      title: "We couldn't open your database",
-      message:
-        "Please try the claim button again in a minute, or open the claim link that create-db printed.",
-    })}`;
+    return errorPath("database-not-opened");
   }
 
   if (!projectID) {
-    return `/error?${new URLSearchParams({
-      title: "This claim link has expired",
-      message:
-        "Unclaimed databases are deleted after a limited time. Run npx create-db to get a new one.",
-    })}`;
+    return errorPath("claim-link-expired");
   }
 
   // The tags the CLI's own claim link has for a Freebuff database, plus

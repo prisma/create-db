@@ -332,6 +332,14 @@ describe('callerKey', () => {
 	])('counts %s as %s', (ip, key) => {
 		expect(callerKey(ip)).toBe(key);
 	});
+
+	it.each([
+		['203.0.113.7', '203.0.113.7'],
+		['2001:0DB8:0001:0002:3::4', '2001:db8:1::/48'],
+		['2001:db8::1', '2001:db8:0::/48'],
+	])('counts %s as %s when it is asked for the larger network', (ip, key) => {
+		expect(callerKey(ip, 48)).toBe(key);
+	});
 });
 
 describe('through the claim worker', () => {

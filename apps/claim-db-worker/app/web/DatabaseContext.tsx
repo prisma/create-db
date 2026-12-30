@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useState, useEffect } fr
 import { useRouter } from "next/navigation";
 import { cookieUtils } from "@/lib/utils";
 import { sendAnalyticsEvent } from "@/lib/analytics-client";
+import { errorPath } from "@/lib/error-messages";
 import { acqSourceProperties, readAcqSource } from "@/lib/acq-source";
 import { useDropContext } from "../contexts/DropContext";
 
@@ -138,7 +139,7 @@ export const DatabaseProvider = ({ children }: DatabaseProviderProps) => {
         }
       }
     } catch {
-      router.replace(`/error?title=Error&message=Failed to create database`);
+      router.replace(errorPath("database-not-created"));
     } finally {
       setLoading(false);
       setIsLoading(false);

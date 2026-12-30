@@ -45,6 +45,11 @@ export interface DatabaseResult {
   region: string;
   name: string;
   projectId: string;
+  /**
+   * Only from the command: an earlier run created this database, and this one
+   * got a new connection string for it. Absent for a new database.
+   */
+  reused?: true;
   userAgent?: string;
 }
 
@@ -78,6 +83,8 @@ export function isDatabaseSuccess(
 
 export interface ApiResponseData {
   id?: string;
+  /** The name that the create request asked for. */
+  name?: string;
   database?: DatabaseRecord;
 }
 
@@ -131,8 +138,18 @@ export interface ApiResponse {
    * such as `2026-10-30T12:48:58Z`. Absent from older services.
    */
   deletionDate?: string;
+  /** An {@link AgentOffer}, when the service makes one. */
+  agentOffer?: string;
+  /** An earlier request with the same `Idempotency-Key` made the database. */
+  reused?: boolean;
   error?: ApiErrorInfo;
 }
+
+/**
+ * What an agent offers its user when the task is done: to keep the database
+ * with an emailed code, or to open the claim page.
+ */
+export type AgentOffer = "email" | "link";
 
 export interface ApiErrorInfo {
   message?: string;

@@ -1,18 +1,22 @@
 import { intro, outro, cancel, log, spinner as clackSpinner } from "@clack/prompts";
 import { spawnSync } from "child_process";
+import dotenv from "dotenv";
 import fs from "fs";
 import { Writable } from "node:stream";
 import path from "path";
 import pc from "picocolors";
 import terminalLink from "terminal-link";
 
-import type { DatabaseResult } from "../types.js";
+import type { AgentOffer, DatabaseResult } from "../types.js";
 import type { CliWarning } from "./errors.js";
 import { setClaimUrlParam } from "../core/claim-url.js";
+import type { ProjectStatus } from "../core/status.js";
 import { agentQuestionVariant } from "../utils/agent-question-variant.js";
 import { isPlainOutput } from "../utils/agent-env.js";
-import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
+import { formatDateInWords, parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
+import { DATE_CAN_CHANGE, envFlagUnlessDefault } from "../utils/env-utils.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
+import { formatSaveFirst, formatUserDecision } from "./question.js";
 
 type OperationResult = { success: true } | { success: false; error: string };
 
@@ -64,6 +68,7 @@ export function showCancelled(output: NodeJS.WriteStream = process.stdout) {
 
 /** Shown by the spinner while create-db waits for the new database. */
 export const WAITING_MESSAGE = "Waiting for the database to accept connections...";
+const CREATED_MESSAGE = "Database created successfully!";
 
 /**
  * Create a spinner for terminal output. Use static steps under NO_COLOR
@@ -83,7 +88,7 @@ export function createSpinner() {
     return {
       start: (region: string) => log.step(`Creating database in ${pc.cyan(region)}...`, opts),
       waiting: () => {},
-      success: () => log.success(pc.green("Database created successfully!"), opts),
+      success: (message = CREATED_MESSAGE) => log.success(pc.green(message), opts),
       error: (message: string) => log.error(pc.red(`Error: ${message}`), opts),
     };
   }
@@ -95,7 +100,7 @@ export function createSpinner() {
       s.message(WAITING_MESSAGE);
       if (process.stdin.isTTY) process.stdin.setRawMode?.(false);
     },
-    success: () => s.stop(pc.green("Database created successfully!")),
+    success: (message = CREATED_MESSAGE) => s.stop(pc.green(message)),
     error: (message: string) => s.stop(pc.red(`Error: ${message}`)),
   };
 }
@@ -115,15 +120,17 @@ export function formatDeletionDate(deletionDate: string) {
 }
 
 /**
- * Format a length of time, cut to the minute so it never promises more.
+ * Format a length of time, cut to the minute so it never promises more. Above
+ * 72 hours, cut to the day, with the slack of {@link remainingTime}.
  * @param ms - Milliseconds
- * @returns The duration, e.g. "72 h", "1 h 59 min" or "30 min"
+ * @returns The duration, e.g. "29 days", "72 h", "1 h 59 min" or "30 min"
  */
 export function formatDuration(ms: number) {
   const minutes = Math.floor(ms / MINUTE_MS);
   if (minutes < 1) return "less than 1 min";
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
+  if (minutes > MAX_TTL_MS / MINUTE_MS + 1) return `${Math.floor(hours / 24)} days`;
   if (hours === 0) return `${rest} min`;
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 }
@@ -131,28 +138,30 @@ export function formatDuration(ms: number) {
 /**
  * The time left, when it is worth saying.
  * @param remainingMs - Time left
+ * @param maxMs - The longest this database can live
  * @returns The same time, or undefined without one, and when it has passed
  *   or is longer than a database can live (a wrong clock)
  */
-export function remainingTime(remainingMs?: number) {
+export function remainingTime(remainingMs?: number, maxMs = MAX_TTL_MS) {
   // A minute of slack for two clocks that disagree slightly.
-  if (remainingMs === undefined || !(remainingMs > 0) || remainingMs > MAX_TTL_MS + MINUTE_MS) {
+  if (remainingMs === undefined || !(remainingMs > 0) || remainingMs > maxMs + MINUTE_MS) {
     return undefined;
   }
   return remainingMs;
 }
 
 /**
- * The one form of the deletion time in every message for a person: ISO 8601
- * UTC with a hint of how long that is from now.
+ * The deletion time in the text output of create, `status` and `claim`: ISO
+ * 8601 UTC with a hint of how long that is from now.
  * @param deletionDate - ISO deletion date from the database result
  * @param remainingMs - Time left. The hint is left out without it, and when
  *   it has passed or is longer than a database can live (a wrong clock).
+ * @param maxMs - The longest this database can live
  * @returns The time, e.g. "2026-10-30T12:48:58Z (in 72 h)"
  */
-export function formatDeletionTime(deletionDate: string, remainingMs?: number) {
+export function formatDeletionTime(deletionDate: string, remainingMs?: number, maxMs?: number) {
   const utc = formatDeletionDate(deletionDate);
-  const left = remainingTime(remainingMs);
+  const left = remainingTime(remainingMs, maxMs);
   return left === undefined ? utc : `${utc} (in ${formatDuration(left)})`;
 }
 
@@ -162,12 +171,32 @@ export function formatDeletionTime(deletionDate: string, remainingMs?: number) {
  * @param remainingMs - Time left: the requested lifetime right after create,
  *   and later what the claim service's clock says. Without either it is
  *   counted from this machine's clock.
+ * @param maxMs - The longest this database can live
  */
 export function formatDeletionLine(
   deletionDate: string,
-  remainingMs = Date.parse(deletionDate) - Date.now()
+  remainingMs = Date.parse(deletionDate) - Date.now(),
+  maxMs?: number
 ) {
-  return `Deleted at: ${formatDeletionTime(deletionDate, remainingMs)} unless claimed`;
+  return `Deleted at: ${formatDeletionTime(deletionDate, remainingMs, maxMs)} unless claimed`;
+}
+
+export const CLAIM_LINK_ENDED =
+  "The claim link has ended. Use the button in Prisma's newest email, or run claim with --email again for a new one.";
+
+/**
+ * One more line of `status` and `claim`, for a database that somebody asked to
+ * keep by email. It lives longer than its claim link.
+ * @param status - What the claim service said
+ */
+export function printClaimLinkEnd(status?: ProjectStatus) {
+  if (status?.claimLinkEnded) {
+    console.log(CLAIM_LINK_ENDED);
+  } else if (status?.claimLinkEndsAt) {
+    console.log(
+      `This link works until ${status.claimLinkEndsAt}. After that, use the button in Prisma's email, or run claim with --email again.`
+    );
+  }
 }
 
 /**
@@ -183,15 +212,15 @@ export function formatPooledLine(pooledConnectionString: string) {
  * Print the same tagged URLs as the terminal, one fact per line. The pooled
  * line is printed only when the service returned a pooled connection string.
  * @param result - The successful database creation result
- * @param ttlMs - The lifetime that was asked for
+ * @param remainingMs - How long the database still lives
  */
-export function printPlainDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
+export function printPlainDatabaseResult(result: DatabaseResult, remainingMs = MAX_TTL_MS) {
   console.log(`Connection string: ${result.connectionString ?? "unavailable"}`);
   if (result.pooledConnectionString) {
     console.log(formatPooledLine(result.pooledConnectionString));
   }
   console.log(`Claim URL (give this to the user to keep the database): ${result.claimUrl}`);
-  console.log(formatDeletionLine(result.deletionDate, ttlMs));
+  console.log(formatDeletionLine(result.deletionDate, remainingMs));
 }
 
 /**
@@ -200,8 +229,18 @@ export function printPlainDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL
  * @param result - The successful database creation result
  * @returns Which fields are secret, naming the pooled one only when it is there
  */
-function formatReadFirst(result: DatabaseResult) {
-  return `Only ${result.pooledConnectionString ? "connectionString and pooledConnectionString are" : "connectionString is"} secret. Every other field, including claimUrl, is safe to read and is meant for you and the user. Read userMessage, nextStep and finalStep before you go on.`;
+function formatSecrets(result: DatabaseResult) {
+  return `Only ${result.pooledConnectionString ? "connectionString and pooledConnectionString are" : "connectionString is"} secret.`;
+}
+
+/**
+ * Part of `nextStep`: which connection string is for what, and to retry the
+ * pooled one when only that is not ready yet, or not to create another database
+ * when neither has answered.
+ * @param result - The successful database creation result
+ */
+function formatPooledUse(result: DatabaseResult) {
+  return `${result.pooledConnectionString ? "Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. " : ""}${result.ready && result.pooledReady === false ? "pooledConnectionString does not accept connections yet: retry it for up to 30 seconds before you treat that as an error, or use connectionString until then. " : ""}${result.ready === false ? "The connection has not been confirmed yet: read warnings, and do not create another database. " : ""}`;
 }
 
 const agentGuidance =
@@ -210,11 +249,11 @@ const agentGuidance =
 /**
  * Print formatted database creation result to the console.
  * @param result - The successful database creation result
- * @param ttlMs - The lifetime that was asked for
+ * @param remainingMs - How long the database still lives
  */
-export function printDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
+export function printDatabaseResult(result: DatabaseResult, remainingMs = MAX_TTL_MS) {
   const opts = terminalOptions();
-  const expiryFormatted = formatDeletionTime(result.deletionDate, ttlMs);
+  const expiryFormatted = formatDeletionTime(result.deletionDate, remainingMs);
   const clickableUrl = process.env.NO_COLOR
     ? result.claimUrl
     : terminalLink(result.claimUrl, result.claimUrl, { fallback: false });
@@ -276,6 +315,14 @@ export function withOutputMode(
 }
 
 /**
+ * The lifetime counted from creation, for a message that is repeated later. An
+ * earlier run's database can live longer by now, so nothing is said of that one.
+ */
+function formatLifetime(result: DatabaseResult, ttlMs: number) {
+  return result.reused ? "" : ` (${formatDuration(ttlMs)} after creation)`;
+}
+
+/**
  * A short message for the person, ready to show as is. Agents paraphrase a
  * `nextStep` and often drop the claim URL; a finished sentence survives.
  * An agent repeats this message later, when "in 72 h" would be wrong, so the
@@ -286,7 +333,7 @@ export function withOutputMode(
  * @returns The message, with the claim URL and UTC deletion time
  */
 export function formatUserMessage(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
-  return `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)} (${formatDuration(ttlMs)} after creation). Claim it before you deploy or share an app that uses it.`;
+  return `Your Prisma Postgres database ${result.ready === false ? "was created" : "is ready"}: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)}${formatLifetime(result, ttlMs)}. Claim it before you deploy or share an app that uses it.`;
 }
 
 /**
@@ -296,14 +343,15 @@ export function formatUserMessage(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
  * person reads when the task is done.
  *
  * Half of the databases get a question instead of the reminder, and the
- * command that opens the claim page on a yes; see `agentQuestionVariant`. Both
- * end with the deletion time and the claim URL, so the link is always shown.
+ * command to run on every yes, which opens the claim page and sends an event;
+ * see `agentQuestionVariant`. Both end with the deletion time and the claim
+ * URL, so the link is always shown.
  * @param result - The successful database creation result
  * @returns The instruction, ending with the claim URL
  */
 export function formatFinalStep(result: DatabaseResult) {
   if (agentQuestionVariant(result.projectId) === "question") {
-    return `When your task is done, end your private final message with the question and the claim URL below. Do not paste the connection string or password into chat. Include both lines exactly. Ask once per task, and not again after a no. If the user says yes and you run on their computer, run npx create-db@latest claim ${result.projectId} --open to open the claim page in their browser, and give them the claim URL again in case it did not open. If you run somewhere else, ask them to open the claim URL. The user signs up and approves on that page; never do that for them. When they say they are done, check with npx create-db@latest status ${result.projectId} --json.\nDo you want to keep this database? It needs a free Prisma account, no card. Claim it before ${result.deletionDate} or it will be deleted.\n${result.claimUrl}`;
+    return `When your task is done, end your private final message with the question and the claim URL below. Do not paste the connection string or password into chat. Include both lines exactly. Ask once per task, and not again after a no. If the user says yes, run npx create-db@latest claim ${result.projectId} --open. On the user's computer, it opens the claim page in their browser. Then give them the claim URL again, in case it did not open. The user signs up and approves on that page; never do that for them. When they say they are done, check with npx create-db@latest status ${result.projectId} --json.\nDo you want to keep this database? It needs a free Prisma account, no card. Claim it before ${result.deletionDate} or it will be deleted.\n${result.claimUrl}`;
   }
   return `When your task is done, repeat the claim URL and exact UTC deletion time in your private final message. Do not paste the connection string or password into chat. Include both lines exactly.\nClaim this database for free with a Prisma account before ${result.deletionDate} or it will be deleted.\n${result.claimUrl}`;
 }
@@ -317,28 +365,54 @@ export function formatFinalStep(result: DatabaseResult) {
  * - `userMessage`: a sentence to show the user as is.
  * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
  *   With a `pooledConnectionString`, it also says which string is for what,
- *   and to retry the pooled one when only that is not ready yet.
+ *   and to retry the pooled one when only that is not ready yet. When the
+ *   direct one did not answer in the wait, it points to `warnings`.
  * - `finalStep`: what to do at the end of the task: show the claim URL again,
  *   or ask whether to keep the database.
  * - `warnings`: only when a connection string did not answer within the wait, or
  *   `--copy` or `--open` failed; the database exists.
+ *
+ * With an offer, `needsUserDecision` holds the question for the user. `readFirst`
+ * and `finalStep` then point to it, and `nextStep` is only about the connection
+ * strings.
  * @param result - The successful database creation result
  * @param warnings - What failed after the database was created
  * @param ttlMs - The lifetime that was asked for
+ * @param offer - What the agent offers the user, when the service said so
+ * @param envFile - The env file that has the connection string
  * @returns The JSON payload
  */
 export function formatJsonResult(
   result: DatabaseResult,
   warnings: CliWarning[] = [],
-  ttlMs = MAX_TTL_MS
+  ttlMs = MAX_TTL_MS,
+  offer?: AgentOffer,
+  envFile?: string
 ) {
-  return {
-    readFirst: formatReadFirst(result),
+  const fields = {
     ...result,
     ...(warnings.length > 0 ? { warnings } : {}),
     agentGuidance,
+  };
+  if (offer) {
+    return {
+      readFirst: `${formatSecrets(result)} Everything else here is for you and the user. The user has one decision to make, see needsUserDecision. They can't see this output, so ask the question in your final answer.`,
+      needsUserDecision: formatUserDecision(result, offer, envFile),
+      ...fields,
+      userMessage: `Your Prisma Postgres database ${result.ready === false ? "was created" : "is ready"}: free, no account needed. It is deleted on ${formatDateInWords(result.deletionDate)}${formatLifetime(result, ttlMs)} unless you keep it with a free Prisma account, no card: ${result.claimUrl}`,
+      nextStep: [
+        `${formatPooledUse(result)}${result.pooledConnectionString ? "Do not paste either of them into chat." : "Use connectionString in the app. Do not paste it into chat."}`,
+        ...formatSaveFirst("The command in ifYes", offer, envFile),
+      ].join(" "),
+      finalStep:
+        "When your task is done, ask the user the question in needsUserDecision, and do what it says there. Do not paste the connection string into chat.",
+    };
+  }
+  return {
+    readFirst: `${formatSecrets(result)} Every other field, including claimUrl, is safe to read and is meant for you and the user. Read userMessage, nextStep and finalStep before you go on.`,
+    ...fields,
     userMessage: formatUserMessage(result, ttlMs),
-    nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. ${result.pooledConnectionString ? "Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. " : ""}${result.ready && result.pooledReady === false ? "pooledConnectionString does not accept connections yet: retry it for up to 30 seconds before you treat that as an error, or use connectionString until then. " : ""}Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
+    nextStep: `Show the user userMessage word for word in a private reply. Do not paste the connection string or password into chat. ${formatPooledUse(result)}Ask the user to claim the database for free before deploying or sharing the app. Otherwise it will be deleted at ${result.deletionDate}. Send them the full claim URL ${result.claimUrl}`,
     finalStep: formatFinalStep(result),
   };
 }
@@ -347,20 +421,27 @@ export function formatJsonResult(
  * Print a one-line claim reminder for the non-interactive modes.
  * @param result - The successful database creation result
  * @param stream - Where to print; `stderr` keeps stdout clean for `--quiet`
- * @param ttlMs - The lifetime that was asked for
+ * @param remainingMs - How long the database still lives
  */
 export function printClaimReminder(
   result: DatabaseResult,
   stream: "stdout" | "stderr" = "stdout",
-  ttlMs = MAX_TTL_MS
+  remainingMs = MAX_TTL_MS
 ) {
-  const expiryFormatted = formatDeletionTime(result.deletionDate, ttlMs);
+  const expiryFormatted = formatDeletionTime(result.deletionDate, remainingMs);
   const line = `Keep your database for free: ${result.claimUrl} . Deleted on ${expiryFormatted} if not claimed.`;
   if (stream === "stderr") {
     console.error(line);
   } else {
     console.log(line);
   }
+}
+
+/**
+ * Say on stderr that no new database was made. `--json` has `reused` instead.
+ */
+export function printReusedNote() {
+  console.error("This is the database that an earlier run created, not a new one.");
 }
 
 /**
@@ -403,6 +484,16 @@ export function printSuccess(message: string) {
 export const ENV_FILE_COMMENT =
   "# Prisma Postgres from create-db: free, no account needed. Open CLAIM_URL to keep it for free. Unclaimed, it is deleted. Claim it before you deploy or share an app that uses it.";
 
+/**
+ * For a database that the user can keep by email, which moves the date below.
+ * `status` finds only `.env` by itself, so the command names any other file.
+ * A comment is one line, so a name with a line break stays out of it.
+ */
+export function envFileCommentWithOffer(envPath: string) {
+  const flag = /[\r\n]/.test(envPath) ? " --env <this file>" : envFlagUnlessDefault(envPath);
+  return `${ENV_FILE_COMMENT} ${DATE_CAN_CHANGE} npx create-db@latest status${flag}`;
+}
+
 export type EnvKey =
   | "DATABASE_URL"
   | "DATABASE_URL_POOLED"
@@ -426,6 +517,7 @@ export type EnvKey =
  * @param claimUrl - URL to claim the database
  * @param expiresAt - When the database is deleted unless claimed, ISO 8601 UTC; without it no `DATABASE_EXPIRES_AT` is written or changed
  * @param pooledConnectionString - Pooled connection string, for `DATABASE_URL_POOLED`
+ * @param comment - The create-db comment; one that the file already has is replaced by it
  * @returns Success with the keys whose existing value was replaced or kept, or failure with error message
  */
 export function writeEnvFile(
@@ -433,7 +525,8 @@ export function writeEnvFile(
   connectionString: string | null,
   claimUrl: string,
   expiresAt?: string,
-  pooledConnectionString?: string
+  pooledConnectionString?: string,
+  comment = ENV_FILE_COMMENT
 ): { success: true; replaced: EnvKey[]; kept: EnvKey[] } | { success: false; error: string } {
   try {
     const values: Partial<Record<EnvKey, string>> = {
@@ -448,7 +541,10 @@ export function writeEnvFile(
     );
     const existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8") : "";
     const eol = existing.includes("\r\n") ? "\r\n" : "\n";
-    let commentWritten = existing.split(/\r?\n/).includes(ENV_FILE_COMMENT);
+    const isComment = (line: string | undefined) =>
+      line?.replace(/\r$/, "") === ENV_FILE_COMMENT ||
+      !!line?.startsWith(`${ENV_FILE_COMMENT} ${DATE_CAN_CHANGE}`);
+    let commentWritten = existing.split("\n").some(isComment);
     const seen = new Set<EnvKey>();
     const replaced: EnvKey[] = [];
     const kept: EnvKey[] = [];
@@ -462,18 +558,25 @@ export function writeEnvFile(
       kept.push("DATABASE_URL_POOLED");
     }
     let changed = false;
-    const isComment = (line: string | undefined) => line?.replace(/\r$/, "") === ENV_FILE_COMMENT;
 
     const lines: string[] = [];
     for (const line of existing.split("\n")) {
       const match = keyLine.exec(line);
       if (!match) {
-        lines.push(line);
+        const text = isComment(line) ? line.replace(/^[^\r]*/, () => comment) : line;
+        changed ||= text !== line;
+        lines.push(text);
         continue;
       }
 
       const [, lead, name, inlineComment = "", cr] = match;
       const key = name as EnvKey;
+      const isKept = key === "DATABASE_URL" && connectionString === null;
+      // Only a value that is gone counts: an empty or equal one lost nothing.
+      const oldValue = dotenv.parse(line)[key];
+      if (!isKept && oldValue && oldValue !== values[key] && !replaced.includes(key)) {
+        replaced.push(key);
+      }
       if (seen.has(key)) {
         changed = true;
         if (isComment(lines.at(-1)) && lines.slice(0, -1).some(isComment)) {
@@ -483,17 +586,16 @@ export function writeEnvFile(
       }
 
       seen.add(key);
-      if (key === "DATABASE_URL" && connectionString === null) {
+      if (isKept) {
         kept.push(key);
         lines.push(line);
         continue;
       }
 
       changed = true;
-      replaced.push(key);
       if (!commentWritten) {
         commentWritten = true;
-        lines.push(ENV_FILE_COMMENT + cr);
+        lines.push(comment + cr);
       }
       lines.push(`${lead}${key}="${values[key]}"${inlineComment}${cr}`);
     }
@@ -503,7 +605,7 @@ export function writeEnvFile(
       missing.length === 0
         ? ""
         : [
-            ...(commentWritten ? [] : [ENV_FILE_COMMENT]),
+            ...(commentWritten ? [] : [comment]),
             ...missing.map((key) => `${key}="${values[key]}"`),
           ]
             .map((line) => line + eol)
@@ -546,12 +648,14 @@ export function writeEnvFile(
 /**
  * Why `writeEnvFile` would fail for this path, checked before the database is
  * created: a command that fails afterwards has already used up a create, and
- * running it again makes a second database. It changes nothing on disk. A path
+ * running it again can make a second database. It changes nothing on disk. A path
  * that passes can still fail later, for example on a full disk.
  * @param envPath - The path given with `--env`
  * @returns The reason, or undefined when the path looks writable
  */
 export function envPathProblem(envPath: string): string | undefined {
+  if (!envPath.trim()) return "the path is empty";
+  if (envPath.endsWith("/") || envPath.endsWith(path.sep)) return "it is a folder, not a file";
   try {
     if (fs.existsSync(envPath)) {
       if (fs.statSync(envPath).isDirectory()) return "it is a folder, not a file";

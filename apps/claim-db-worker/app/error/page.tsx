@@ -4,12 +4,12 @@ import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { Mascot } from "@/components/brand/Brand";
 import { StatePanel } from "@/components/brand/StatePanel";
+import { errorText } from "@/lib/error-messages";
 
 function ErrorContent() {
   const searchParams = useSearchParams();
 
-  const title = searchParams.get("title") || "Error";
-  const message = searchParams.get("message") || "Something went wrong";
+  const { title, message } = errorText(searchParams.get("code"));
   // Only something that looks like an id: the page never shows other text here.
   const requestId = /^[A-Za-z0-9-]{8,64}$/.exec(
     searchParams.get("requestId") ?? ""

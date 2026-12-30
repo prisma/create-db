@@ -29,17 +29,33 @@ export type ProjectStatus = {
    * When an `unclaimed` database is deleted: the time its delete workflow is
    * scheduled for, ISO 8601 UTC such as `2026-10-30T12:48:58Z` (DR-9407).
    * Absent when the create-db worker has no record of it, or could not be
-   * asked in time.
+   * asked in time. Absent too when only the end of the claim link is missing
+   * and must be sooner: this time alone would be wrong about the link.
    */
   deletionDate?: string;
+  /**
+   * When the public claim link of an `unclaimed` database ends, in the same
+   * form. Only for a database that lives longer than its claim link, because
+   * somebody asked to keep it by email. Absent for all others, and when the
+   * create-db worker could not be asked in time.
+   */
+  claimLinkEndsAt?: string;
+  /** Set once that time has passed. */
+  claimLinkEnded?: true;
 };
 
 // The status API can wait longer than the sign-in page.
 const LOOKUP_TIMEOUT_MS = 1500;
 
-// The deletion time and the outcome are extras: the longest a state waits for
-// one. A caller with a deadline of its own passes the time it has left instead.
-const DETAIL_TIMEOUT_MS = 250;
+// The deletion time, the end of the claim link and the outcome are extras: the
+// longest a state waits for one. Reading the record can take more than 250 ms,
+// and no claim waits for it: the claim page has a deadline of its own and
+// passes the time it has left.
+const DETAIL_TIMEOUT_MS = 1000;
+
+// The longest a database lives that nobody asked to keep by email: 72 hours,
+// and a minute of slack for two clocks that disagree slightly.
+const LONGEST_FIRST_LIFETIME_MS = (72 * 60 + 1) * 60 * 1000;
 
 // Prisma project ids, such as `proj_...` or a bare cuid.
 const PROJECT_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
@@ -51,9 +67,9 @@ export function isProjectId(value: unknown): value is string {
 /**
  * Looks the project up with create-db's own token. Never throws, never
  * returns the API's response text and defaults to a 1.5 s timeout (`unknown`).
- * An unclaimed database also gets its deletion time, and one that is gone its
- * outcome, when the create-db worker has it within `detailTimeoutMs` of this
- * call (250 ms at most).
+ * An unclaimed database also gets its deletion time and the end of its claim
+ * link, and one that is gone its outcome, when the create-db worker has them
+ * within 1 s of this call. `detailTimeoutMs` shortens that.
  */
 export async function readProjectStatus(
   projectID: string,
@@ -66,7 +82,10 @@ export async function readProjectStatus(
 
   // Asked at the same time as the state, so they add no wait of their own.
   const timeoutMs = Math.max(0, Math.min(detailTimeoutMs, DETAIL_TIMEOUT_MS));
-  const deletionDateLookup = readDeletionDate(projectID, timeoutMs);
+  const datesLookup = Promise.all([
+    readDate((worker) => worker.getDeletionDate(projectID), timeoutMs),
+    readDate((worker) => worker.getClaimLinkEnd(projectID), timeoutMs),
+  ]);
   const outcomeLookup = readOutcome(projectID, timeoutMs);
   const state = await readProjectState(projectID, signal);
   if (state === "claimed_or_deleted") {
@@ -76,8 +95,22 @@ export async function readProjectStatus(
   if (state !== "unclaimed") {
     return { state };
   }
-  const deletionDate = await deletionDateLookup;
-  return deletionDate ? { state, deletionDate } : { state };
+  const [deletionDate, claimLinkEndsAt] = await datesLookup;
+  const status: ProjectStatus = { state };
+  if (
+    deletionDate &&
+    (claimLinkEndsAt ||
+      Date.parse(deletionDate) - Date.now() <= LONGEST_FIRST_LIFETIME_MS)
+  ) {
+    status.deletionDate = deletionDate;
+  }
+  if (claimLinkEndsAt) {
+    status.claimLinkEndsAt = claimLinkEndsAt;
+    if (Date.parse(claimLinkEndsAt) <= Date.now()) {
+      status.claimLinkEnded = true;
+    }
+  }
+  return status;
 }
 
 async function readProjectState(
@@ -112,21 +145,18 @@ async function readProjectState(
 /** The create-db worker, as this lookup calls it through its service binding. */
 type CreateDbWorker = {
   getDeletionDate(projectID: string): Promise<string | null>;
+  getClaimLinkEnd(projectID: string): Promise<string | null>;
   getProjectOutcome(projectID: string): Promise<string | null>;
 };
 
-/** When the create-db worker deletes the project; undefined for a value that is not a time. */
-async function readDeletionDate(
-  projectID: string,
+/** A time the create-db worker has on record; undefined for a value that is not a time. */
+async function readDate(
+  ask: (worker: CreateDbWorker) => Promise<string | null>,
   timeoutMs: number
 ): Promise<string | undefined> {
-  const deletionDate = await askCreateDbWorker(
-    (worker) => worker.getDeletionDate(projectID),
-    timeoutMs
-  );
-  return typeof deletionDate === "string" &&
-    parseDeletionDate(deletionDate) !== undefined
-    ? deletionDate
+  const date = await askCreateDbWorker(ask, timeoutMs);
+  return typeof date === "string" && parseDeletionDate(date) !== undefined
+    ? date
     : undefined;
 }
 

@@ -37,6 +37,8 @@ export default async function ClaimPage({
         state={status?.state}
         outcome={status?.outcome}
         deletionDate={status?.deletionDate}
+        claimLinkEndsAt={status?.claimLinkEndsAt}
+        claimLinkEnded={status?.claimLinkEnded}
         renderedAt={status?.readAt}
         variant={
           typeof projectID === "string" && projectID

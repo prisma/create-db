@@ -2,8 +2,11 @@
 // Pure functions of their arguments: no clock and no Intl, so the server and
 // the browser always build the same text from the same values.
 
-/** The longest an unclaimed database lives. */
-const MAX_LIFETIME_MS = 72 * 60 * 60 * 1000;
+/**
+ * The longest an unclaimed database lives: 72 hours, or 30 days once somebody
+ * asked to keep it by email.
+ */
+const MAX_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 
 // What the create-db worker sends, such as `2026-10-30T12:48:58Z`.
@@ -23,7 +26,10 @@ export function formatUtcMinute(time: number): string {
   return `${new Date(time).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-/** `2 h`, `1 h 59 min`, `45 min`: cut to the minute for the same reason. */
+/**
+ * `2 h`, `1 h 59 min`, `45 min`: cut to the minute for the same reason. Above
+ * 72 hours `29 days`, cut to the day.
+ */
 export function formatTimeLeft(ms: number): string {
   const minutes = Math.floor(ms / MINUTE_MS);
   if (minutes < 1) {
@@ -31,6 +37,9 @@ export function formatTimeLeft(ms: number): string {
   }
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
+  if (minutes > 72 * 60) {
+    return `${Math.floor(hours / 24)} days`;
+  }
   if (hours === 0) {
     return `${rest} min`;
   }
@@ -42,7 +51,7 @@ export type DeletionNotice = {
   dateTime: string;
   /** `2026-10-30 12:48 UTC` */
   utc: string;
-  /** `2 h`, counted from `now`. */
+  /** `2 h` or `29 days`, counted from `now`. */
   left: string;
 };
 

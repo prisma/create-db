@@ -81,7 +81,7 @@ describe("auth callback API", () => {
         .mockResolvedValueOnce({
           ok: true,
           json: async () => ({
-            data: { workspace: { id: "wksp_test-workspace-123" } },
+            data: { workspace: { id: "wksp_test-workspace-123", name: "Acme" } },
           }),
         })
         .mockResolvedValueOnce({
@@ -115,7 +115,8 @@ describe("auth callback API", () => {
         request,
         "test-project-123",
         "test-workspace-123", // workspaceId
-        "test-database-123" // databaseId
+        "test-database-123", // databaseId
+        { workspaceName: "Acme" }
       );
 
       await drainWorkerTasks();
@@ -138,15 +139,16 @@ describe("auth callback API", () => {
     });
 
     it.each([
-      { lookup: "project", failingPath: /test-project-123$/, workspaceId: "" },
+      { lookup: "project", failingPath: /test-project-123$/, workspaceId: "", workspaceName: "" },
       {
         lookup: "database",
         failingPath: /\/databases$/,
         workspaceId: "test-workspace-123",
+        workspaceName: "Acme",
       },
     ])(
       "still completes the claim when the $lookup lookup after it fails",
-      async ({ failingPath, workspaceId }) => {
+      async ({ failingPath, workspaceId, workspaceName }) => {
         const { exchangeCodeForToken, validateProject } = await import(
           "@/lib/auth-utils"
         );
@@ -175,7 +177,7 @@ describe("auth callback API", () => {
           return {
             ok: true,
             json: async () => ({
-              data: { workspace: { id: "wksp_test-workspace-123" } },
+              data: { workspace: { id: "wksp_test-workspace-123", name: "Acme" } },
             }),
           };
         });
@@ -191,7 +193,8 @@ describe("auth callback API", () => {
           request,
           "test-project-123",
           workspaceId,
-          ""
+          "",
+          { workspaceName }
         );
         expect(reportFreebuffClaim).toHaveBeenCalledWith("test-project-123");
         // Reported before the lookups, so a slow one cannot lose the report.
@@ -213,6 +216,7 @@ describe("auth callback API", () => {
           .map(([, init]) => JSON.parse((init as { body: string }).body))
           .filter(({ event }) => event === "create_db:claim_successful");
         expect(claimed).toHaveLength(1);
+        expect(JSON.stringify(mockFetch.mock.calls)).not.toContain("Acme");
         // An id that is not known is left out, not sent as an empty string.
         expect(claimed[0].properties["workspace-id"]).toBe(
           workspaceId || undefined
@@ -241,8 +245,7 @@ describe("auth callback API", () => {
 
       expect(redirectToError).toHaveBeenCalledWith(
         request,
-        "Missing State Parameter",
-        "Please try again."
+        "missing-state"
       );
     });
 
@@ -270,8 +273,7 @@ describe("auth callback API", () => {
 
       expect(redirectToError).toHaveBeenCalledWith(
         request,
-        "Authentication Failed",
-        "Failed to authenticate with Prisma. Please try again.",
+        "sign-in-failed",
         "Invalid authorization code"
       );
     });
@@ -312,8 +314,7 @@ describe("auth callback API", () => {
 
       expect(redirectToError).toHaveBeenCalledWith(
         request,
-        "Transfer Failed",
-        "Failed to transfer the project. Please try again.",
+        "transfer-failed",
         expect.stringContaining("Insufficient permissions")
       );
 

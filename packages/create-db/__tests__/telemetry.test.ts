@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { createDatabaseCore } from "../src/core/database.js";
+import { agentName } from "../src/utils/agent-env.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { version: PACKAGE_VERSION } = JSON.parse(
@@ -12,6 +13,13 @@ const { version: PACKAGE_VERSION } = JSON.parse(
 
 const CONNECTION_STRING =
   "postgres://user:secret@db.example.test:5432/postgres";
+
+/** The tests themselves may run under an agent. */
+function clearAgentEnv() {
+  for (const key of Object.keys(process.env)) {
+    if (/^(CLAUDECODE$|CURSOR_AGENT$|CODEX_)/.test(key)) vi.stubEnv(key, undefined);
+  }
+}
 
 function mockCreateService() {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
@@ -50,9 +58,35 @@ function createdEvent(fetchMock: ReturnType<typeof mockCreateService>) {
 describe("create_db:database_created", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    [{ CLAUDECODE: "1" }, "claude"],
+    [{ CURSOR_AGENT: "1" }, "cursor"],
+    [{ CODEX_CI: "1" }, "codex"],
+    [{ CODEX_THREAD_ID: "private-thread-id" }, "codex"],
+    [{ CLAUDECODE: "1", CODEX_CI: "1" }, "claude"],
+    [{ CODEX_HOME: "/home/someone/.codex", OPENAI_API_KEY: "private-key" }, "none"],
+    [{}, "none"],
+  ])("names the agent, never the value of its variable (%j)", async (env, agent) => {
+    expect(agentName(env)).toBe(agent);
+
+    clearAgentEnv();
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    const fetchMock = mockCreateService();
+    await createDatabaseCore(
+      "eu-central-1",
+      "https://create.example.test",
+      "https://claim.example.test"
+    );
+    const event = createdEvent(fetchMock);
+    expect(event.properties.agent).toBe(agent);
+    expect(JSON.stringify(event)).not.toMatch(/private-|\/home\/someone/);
   });
 
   it("records the platform, CLI version and project id, plus the caller's properties", async () => {
+    clearAgentEnv();
     const fetchMock = mockCreateService();
 
     await createDatabaseCore(
@@ -74,6 +108,8 @@ describe("create_db:database_created", () => {
       "project-id": "proj_1",
       "claim-message-variant": "final",
       "agent-question-variant": agentQuestionVariant("proj_1"),
+      "agent-signup-variant": "off",
+      agent: "none",
       "cli-version": PACKAGE_VERSION,
       platform: process.platform,
       "has-json-flag": true,
