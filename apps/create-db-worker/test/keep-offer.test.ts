@@ -68,10 +68,17 @@ describe('the switch', () => {
 		for (const value of ['off', 'quiet', 'test', 'on', 'closed'] as const) {
 			expect(agentSignup({ AGENT_SIGNUP: value })).toBe(value);
 		}
-		for (const AGENT_SIGNUP of [undefined, '', 'On', 'true', ' on', 'toString']) {
+		for (const AGENT_SIGNUP of [undefined, '', ' ', 'true', 'o n', 'close', 'toString']) {
 			expect(agentSignup({ AGENT_SIGNUP })).toBe('off');
 			expect(agentOffer({ AGENT_SIGNUP }, 'proj_1')).toBeUndefined();
 		}
+	});
+
+	it('takes a value that was typed in a hurry', () => {
+		for (const AGENT_SIGNUP of ['Closed', 'CLOSED', 'closed ', '\tclosed\n']) {
+			expect(agentSignup({ AGENT_SIGNUP })).toBe('closed');
+		}
+		expect(agentOffer({ AGENT_SIGNUP: ' On' }, 'proj_1')).toBe('email');
 	});
 
 	it('offers the email to everyone when it is on, and to nobody when it is quiet or closed', () => {

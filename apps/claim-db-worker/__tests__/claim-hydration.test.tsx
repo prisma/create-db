@@ -87,6 +87,25 @@ describe("claim page hydration", () => {
     );
   });
 
+  it("prints the server's end of the claim link again, also when the browser's clock is past it", async () => {
+    const { html, container, errors } = await hydrate(
+      {
+        state: "unclaimed",
+        deletionDate: "2026-11-29T09:00:00Z",
+        claimLinkEndsAt: "2026-10-30T12:48:58Z",
+        renderedAt: SERVER_TIME,
+      },
+      SERVER_TIME + 5 * HOUR
+    );
+
+    const line =
+      "This link ends on 2026-10-30 12:48 UTC. Then use the button in our email.";
+    expect(html).toContain("(in 29 days) unless you claim it.");
+    expect(errors).toEqual([]);
+    expect(consoleError).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(line);
+  });
+
   it("hydrates the page without a deletion time", async () => {
     const { container, errors } = await hydrate({}, SERVER_TIME + 90 * 1000);
 

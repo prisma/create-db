@@ -10,16 +10,22 @@ const GIVE_UP_MS = 3000;
 export type LateStatus = {
   /** When an unclaimed database is deleted. */
   deletion?: DeletionNotice;
-  /** Set when the database is no longer waiting to be claimed; `unknown` when there is no record of why. */
-  gone?: ProjectOutcome | "unknown";
+  /** When its claim link ends, if the database lives longer (ISO 8601 UTC). */
+  claimLinkEndsAt?: string;
+  /**
+   * Set when this page can't claim the database: `unknown` when it is no longer
+   * waiting to be claimed and there is no record of why, `link_ended` when only
+   * the button in our email can still keep it.
+   */
+  gone?: ProjectOutcome | "unknown" | "link_ended";
 };
 
 /**
- * The deletion time of `projectID`, or that it was claimed or deleted already,
- * asked for once from the browser after hydration, for a page the server had
- * to render without it. Pass null to ask nothing. Undefined until there is an
- * answer, and for good when the request fails or is too slow: nothing is
- * retried or reported.
+ * The deletion time of `projectID` and the end of its claim link, or that it was
+ * claimed or deleted already or that link has ended, asked for once from the
+ * browser after hydration, for a page the server had to render without it. Pass
+ * null to ask nothing. Undefined until there is an answer, and for good when the
+ * request fails or is too slow: nothing is retried or reported.
  */
 export function useLateStatus(
   projectID: string | null
@@ -38,20 +44,31 @@ export function useLateStatus(
           { signal: controller.signal }
         );
         if (!response.ok) return;
-        const { state, outcome, deletionDate } = (await response.json()) as {
-          state?: string;
-          outcome?: string;
-          deletionDate?: string;
-        };
+        const { state, outcome, deletionDate, claimLinkEndsAt, claimLinkEnded } =
+          (await response.json()) as {
+            state?: string;
+            outcome?: string;
+            deletionDate?: string;
+            claimLinkEndsAt?: string;
+            claimLinkEnded?: boolean;
+          };
         if (state === "claimed_or_deleted") {
           const known = outcome === "claimed" || outcome === "deleted";
           setLate({ projectID, gone: known ? outcome : "unknown" });
           return;
         }
+        if (claimLinkEnded) {
+          setLate({ projectID, gone: "link_ended" });
+          return;
+        }
         // The time left is counted from the response's own Date header: the
         // browser's clock can be wrong. Without the header, nothing is shown.
         const now = Date.parse(response.headers.get("date") ?? "");
-        setLate({ projectID, deletion: describeDeletion(deletionDate, now) });
+        setLate({
+          projectID,
+          deletion: describeDeletion(deletionDate, now),
+          claimLinkEndsAt,
+        });
       } catch {
         // The page keeps the text it has.
       }

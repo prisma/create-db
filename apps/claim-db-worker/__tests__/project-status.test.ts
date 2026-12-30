@@ -1,5 +1,5 @@
 // A database's state before sign-in (DR-9408): the lookup and GET /api/status.
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const limit = vi.hoisted(() => vi.fn());
@@ -271,6 +271,114 @@ describe("deletion time of an unclaimed database", () => {
     >;
     expect(older).toEqual({ state: "unclaimed" });
     expect(Object.keys(older)).toEqual(["state"]);
+  });
+});
+
+// A database that somebody asked to keep by email lives longer than its public
+// claim link.
+describe("end of the claim link of an unclaimed database", () => {
+  const getDeletionDate = vi.fn();
+  const getClaimLinkEnd = vi.fn();
+  const NOW = Date.UTC(2026, 11, 29, 12, 0, 0);
+  const DELETION_DATE = "2027-01-28T09:00:00Z";
+  const AHEAD = "2026-12-29T12:00:01Z";
+  const PASSED = "2026-12-29T12:00:00Z";
+  // 72 hours from now, and a minute for two clocks that disagree slightly.
+  const LATEST_FIRST = "2027-01-01T12:01:00Z";
+  const LATER = "2027-01-01T12:01:01Z";
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    getDeletionDate.mockReset().mockResolvedValue(DELETION_DATE);
+    getClaimLinkEnd.mockReset().mockResolvedValue(AHEAD);
+    context.mockReturnValue({
+      env: {
+        CLAIM_DB_RATE_LIMITER: { limit },
+        CREATE_DB_WORKER: { getDeletionDate, getClaimLinkEnd },
+      },
+    });
+    mockFetch.mockResolvedValue({ ok: true, status: 200 });
+  });
+
+  afterEach(() => {
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["ahead", AHEAD, { claimLinkEndsAt: AHEAD }],
+    ["reached", PASSED, { claimLinkEndsAt: PASSED, claimLinkEnded: true }],
+  ])("comes as the create-db worker sent it, with whether it has passed: %s", async (_, endsAt, fields) => {
+    const unclaimed = { state: "unclaimed", deletionDate: DELETION_DATE };
+    getClaimLinkEnd.mockResolvedValue(endsAt);
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({ ...unclaimed, ...fields });
+    expect(getClaimLinkEnd).toHaveBeenCalledExactlyOnceWith("proj_a");
+
+    const response = await status("projectID=proj_a");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    // `state` keeps the value released CLIs know.
+    await expect(response.json()).resolves.toEqual({ ...unclaimed, ...fields });
+  });
+
+  it("does not need a deletion time", async () => {
+    getDeletionDate.mockResolvedValue(null);
+    await expect(readProjectStatus("proj_a")).resolves.toEqual({
+      state: "unclaimed",
+      claimLinkEndsAt: AHEAD,
+    });
+  });
+
+  // More time than a new database gets means that the link ends sooner. The
+  // deletion time alone would then promise a link that works until that time.
+  it.each<[string, unknown]>([
+    ["has none", async () => null],
+    ["fails", () => Promise.reject(new Error("worker down"))],
+    ["answers with a word", async () => "soon"],
+    ["is older than this field", undefined],
+  ])("is left out when the create-db worker %s, and so is a deletion time it would belong to", async (_, answer) => {
+    context.mockReturnValue({
+      env: {
+        CLAIM_DB_RATE_LIMITER: { limit },
+        CREATE_DB_WORKER: { getDeletionDate, getClaimLinkEnd: answer },
+      },
+    });
+    for (const [deletionDate, expected] of [
+      [LATEST_FIRST, { state: "unclaimed", deletionDate: LATEST_FIRST }],
+      [LATER, { state: "unclaimed" }],
+      [DELETION_DATE, { state: "unclaimed" }],
+    ] as const) {
+      getDeletionDate.mockResolvedValue(deletionDate);
+      await expect(readProjectStatus("proj_a")).resolves.toEqual(expected);
+      const response = await status("projectID=proj_a");
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual(expected);
+    }
+  });
+
+  it.each([
+    ["250 ms", undefined, 250],
+    ["the time its caller has left, when that is less", 180, 180],
+  ])("costs a slow lookup the end of the link and nothing else, after %s", async (_, timeLeft, waited) => {
+    getDeletionDate.mockResolvedValue(LATEST_FIRST);
+    getClaimLinkEnd.mockReturnValue(new Promise(() => {}));
+    let settled: unknown;
+    const lookup = readProjectStatus("proj_a", undefined, timeLeft).then((value) => (settled = value));
+
+    // Both are asked for at once, so they share the time.
+    await vi.advanceTimersByTimeAsync(waited - 1);
+    expect(getClaimLinkEnd).toHaveBeenCalledTimes(1);
+    expect(settled).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(lookup).resolves.toEqual({ state: "unclaimed", deletionDate: LATEST_FIRST });
+  });
+
+  it("is never reported for a database that is claimed, deleted or in an unknown state", async () => {
+    getClaimLinkEnd.mockResolvedValue(PASSED);
+    for (const [code, state] of [[404, "claimed_or_deleted"], [500, "unknown"]] as const) {
+      mockFetch.mockResolvedValue({ ok: false, status: code });
+      await expect(readProjectStatus("proj_a")).resolves.toEqual({ state });
+    }
   });
 });
 

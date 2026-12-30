@@ -56,7 +56,7 @@ An unclaimed database lives for 72 hours at most. A user can also keep it withou
 
 - Both take and return JSON. [`src/keep/contract.ts`](src/keep/contract.ts) has every answer. An error looks like an error of `create-db --json`.
 - If the platform refuses a request, the earlier deletion time comes back. If it gives no clear answer, the later one stays, and the same request can be sent again.
-- For the page behind the button, the claim worker can call `readKeepLink`, `confirmKeepLink` and `declineKeepLink` through its service binding. After "This wasn't me", the database is deleted 72 hours later at most, unless somebody has asked with another address since. `getClaimLinkEnd` says when the public claim link stops working: at the first deletion time, also when the database lives longer.
+- For the page behind the button, the claim worker can call `readKeepLink`, `confirmKeepLink` and `declineKeepLink` through its service binding. After "This wasn't me", the database is deleted 72 hours later at most, unless somebody has asked with another address since. If that stops half-way, opening the link again finishes it. `getClaimLinkEnd` says when the public claim link stops working: at the first deletion time, also when the database lives longer.
 - `agentOffer` in the answer of `POST /create` says what an agent should offer the user when its task is done: `email`, or `link` for the claim link. Only requests from the `create-db` command get it.
 - The PostHog events are `create_db:keep_requested`, `create_db:keep_failed`, `create_db:keep_page_viewed`, `create_db:keep_declined` and `create_db:claim_successful`. There are none for a database that somebody asked to keep with telemetry off.
 
@@ -70,9 +70,11 @@ An unclaimed database lives for 72 hours at most. A user can also keep it withou
 | `on` | `email` | works | work |
 | `closed` | none | refused | do not work. "This wasn't me" still does |
 
+Upper case and spaces around the value do not matter. Any other value counts as `off`, which leaves the codes and buttons working.
+
 The variable `PLATFORM_API_URL` sends these calls, and no others, to another address than `https://api.prisma.io`, for tests.
 
-**Rolling back:** once a deletion time has moved, never go back to a version without the check in [`src/delete-project.ts`](src/delete-project.ts) and the date check in [`src/delete-stale-workflow.ts`](src/delete-stale-workflow.ts). The daily sweep of an older version deletes everything older than 72 hours, so it would also delete every database that somebody asked to keep. To stop new requests, use the switch.
+**Rolling back:** once a deletion time has moved, never go back to a version without the check in [`src/delete-project.ts`](src/delete-project.ts) and the date check in [`src/delete-stale-workflow.ts`](src/delete-stale-workflow.ts). The daily sweep of an older version deletes everything older than 72 hours, so it would also delete every database that somebody asked to keep. A version without `getClaimLinkEnd` would let claim links work again that have ended. To stop new requests, use the switch.
 
 ## Key Files
 
@@ -131,4 +133,4 @@ Each create whose upstream answer is JSON writes one data point to the `create_d
 
 When the create request carries an `analytics` event, that PostHog event gets the same two values as `upstream-duration-ms` and `upstream-status-code`. Nothing is recorded when the upstream call throws or its answer is not JSON. Older data points lack the numbers, the region or both, so leave them out of averages and comparisons.
 
-[Cloudflare Dashboard](https://dash.cloudflare.com/0ef7f922ce028e16c1a44d98c86511b0/workers/services/view/create-db-worker/production/metrics)
+[Cloudflare Dashboard](https://dash.cloudflare.com/16b32bbb36161aca01a6357a37bc453e/workers/services/view/create-db-worker/production/metrics)
