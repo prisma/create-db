@@ -28,6 +28,11 @@ import {
 import { type LateStatus, useLateStatus } from "@/lib/use-late-status";
 import type { ProjectOutcome, ProjectState } from "@/lib/project-status";
 
+const GONE_HEADINGS: Record<ProjectOutcome, string> = {
+  claimed: "Already claimed",
+  deleted: "This database was deleted",
+};
+
 /**
  * In place of the deletion notice, when the page learns only in the browser
  * that it can't claim the database. At most two lines, like the notice.
@@ -121,8 +126,8 @@ export function ClaimContent({
 
   // Asked for only when the server rendered the page without a time, or
   // without saying which of claimed and deleted it was. The answer changes the
-  // notice alone, also for a database that turns out to be claimed or deleted,
-  // so the button never changes under the pointer.
+  // notice, and the heading of a page that said it didn't know which. It never
+  // changes or moves the button, which can be under the pointer.
   const late = useLateStatus(
     deletionDate || outcome || linkEnded || pathname.includes("/test/")
       ? null
@@ -232,7 +237,7 @@ export function ClaimContent({
         <PrismaPostgresLogo />
 
         <h1 className="text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06]">
-          Already claimed
+          {GONE_HEADINGS.claimed}
         </h1>
 
         <div className="mt-10">
@@ -257,7 +262,7 @@ export function ClaimContent({
         <PrismaPostgresLogo />
 
         <h1 className="text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06]">
-          This database was deleted
+          {GONE_HEADINGS.deleted}
         </h1>
 
         <div className="mt-10">
@@ -276,13 +281,21 @@ export function ClaimContent({
   }
 
   if (state === "claimed_or_deleted") {
+    const lateHeading =
+      late?.gone === "claimed" || late?.gone === "deleted"
+        ? GONE_HEADINGS[late.gone]
+        : undefined;
     return (
       <StatePanel>
         <Mascot expression="thinking" alt="Prismo, the Prisma mascot, thinking" className="mb-8 w-28 sm:w-32" />
         <PrismaPostgresLogo />
 
-        <h1 className="text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06]">
-          This database may already be claimed or expired
+        {/* A late heading is shorter: the first one keeps its room, so the button stays where it is. */}
+        <h1 className="grid text-balance text-[clamp(2.25rem,5vw,3.75rem)] leading-[1.06] *:[grid-area:1/1]">
+          {lateHeading && <span className="self-end">{lateHeading}</span>}
+          <span className={lateHeading && "invisible"} aria-hidden={lateHeading ? true : undefined}>
+            This database may already be claimed or expired
+          </span>
         </h1>
 
         <div className="mt-10">

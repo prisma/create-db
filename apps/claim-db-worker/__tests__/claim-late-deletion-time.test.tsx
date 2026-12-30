@@ -328,6 +328,7 @@ describe("a database that turns out to be claimed or deleted", () => {
   const CLAIMED = "This database is already claimed. Open the Console";
   const DELETED = "This database was deleted. Sign in to create a new one.";
   const UNKNOWN = "This database may already be claimed or expired. Sign in to check.";
+  const MAY_BE = "This database may already be claimed or expired";
 
   it.each([
     ["claimed", { outcome: "claimed" }, CLAIMED],
@@ -353,17 +354,19 @@ describe("a database that turns out to be claimed or deleted", () => {
   });
 
   it.each([
-    ["claimed", { outcome: "claimed" }, CLAIMED],
-    ["deleted", { outcome: "deleted" }, DELETED],
-    ["still not known", {}, "Or create a new database with npx create-db@latest"],
-  ])("says which of the two when the server could not: %s", async (_, body, text) => {
+    ["claimed", { outcome: "claimed" }, CLAIMED, "Already claimed"],
+    ["deleted", { outcome: "deleted" }, DELETED, "This database was deleted"],
+    ["still not known", {}, "Or create a new database with npx create-db@latest", MAY_BE],
+  ])("says which of the two when the server could not: %s", async (_, body, text, heading) => {
     fetchMock.mockResolvedValue(answer({ state: "claimed_or_deleted", ...body }));
     render(<ClaimContent state="claimed_or_deleted" />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName(MAY_BE);
     const button = screen.getByRole("button", { name: "Sign in to check" });
     expect(notice()).toBe("Or create a new database with npx create-db@latest");
 
     await wait(10_000);
     expect(notice()).toBe(text);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName(heading);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Sign in to check" })).toBe(button);
     expect(button).toBeEnabled();

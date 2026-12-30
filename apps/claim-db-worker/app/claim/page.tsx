@@ -54,9 +54,8 @@ export default async function ClaimPage({
 // one shared deadline so a slow dependency cannot hold up sign-in.
 const PAGE_STATUS_TIMEOUT_MS = 350;
 
-// The deletion time and the outcome are extras. Their lookups have to give up
-// this long before the deadline, so that a slow answer cannot cost the page
-// its state.
+// The deletion time is an extra. Its lookup has to give up this long before the
+// deadline, so that a slow answer cannot cost the page its state.
 const DETAIL_MARGIN_MS = 50;
 
 async function claimPageStatus(projectID: string) {
@@ -77,7 +76,11 @@ async function claimPageStatus(projectID: string) {
             controller.signal,
             PAGE_STATUS_TIMEOUT_MS -
               DETAIL_MARGIN_MS -
-              (Date.now() - startedAt)
+              (Date.now() - startedAt),
+            // Nothing is left to claim, so nobody's sign-in waits: give the
+            // lookup its own limit, 1 s, to say whether it was claimed or
+            // deleted, instead of a page that says it doesn't know.
+            () => clearTimeout(timer)
           )
         : undefined
     );
