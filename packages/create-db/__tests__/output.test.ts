@@ -128,6 +128,21 @@ describe("writeEnvFile", () => {
     );
   });
 
+  it("lists a key as replaced only when another value is gone", () => {
+    const write = (content: string) => {
+      fs.writeFileSync(envFilePath, content);
+      return writeEnvFile(envFilePath, "postgresql://new", "https://claim");
+    };
+    const nothing = { success: true, replaced: [], kept: [] };
+    expect(write(`DATABASE_URL=\nCLAIM_URL="" # none yet\n`)).toEqual(nothing);
+    expect(write(`export DATABASE_URL=postgresql://new\r\nCLAIM_URL='https://claim'\r\n`)).toEqual(nothing);
+    // The removed duplicate had the value that was in use.
+    expect(write(`DATABASE_URL=\nDATABASE_URL="postgresql://old"\n`)).toEqual({
+      ...nothing,
+      replaced: ["DATABASE_URL"],
+    });
+  });
+
   it("replaces DATABASE_URL and appends CLAIM_URL when the file has only DATABASE_URL", () => {
     fs.writeFileSync(envFilePath, `FOO=bar\nDATABASE_URL="postgresql://old"\n`);
 

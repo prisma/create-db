@@ -454,6 +454,43 @@ describe("after exit code 1", () => {
     expect(databases.size).toBe(count);
   });
 
+  it.each<[string, string[], string]>([
+    ["plain", [], "Run the command again in this folder within an hour"],
+    ["--quiet", ["--quiet"], "Run the command again in this folder within an hour"],
+    ["--json", ["--json"], "Run the command again in this folder within an hour"],
+    [
+      "--idempotency-key",
+      ["--json", "--idempotency-key", "5b0c4a3e-93f1-4d6e-8a57-2f6f0c1f7a11"],
+      "Run the command again with the same key",
+    ],
+  ])("of a 408, the hint says to run it again, and that works: %s", async (_, args, hint) => {
+    steps = [{ status: 408, error: "busy" }];
+    const first = await start(args);
+    expect(first.exitCode).toBe(1);
+    expect(first.stderr + first.stdout).toContain(hint);
+    expect(first.stderr + first.stdout).not.toContain("fail the same way");
+    if (args.includes("--json")) {
+      expect(JSON.parse(first.stdout)).toMatchObject({ status: 408, retryable: true });
+    }
+    expect((await start(args)).exitCode).toBe(0);
+    expect(requests[1]!.key).toBe(requests[0]!.key);
+    expect(databases.size).toBe(1);
+  });
+
+  it("of a 409, the hint says to retry, and that works", async () => {
+    const refusal = { status: 409, error: "other" };
+    steps = [refusal, refusal];
+    const first = await start(["--quiet"]);
+    expect(first.exitCode).toBe(1);
+    expect(first.stderr).toBe("No.\nRetry in a few seconds.");
+    expect(JSON.parse((await start(["--json"])).stdout)).toMatchObject({
+      status: 409,
+      retryable: true,
+      hint: "Retry in a few seconds.",
+    });
+    expect((await start(["--quiet"])).exitCode).toBe(0);
+  });
+
   it.each<[string, () => void]>([
     ["a missing connection string", () => (hasConnectionString = false)],
     ["a lost answer", () => (steps = ["drop", "drop", "drop"])],

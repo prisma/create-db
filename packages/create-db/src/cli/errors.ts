@@ -169,13 +169,25 @@ export class CliError extends Error {
 }
 
 /**
+ * What Node.js itself saw: it reads its proxy settings when it starts, so the
+ * ones that services.ts later loads from .env have no effect.
+ */
+const STARTUP_ENV = { ...process.env };
+
+/**
  * Node.js uses the proxy of the environment only when told to, so the command
  * can fail where npx and curl work. The versions are the ones the Node.js
  * documentation names for NODE_USE_ENV_PROXY.
  */
-export function proxyHint(env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function proxyHint(
+  env: NodeJS.ProcessEnv = STARTUP_ENV,
+  execArgv: string[] = process.execArgv
+): string | undefined {
   const hasProxy = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy;
-  return hasProxy && env.NODE_USE_ENV_PROXY !== "1"
+  const isUsed =
+    env.NODE_USE_ENV_PROXY === "1" ||
+    [...execArgv, ...(env.NODE_OPTIONS ?? "").split(/\s+/)].includes("--use-env-proxy");
+  return hasProxy && !isUsed
     ? "A proxy is set in the environment: with Node.js 22.21+ or 24+, run the command with NODE_USE_ENV_PROXY=1."
     : undefined;
 }
@@ -193,6 +205,12 @@ export function serviceUnreachableError(): CliError {
   );
 }
 
+/** What running the command again does when nobody can say whether a database exists. */
+function noAnswerHint(key?: CreateKey): string {
+  if (key?.isKept) return HINTS.no_answer_key_kept;
+  return key?.source === "explicit" ? HINTS.no_answer_explicit_key : HINTS.no_answer;
+}
+
 /**
  * The create request went out and no usable answer came back, so nobody can say
  * whether a database exists.
@@ -205,11 +223,7 @@ export function noAnswerError(cause?: unknown, status?: number, key?: CreateKey)
     `The create request was sent, but its result is not known${status === undefined ? "" : ` (HTTP ${status})`}. A database may have been created.`,
     {
       retryable: true,
-      hint: key?.isKept
-        ? HINTS.no_answer_key_kept
-        : key?.source === "explicit"
-          ? HINTS.no_answer_explicit_key
-          : HINTS.no_answer,
+      hint: noAnswerHint(key),
     }
   );
   error.cause = cause;
@@ -427,15 +441,21 @@ export function databaseErrorToJson(err: DatabaseError, key?: CreateKey): CliJso
     };
   }
 
-  // A 5xx, or no status at all (a broken response), may pass on a retry.
-  const retryable = err.status === undefined || err.status >= 500;
+  const refusedHint = refusedKeyHint(err, key);
+  // A 5xx, or no status at all (a broken response), may pass on a retry, and so
+  // do some refusals, unless the service refused the key itself.
+  const retryable =
+    err.status === undefined ||
+    err.status >= 500 ||
+    (PASSING_STATUSES.has(err.status) && !refusedHint);
+  // A server in between can send a 408 after the service made the database.
+  const retryHint = key && err.status === 408 ? noAnswerHint(key) : HINTS.api_error_retryable;
   return {
     success: false,
     error: "api_error",
     message: err.message,
     retryable,
-    hint:
-      refusedKeyHint(err, key) ?? (retryable ? HINTS.api_error_retryable : HINTS.api_error_client),
+    hint: refusedHint ?? (retryable ? retryHint : HINTS.api_error_client),
     ...(err.status !== undefined ? { status: err.status } : {}),
     // Kept from the service error printed before this change.
     ...(err.raw !== undefined ? { raw: err.raw } : {}),
@@ -471,10 +491,13 @@ const EXAMPLE_VALUES: Record<string, string> = {
   "--user-agent": "my-agent/1.0",
 };
 
-/** The parser reads a flag without its value as `true` and complains about the type. */
+/**
+ * The parser reads a flag without its value as `true` and complains about the
+ * type, on one line for each such flag.
+ */
 function withMissingValue(message: string): string {
   return message.replace(
-    /^(error: )?option '(?:-\w, )?(--env|--region|--user-agent) [^']*' argument 'true' is invalid\.[^\n]*/,
+    /^(error: )?option '(?:-\w, )?(--env|--region|--user-agent) [^']*' argument 'true' is invalid\.[^\n]*/gm,
     (_, prefix = "", flag: string) =>
       `${prefix}${flag} needs a value, for example ${flag} ${EXAMPLE_VALUES[flag]}`
   );

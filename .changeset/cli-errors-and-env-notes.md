@@ -4,11 +4,12 @@
 
 `create-db` now works when the `.env` file of the current folder can't be read. Before, it stopped without creating a database.
 
-`--env` with `--json` or `--quiet` now says on stderr which existing keys it replaced. The `--json` output has a new field `envFile` with the path and the names of the written and replaced keys, never their values. It is there only when `--env` wrote a file.
+`--env` with `--json` or `--quiet` now says on stderr which existing keys had another value that it replaced. The `--json` output has a new field `envFile` with the path and the names of the written and replaced keys, never their values. It is there only when `--env` wrote a file.
 
 Errors say more about what to do:
 
 - A failed create prints the hint and the retry time without `--json` too.
+- After an HTTP 408 or 409 the hint says to run the command again, and `retryable` in the `--json` error is `true`. Before, it said that the command would fail the same way.
 - When the service accepts the connection but does not answer the first checks within 10 seconds, the command ends with `service_unreachable` instead of hanging. The create request has no new limit.
 - When the service can't be reached and a proxy is set in the environment, the hint names `NODE_USE_ENV_PROXY=1`.
 - `create-db status` without a database in `.env` now suggests `--env <file>` before creating a new one.

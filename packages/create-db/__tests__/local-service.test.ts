@@ -461,6 +461,21 @@ describe("service errors", () => {
     expect(status.stderr).toContain("NODE_USE_ENV_PROXY=1");
   });
 
+  it("reads the proxy settings that Node.js started with, not the ones in .env", async () => {
+    const proxy = "HTTPS_PROXY=http://127.0.0.1:9";
+    const CREATE_DB_WORKER_URL = await closedPortUrl();
+    fs.writeFileSync(path.join(workDir, ".env"), `${proxy}\n`);
+    const inFile = await runCli([], { CREATE_DB_WORKER_URL });
+    expect(inFile.exitCode).toBe(1);
+    expect(inFile.stderr).toBe(UNREACHABLE);
+    fs.writeFileSync(path.join(workDir, ".env"), "NODE_USE_ENV_PROXY=1\n");
+    const switchInFile = await runCli([], {
+      CREATE_DB_WORKER_URL,
+      HTTPS_PROXY: "http://127.0.0.1:9",
+    });
+    expect(switchInFile.stderr).toContain("NODE_USE_ENV_PROXY=1");
+  });
+
   it("flushes the message of a failed request to a slow stderr pipe", async () => {
     const result = await runCli(REGION, {
       CREATE_DB_WORKER_URL: await closedPortUrl(),
@@ -643,6 +658,22 @@ describe("claim link handoff", () => {
     });
   });
 
+  it("does not say that an empty or equal value was replaced", async () => {
+    serviceDeletionDate = "2099-01-01T00:00:00Z";
+    fs.writeFileSync(path.join(workDir, ".env"), 'DATABASE_URL=\nCLAIM_URL=""\n');
+    const args = ["--env", ".env", "--region", "us-east-1"];
+    // The stand-in returns the same database each time.
+    for (let run = 0; run < 2; run++) {
+      const result = await runCli(["--json", ...args]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(JSON.parse(result.stdout).envFile).toMatchObject({
+        written: ["DATABASE_URL", "CLAIM_URL", "DATABASE_EXPIRES_AT"],
+        replaced: [],
+      });
+    }
+  });
+
   it("--json has an envFile only when --env wrote a file", async () => {
     const run = async (...args: string[]) =>
       runCli(["--json", "--region", "us-east-1", ...args]);
@@ -656,6 +687,10 @@ describe("claim link handoff", () => {
 
     returnConnectionString = false;
     onCreate = undefined;
+    fs.writeFileSync(
+      path.join(workDir, ".env"),
+      "DATABASE_URL=postgresql://old\nCLAIM_URL=https://old.test\nDATABASE_EXPIRES_AT=2020-01-01T00:00:00Z\n"
+    );
     const kept = JSON.parse((await run("--env", ".env")).stdout);
     expect(kept).toMatchObject({
       error: "no_connection_string",

@@ -130,7 +130,7 @@ CREATE_DB_IDEMPOTENCY_KEY="$(cat .create-db-key)" npx create-db --region us-east
 - Pass the same `--region` and `--ttl` each time. With other values the command fails.
 - If the database was claimed or deleted, or the key was used for five new connection strings, the command fails and creates nothing. Use a new key for another database.
 
-Behind an HTTP proxy, set `NODE_USE_ENV_PROXY=1` (Node.js 22.21+ or 24+): Node.js does not use `HTTP_PROXY` and `HTTPS_PROXY` by itself. The check that waits for the database does not go through the proxy.
+Behind an HTTP proxy, set `NODE_USE_ENV_PROXY=1` (Node.js 22.21+ or 24+): Node.js does not use `HTTP_PROXY` and `HTTPS_PROXY` by itself. Set all of them in the environment of the command: in `.env` they have no effect. The check that waits for the database does not go through the proxy.
 
 `--interactive` needs a terminal for input and for the region picker. The picker
 uses stdout by default and stderr with `--json`. In CI or an agent, use
@@ -268,7 +268,7 @@ The JSON contains the database password in `connectionString` and `pooledConnect
 
 Add `--env <path>` to also write `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and leaves any existing `DATABASE_URL` unchanged. A path that can't be written, or is empty, is an error before anything is created. If the write fails later, the JSON is still printed and the command exits with code 1.
 
-With `--env`, the object also has `envFile`, once the file is written. It has key names only, never values. `written` lists every key the file got from this run, and `replaced` the ones of them that already had a value there, which is now gone:
+With `--env`, the object also has `envFile`, once the file is written. It has key names only, never values. `written` lists every key the file got from this run, and `replaced` the ones of them that had another value there, which is now gone:
 
 ```json
 "envFile": {
@@ -324,7 +324,7 @@ When using `--json` with `regions`, the output is an array of region objects:
 
 ### Environment File Output
 
-When using `--env`, the following variables are written to the specified file. If the file already has `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` or `DATABASE_EXPIRES_AT`, that line gets the new value in place, and any later duplicate of the key is removed; keys it lacks are appended. Other lines are left unchanged. When a line got a new value, the CLI names its key: in the `Wrote ...` line, or on stderr with `--json` and `--quiet`.
+When using `--env`, the following variables are written to the specified file. If the file already has `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` or `DATABASE_EXPIRES_AT`, that line gets the new value in place, and any later duplicate of the key is removed; keys it lacks are appended. Other lines are left unchanged. When another value was replaced, the CLI names its key: in the `Wrote ...` line, or on stderr with `--json` and `--quiet`.
 
 ```env
 DATABASE_URL="postgresql://user:pass@host:5432/postgres?sslmode=require"
@@ -353,7 +353,7 @@ A path for `--env` that is empty or can't be written, such as one in a folder th
 
 If the service created a project without a connection string, use the claim URL to claim that project and get it there. If the exit code was 1, as it is with `--json`, you can also run the command again in the same folder within an hour to get one. If it was 0, a warning on stderr says that there is no connection string, and running the command again creates another database. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which still points to the previous database.
 
-Without `--json`, a failed command prints the message, the hint and the retry time, if the service sent one, on stderr.
+Without `--json`, a failed create request prints the message, the hint and, if the service sent one, the retry time on stderr.
 
 For errors with `success: false`, `error` says what failed, `retryable` says whether another attempt can work, and `hint` says what to do.
 
@@ -379,7 +379,7 @@ For errors with `success: false`, `error` says what failed, `retryable` says whe
 | `interactive_needs_tty` | `false` | `--interactive` without a terminal |
 | `service_unreachable` | `true` | The Prisma Postgres API can't be reached or does not answer within 10 seconds, or the result of the create request is not known. The message then says that a database may have been created, and `hint` says what running the command again does |
 | `rate_limited` | `true` | Too many requests; `retryAfterSeconds` is included when the service says how long to wait |
-| `api_error` | `true` for a 5xx, a missing HTTP status or a create whose result is not known, otherwise `false` | The API refused the request or returned an unusable response |
+| `api_error` | `true` for a 5xx, a 408, a missing HTTP status, a create whose result is not known, or a 409 that is not about the idempotency key, otherwise `false` | The API refused the request or returned an unusable response |
 | `no_connection_string` | `true` when running the command again gives the same database, otherwise `false` | The database was created without a connection string; `claimUrl`, `deletionDate` and `projectId` are included |
 | `unexpected_error` | `false` | Anything else |
 

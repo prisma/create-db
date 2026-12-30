@@ -78,6 +78,16 @@ describe("a flag that the parser misread", () => {
     );
   });
 
+  it("says it for every flag without a value", () => {
+    const message = `${missing("-r, --region", 'Invalid option: expected one of "us-east-1"')}\nerror: ${missing("-e, --env", NOT_A_STRING)}`;
+    const text =
+      "--region needs a value, for example --region us-east-1\nerror: --env needs a value, for example --env .env";
+    expect(argumentErrorToJson(message)).toMatchObject({ error: "invalid_region", message: text });
+    expect(plainArgumentError(`error: ${message}\n\nUsage: create-db`)).toBe(
+      `error: ${text}\n\nUsage: create-db`
+    );
+  });
+
   it("says how to write joined short flags", () => {
     const joined = (value: string) =>
       `option '-c, --copy' argument '${value}' is invalid. Invalid input: expected boolean, received string`;
@@ -112,6 +122,9 @@ describe("proxyHint", () => {
       expect(proxyHint(env)).not.toContain("proxy.test");
       expect(proxyHint({ ...env, NODE_USE_ENV_PROXY: "1" })).toBeUndefined();
       expect(proxyHint({ [name]: "" })).toBeUndefined();
+      expect(proxyHint({ ...env, NODE_OPTIONS: "--no-warnings --use-env-proxy" })).toBeUndefined();
+      expect(proxyHint({ ...env, NODE_OPTIONS: "--no-warnings" })).toBeDefined();
+      expect(proxyHint(env, ["--use-env-proxy"])).toBeUndefined();
     }
   );
 });

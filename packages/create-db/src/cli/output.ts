@@ -1,5 +1,6 @@
 import { intro, outro, cancel, log, spinner as clackSpinner } from "@clack/prompts";
 import { spawnSync } from "child_process";
+import dotenv from "dotenv";
 import fs from "fs";
 import { Writable } from "node:stream";
 import path from "path";
@@ -561,6 +562,12 @@ export function writeEnvFile(
 
       const [, lead, name, inlineComment = "", cr] = match;
       const key = name as EnvKey;
+      const isKept = key === "DATABASE_URL" && connectionString === null;
+      // Only a value that is gone counts: an empty or equal one lost nothing.
+      const oldValue = dotenv.parse(line)[key];
+      if (!isKept && oldValue && oldValue !== values[key] && !replaced.includes(key)) {
+        replaced.push(key);
+      }
       if (seen.has(key)) {
         changed = true;
         if (isComment(lines.at(-1)) && lines.slice(0, -1).some(isComment)) {
@@ -570,14 +577,13 @@ export function writeEnvFile(
       }
 
       seen.add(key);
-      if (key === "DATABASE_URL" && connectionString === null) {
+      if (isKept) {
         kept.push(key);
         lines.push(line);
         continue;
       }
 
       changed = true;
-      replaced.push(key);
       if (!commentWritten) {
         commentWritten = true;
         lines.push(comment + cr);
