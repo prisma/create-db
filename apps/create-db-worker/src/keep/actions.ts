@@ -196,7 +196,22 @@ async function recordLostClaim(context: KeepContext, projectId: string, token: s
 	}
 }
 
-/** What the page behind the button shows. Decides nothing, because some mail systems open every link. */
+/**
+ * Finishes a "This wasn't me" that stopped half-way: the platform has stored it,
+ * and the record here still has a request. That one can also be a newer one with
+ * another address. The platform knows, and then nothing changes.
+ */
+async function finishDecline(context: KeepContext, projectId: string, token: string): Promise<void> {
+	const dates = await ask(() => projectRecord(context.env.PROJECT_EXPIRY, projectId).readDates());
+	if (dates?.hasOpenRequest) {
+		await declineKeepLink(context, token);
+	}
+}
+
+/**
+ * What the page behind the button shows. Decides nothing, because some mail
+ * systems open every link. It only finishes what the user has decided before.
+ */
 export async function readKeepLink(context: KeepContext, token: string): Promise<KeepView> {
 	const link = isToken(token) ? await readLink(context.env, token) : undefined;
 	if (!link?.ok) {
@@ -206,6 +221,9 @@ export async function readKeepLink(context: KeepContext, token: string): Promise
 	sendEvent(context, { projectId, telemetry: true }, 'keep_page_viewed', { 'project-id': projectId });
 	if (link.state === 'kept') {
 		void goesOn(context, recordLostClaim(context, projectId, token));
+	}
+	if (link.state === 'declined') {
+		void goesOn(context, finishDecline(context, projectId, token));
 	}
 	if (link.state !== 'open') {
 		return { state: link.state };

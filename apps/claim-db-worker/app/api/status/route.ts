@@ -9,9 +9,13 @@ import { buildRateLimitKey } from "@/lib/server/ratelimit";
  * 200 for `unclaimed` and `claimed_or_deleted`, 503 for `unknown`. An
  * unclaimed database also has `deletionDate`, the time it is deleted (ISO
  * 8601 UTC), and a `claimed_or_deleted` one has `outcome`, `claimed` or
- * `deleted`, each when the create-db worker has a record of it. Released CLIs
- * reject a `state` they don't know, so the outcome is a field of its own. No
- * ids, owner or upstream text. Rate limited like the rest of the claim worker.
+ * `deleted`, each when the create-db worker has a record of it. An unclaimed
+ * database that somebody asked to keep by email lives longer than its public
+ * claim link: `claimLinkEndsAt` is the time the link ends, in the same form,
+ * and `claimLinkEnded` is `true` from then on. Released CLIs reject a `state`
+ * they don't know, so the outcome and the ended link are fields of their own.
+ * No ids, owner or upstream text. Rate limited like the rest of the claim
+ * worker.
  */
 export async function GET(request: NextRequest) {
   const headers = { "Cache-Control": "no-store" };
@@ -47,6 +51,10 @@ export async function GET(request: NextRequest) {
     {
       state: status.state,
       ...(status.deletionDate ? { deletionDate: status.deletionDate } : {}),
+      ...(status.claimLinkEndsAt
+        ? { claimLinkEndsAt: status.claimLinkEndsAt }
+        : {}),
+      ...(status.claimLinkEnded ? { claimLinkEnded: true } : {}),
       ...(status.outcome ? { outcome: status.outcome } : {}),
     },
     {

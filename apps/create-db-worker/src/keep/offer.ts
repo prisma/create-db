@@ -7,9 +7,14 @@ const SWITCH_VALUES = ['off', 'quiet', 'test', 'on', 'closed'] as const;
 export type AgentSignup = (typeof SWITCH_VALUES)[number];
 export type AgentSignupEnv = { AGENT_SIGNUP?: string };
 
-/** The value of the switch. A missing or unknown one is `off`. */
+/**
+ * The value of the switch, in any case and with spaces around it: it is typed
+ * by hand, and `closed` may have to work at once. A missing or unknown one is
+ * `off`.
+ */
 export function agentSignup(env: AgentSignupEnv): AgentSignup {
-	return SWITCH_VALUES.find((value) => value === env.AGENT_SIGNUP) ?? 'off';
+	const typed = env.AGENT_SIGNUP?.trim().toLowerCase();
+	return SWITCH_VALUES.find((value) => value === typed) ?? 'off';
 }
 
 /**

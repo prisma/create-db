@@ -39,6 +39,11 @@ export const ERROR_MESSAGES = {
     message:
       "Unclaimed databases are deleted after a limited time. Run npx create-db to get a new one.",
   },
+  "link-not-checked": {
+    title: "We couldn't check this link",
+    message:
+      "Nothing was changed. Please open the claim link again in a minute.",
+  },
   unexpected: {
     title: "Unexpected Error",
     message: "An unexpected error occurred. Please try again.",

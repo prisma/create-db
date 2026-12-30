@@ -26,6 +26,8 @@ type ContentProps = {
   state?: string;
   outcome?: string;
   deletionDate?: string;
+  claimLinkEndsAt?: string;
+  claimLinkEnded?: boolean;
   renderedAt?: number;
 };
 
@@ -68,6 +70,17 @@ describe("claim page state lookup", () => {
       state: "claimed_or_deleted",
       outcome: "deleted",
     });
+  });
+
+  it("hands over when the claim link ends, and that it has ended", async () => {
+    const status = {
+      state: "unclaimed",
+      deletionDate: "2027-01-28T09:00:00Z",
+      claimLinkEndsAt: "2026-12-30T08:15:30Z",
+      claimLinkEnded: true,
+    };
+    readProjectStatus.mockResolvedValue(status);
+    await expect(renderedProps({ projectID: "proj_a" })).resolves.toMatchObject(status);
   });
 
   it("stops waiting for a slow lookup and cancels the request", async () => {

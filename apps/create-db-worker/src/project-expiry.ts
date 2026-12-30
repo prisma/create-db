@@ -175,10 +175,18 @@ export class ProjectExpiry extends DurableObject {
 		return ifAhead(await this.ctx.storage.get<number>('deleteAt'));
 	}
 
-	/** The deletion time as `read` gives it, the end of the claim link, and whether events about this project are off. */
-	async readDates(): Promise<{ deleteAt: number | null; claimLinkEndsAt: number | null; noEvents: boolean }> {
-		const { deleteAt, claimLinkEndsAt, noEvents } = await this.#load();
-		return { deleteAt: ifAhead(deleteAt), claimLinkEndsAt: claimLinkEndsAt ?? null, noEvents: noEvents === true };
+	/**
+	 * The deletion time as `read` gives it, the end of the claim link, whether the
+	 * project is kept for a request, and whether events are off.
+	 */
+	async readDates(): Promise<{ deleteAt: number | null; claimLinkEndsAt: number | null; hasOpenRequest: boolean; noEvents: boolean }> {
+		const { deleteAt, claimLinkEndsAt, keepRequests = {}, noEvents } = await this.#load();
+		return {
+			deleteAt: ifAhead(deleteAt),
+			claimLinkEndsAt: claimLinkEndsAt ?? null,
+			hasOpenRequest: Object.keys(keepRequests).length > 0,
+			noEvents: noEvents === true,
+		};
 	}
 
 	/**
@@ -253,18 +261,22 @@ export class ProjectExpiry extends DurableObject {
 	/**
 	 * "This wasn't me", pressed at this time. It ends the requests that the
 	 * platform had answered by then. One that came later goes on, because its email
-	 * names the later time. One whose answer is not here yet waits for it. Without
-	 * any, the deletion time moves to `latest`, unless it is earlier already.
+	 * names the later time. One whose answer is not here yet waits for it, unless no
+	 * other came before: then the button can only be from its email. Without any,
+	 * the deletion time moves to `latest`, unless it is earlier already.
 	 * Returns the deletion time from now on, or null without one.
 	 */
 	async decline({ pressedAt, latest }: { pressedAt: number; latest: number }): Promise<number | null> {
-		const { deleteAt, declinedAt = 0, keepRequests = {} } = await this.#load();
+		const { deleteAt, declinedAt, keepRequests = {} } = await this.#load();
 		if (deleteAt === undefined) {
 			return null;
 		}
-		return this.#keepFor(answeredAfter(pressedAt, keepRequests), deleteAt, {
+		const [first = 0, ...others] = Object.values(keepRequests);
+		// A request from before would still be here, or have been declined.
+		const isFirst = first > Date.now() && others.length === 0 && declinedAt === undefined;
+		return this.#keepFor(isFirst ? {} : answeredAfter(pressedAt, keepRequests), deleteAt, {
 			deleteAtBefore: Math.min(deleteAt, latest),
-			declinedAt: Math.max(declinedAt, pressedAt),
+			declinedAt: Math.max(declinedAt ?? 0, pressedAt),
 		});
 	}
 

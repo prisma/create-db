@@ -97,6 +97,10 @@ describe.each(['readKeepLink', 'confirmKeepLink'] as const)('%s', (method) => {
 		if (linkState === 'kept') {
 			await project.record.storeOutcome('claimed');
 		}
+		if (linkState === 'declined') {
+			await callFromPage('declineKeepLink', testEnv);
+			services.calls.length = 0;
+		}
 		const before = await changes();
 		expect(await callFromPage(method, testEnv)).toEqual(method === 'readKeepLink' ? { state: linkState } : linkState);
 		expect(await changes()).toEqual(before);
@@ -370,14 +374,95 @@ describe('the button "This wasn\'t me"', () => {
 		expect(services.events()).toEqual([]);
 	});
 
-	it('asks to press again when the deletion time could not be moved in two tries', async () => {
+	/** The button while the record of the project cannot be reached: only the platform knows about it then. */
+	const pressHalfWay = () => {
 		const failing = { decline: () => Promise.reject(new Error('unavailable')), readDates: async () => ({}) };
-		const answer = await callFromPage('declineKeepLink', makeEnv({ PROJECT_EXPIRY: { idFromName: String, get: () => failing } }));
-		expect(answer).toBe('try_again');
+		return callFromPage('declineKeepLink', makeEnv({ PROJECT_EXPIRY: { idFromName: String, get: () => failing } }));
+	};
+
+	it('asks to press again when the deletion time could not be moved in two tries', async () => {
+		expect(await pressHalfWay()).toBe('try_again');
 		expect(services.errors()).toEqual(Array(2).fill('[keep] no answer from the record of a project'));
 
 		expect(await callFromPage('declineKeepLink', testEnv)).toBe('declined');
 		expect(await project.record.read()).toBeLessThanOrEqual(inThreeDays());
+	});
+
+	it('is finished when the page loads again after it stopped half-way', async () => {
+		await pressHalfWay();
+		const { keepUntil } = await project.stored();
+		expect(await project.record.read()).toBe(keepUntil);
+		services.calls.length = 0;
+
+		expect(await callFromPage('readKeepLink', testEnv)).toEqual({ state: 'declined' });
+		const deleteAt = await project.record.read();
+		expect(deleteAt).toBeLessThanOrEqual(inThreeDays());
+		expect(workflows(testEnv)).toEqual([[project.id, deleteAt]]);
+		const after = await changes();
+		expect(after.asked).toEqual([['decline', { token: TOKEN }]]);
+
+		// From then on, the page has nothing to finish.
+		vi.spyOn(Date, 'now').mockReturnValue(Date.now() + HOUR_MS);
+		expect(await callFromPage('readKeepLink', testEnv)).toEqual({ state: 'declined' });
+		expect(await changes()).toEqual(after);
+	});
+
+	it('is finished in the same way when the answer to the request was never stored', async () => {
+		project = await newProject();
+		const { deleteAt: keepUntil } = (await project.record.keep({ noEvents: false }))!;
+		await pressHalfWay();
+		expect(await project.record.read()).toBe(keepUntil);
+
+		expect(await callFromPage('readKeepLink', testEnv)).toEqual({ state: 'declined' });
+		const deleteAt = await project.record.read();
+		expect(deleteAt).toBeLessThanOrEqual(inThreeDays());
+		expect(workflows(testEnv)).toEqual([[project.id, deleteAt]]);
+	});
+
+	it('is finished in the same way for a later request, also when an earlier one was declined completely', async () => {
+		const { keepUntil } = await project.stored();
+		await callFromPage('declineKeepLink', testEnv);
+		const shortened = await project.record.read();
+		expect(shortened).toBeLessThan(keepUntil);
+
+		vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+		await requestKeep(project, makeEnv());
+		await pressHalfWay();
+		expect(await project.record.read()).toBe(keepUntil);
+		testEnv = makeEnv();
+		services.calls.length = 0;
+
+		expect(await callFromPage('readKeepLink', testEnv)).toEqual({ state: 'declined' });
+		const deleteAt = await project.record.read();
+		expect(deleteAt).toBeLessThanOrEqual(inThreeDays());
+		expect(workflows(testEnv)).toEqual([[project.id, deleteAt]]);
+		expect((await changes()).asked).toEqual([['decline', { token: TOKEN }]]);
+	});
+
+	it('is not finished by the page when somebody has asked with another address since', async () => {
+		state = 'declined';
+		services.platform.decline = () => declined(project.id, false);
+		const { stored } = await changes();
+		expect(await callFromPage('readKeepLink', testEnv)).toEqual({ state: 'declined' });
+		expect(await project.stored()).toEqual(stored);
+		expect(workflows(testEnv)).toEqual([]);
+	});
+
+	it('shows that the request is stopped also when it cannot be finished, or when the database is gone', async () => {
+		state = 'declined';
+		const failing = { idFromName: String, get: () => ({ readDates: () => Promise.reject(new Error('unavailable')) }) };
+		expect(await callFromPage('readKeepLink', makeEnv({ PROJECT_EXPIRY: failing }))).toEqual({ state: 'declined' });
+		await project.record.storeOutcome('deleted');
+		expect(await callFromPage('readKeepLink', testEnv)).toEqual({ state: 'declined' });
+		expect((await changes()).asked).toEqual([]);
+
+		// The answer does not wait for the record.
+		const { held, release } = hold();
+		const waiting = { idFromName: String, get: () => ({ readDates: () => held.then(() => ({})) }) };
+		const ctx = createExecutionContext();
+		expect(await new CreateDbWorker(ctx, makeEnv({ PROJECT_EXPIRY: waiting }) as any).readKeepLink(TOKEN)).toEqual({ state: 'declined' });
+		release();
+		await waitOnExecutionContext(ctx);
 	});
 
 	it('starts the workflow for the new time also when the first answer of the record got lost', async () => {
