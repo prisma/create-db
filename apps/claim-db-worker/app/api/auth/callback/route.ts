@@ -195,7 +195,8 @@ export async function GET(request: NextRequest) {
             request,
             projectID.replace(/^proj_/, ""),
             claimed.workspaceId,
-            claimed.databaseId
+            claimed.databaseId,
+            { workspaceName: claimed.workspaceName }
           );
         }
 
@@ -249,7 +250,7 @@ export async function GET(request: NextRequest) {
       recordClaim(projectID);
 
       // Read the workspace and database ids with the user's token
-      const { workspaceId, databaseId } = await readClaimedProject(
+      const { workspaceId, workspaceName, databaseId } = await readClaimedProject(
         projectID,
         tokenData.access_token
       );
@@ -267,7 +268,8 @@ export async function GET(request: NextRequest) {
         request,
         cleanProjectId,
         workspaceId,
-        databaseId
+        databaseId,
+        { workspaceName }
       );
     } else {
       failed("transfer");
@@ -349,7 +351,7 @@ async function recoverExpiredDatabase(
 
   recordClaim(newProjectID);
 
-  const { workspaceId, databaseId } = await readClaimedProject(
+  const { workspaceId, workspaceName, databaseId } = await readClaimedProject(
     newProjectID,
     accessToken
   );
@@ -368,6 +370,6 @@ async function recoverExpiredDatabase(
     newProjectID.replace(/^proj_/, ""),
     workspaceId,
     databaseId,
-    { recovered: true }
+    { recovered: true, workspaceName }
   );
 }
