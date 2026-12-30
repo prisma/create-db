@@ -716,20 +716,27 @@ describe("create-db claim --email", () => {
     ]);
   });
 
-  it("reads the file from --env, and names it for the next command", async () => {
-    const name = "apps/web/.env";
-    writeEnv(`DATABASE_URL=${databaseUrl("from the named file")}`, name);
-    const { stdout } = await runCli(
-      ["claim", PROJECT_ID, "--email", EMAIL, "--json", "--env", name],
-      { DATABASE_URL: databaseUrl("from the environment") }
-    );
-    expect(JSON.parse(stdout).nextStep).toBe(nextStep(` --env ${name}`));
-    // Not the one in .env, which nobody named.
-    expect(JSON.parse(serviceCalls()[0]!.body).proofs).toEqual([
-      keepProof("from the named file", PROJECT_ID),
-      keepProof("from the environment", PROJECT_ID),
-    ]);
-  });
+  it.each(["apps/web/.env", ".env", "./.env"])(
+    "reads the file from --env %s, and names it for the next command",
+    async (name) => {
+      writeEnv(`DATABASE_URL=${databaseUrl("from the named file")}`, name);
+      writeEnv(`DATABASE_URL=${databaseUrl("from .env.local")}`, ".env.local");
+      const environment = { DATABASE_URL: databaseUrl("from the environment") };
+      const { stdout } = await runCli(
+        ["claim", PROJECT_ID, "--email", EMAIL, "--json", "--env", name],
+        environment
+      );
+      expect(JSON.parse(stdout).nextStep).toBe(nextStep(` --env ${name}`));
+
+      keepAnswer = { body: KEPT };
+      await runCli(["claim", PROJECT_ID, "--code", CODE, "--json", "--env", name], environment);
+      // Not the ones in .env and .env.local when nobody named them.
+      const proofs = ["from the named file", "from the environment"].map((password) =>
+        keepProof(password, PROJECT_ID)
+      );
+      expect(serviceCalls().map((call) => JSON.parse(call.body).proofs)).toEqual([proofs, proofs]);
+    }
+  );
 
   it("looks in .env.local too", async () => {
     fs.rmSync(path.join(workDir, ".env"));
@@ -1162,8 +1169,8 @@ describe("flags that don't go together", () => {
   });
 
   it.each([
-    [["--email"], "option '--email [value]'"],
-    [["--code"], "option '--code [value]'"],
+    [["--email"], "--email needs a value"],
+    [["--code"], "--code needs a value"],
     // The way the email shows it.
     [["--code", "012", "345"], "too many arguments for 'claim'"],
     [["--mail", EMAIL], "unknown option '--mail'"],

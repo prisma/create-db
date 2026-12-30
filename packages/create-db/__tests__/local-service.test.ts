@@ -727,6 +727,20 @@ describe("claim link handoff", () => {
     );
   });
 
+  it("--env does not count DATABASE_URL as written when no connection string came back", async () => {
+    returnConnectionString = false;
+    const plain = await runCli(["--env", ".env", "--region", "us-east-1"]);
+    expect(plain.stdout).toContain("Wrote CLAIM_URL and DATABASE_EXPIRES_AT to .env");
+
+    fs.rmSync(path.join(workDir, ".env"));
+    const json = await runCli(["--json", "--env", ".env", "--region", "us-east-1"]);
+    expect(JSON.parse(json.stdout).envFile).toEqual({
+      path: ".env",
+      written: ["CLAIM_URL", "DATABASE_EXPIRES_AT"],
+      replaced: [],
+    });
+  });
+
   it("--env prints the connection string and claim URL when the file can no longer be written after the create", async () => {
     const result = await runCli(["--env", envPathLostDuringCreate(), "--region", "us-east-1"]);
 

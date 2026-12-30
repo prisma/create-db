@@ -171,9 +171,9 @@ const waitHelp =
   "  then exits with 130 or 143.";
 const rerunHelp =
   "Running the command again:\n" +
-  "  After a run that failed or was stopped, the next one in the same folder within\n" +
-  "  an hour gives the same database, with \"reused\": true in --json. After a run\n" +
-  "  that succeeded, it creates another one.\n" +
+  "  After a run that failed or was stopped, the next one in the same folder gives\n" +
+  "  the same database, within an hour of the first run, with \"reused\": true in\n" +
+  "  --json. After a run that succeeded, it creates another one.\n" +
   "  If files outside the project are lost between runs, set the environment variable\n" +
   "  CREATE_DB_IDEMPOTENCY_KEY to the output of uuidgen, and to the same value for\n" +
   "  the next run. Keep it private: whoever has it can connect to the database.";

@@ -43,7 +43,7 @@ To keep the database, open the link and claim it with a free Prisma account befo
 - Give the user the full `claimUrl` and exact UTC `deletionDate` in your private final reply. Keep the connection string out of chat and logs.
 - Create one database per task and reuse it; don't run the command again to retry a later step.
 - Pass `--user-agent <agent>/<version>` only when you create a database, never with `claim`.
-- If the command failed or was killed before it printed a result, run it again in the same folder within an hour. You get the same database if one was created. See [Running the command again](#running-the-command-again).
+- If the command failed or was killed before it printed a result, run it again in the same folder, within an hour of the first run. You get the same database if one was created. See [Running the command again](#running-the-command-again).
 - The command returns once the direct connection works, so you can connect with `connectionString` right away. The pooled connection can need up to 20 more seconds. Check the field for the connection string you use: `ready` for `connectionString`, `pooledReady` for `pooledConnectionString`. If it is `false`, the database exists but that connection string had not answered yet: try it again for up to 30 seconds, and don't create another database. See [Waiting for the database](#waiting-for-the-database).
 - If a time limit stops the command during the wait (SIGTERM or SIGINT), the complete result is still on stdout and in the env file, and the exit code is 143 or 130. If the env file could not be written, the exit code is 1, and stdout still has the result. Use that result; don't run the command again.
 - `--env .env` writes `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT`, the UTC deletion time. If `connectionString` is null, the CLI still writes `CLAIM_URL` and `DATABASE_EXPIRES_AT` but keeps any existing `DATABASE_URL`. That URL belongs to the previous database. Do not use it for the new one.
@@ -107,7 +107,7 @@ The check uses the same host, port, TLS and login as your app will, with Node's 
 
 ### Running the command again
 
-After a run that succeeded (exit code 0), the command creates another database. After a run that failed or was stopped, such as one that was killed, lost the answer of the service or could not write the `--env` file, the next run **in the same folder within an hour** gives you the same database:
+After a run that succeeded (exit code 0), the command creates another database. After a run that failed or was stopped, such as one that was killed, lost the answer of the service or could not write the `--env` file, the next run **in the same folder, within an hour of the first one,** gives you the same database:
 
 - You get the same project, claim URL and deletion time, with a new connection string. The first connection string keeps working.
 - The JSON output has `"reused": true`. The other modes say it in one line on stderr.
@@ -121,7 +121,7 @@ For this, the command saves a random key before the create request and deletes i
 **Your own key:** in a sandbox that loses the cache folder between runs, pass a key yourself. Every run with the same key gives the same database, also after a run that succeeded, and nothing is saved.
 
 ```bash
-uuidgen > .create-db-key   # once; keep this file out of git
+(umask 077; uuidgen > .create-db-key)   # once; keep this file out of git
 CREATE_DB_IDEMPOTENCY_KEY="$(cat .create-db-key)" npx create-db --region us-east-1
 ```
 
@@ -254,7 +254,7 @@ When using `--json` with `create`, the output includes:
 
 `deletionDate` is ISO 8601 UTC to the second: the time the service has scheduled the deletion for. An older service returns none, and the CLI then counts the lifetime from its own clock.
 
-`userMessage`, `nextStep` and `finalStep` are for agents and scripts that run `create-db` for someone else: the database is deleted at `deletionDate` unless that person opens `claimUrl` and claims it. They are repeated later, when "in 72 h" would no longer be true. So `userMessage` gives the UTC time with the lifetime counted from creation, such as "(72 h after creation)" or "(2 h after creation)" with `--ttl 2h`, and `nextStep` and `finalStep` give the UTC time alone.
+`userMessage`, `nextStep` and `finalStep` are for agents and scripts that run `create-db` for someone else: the database is deleted at `deletionDate` unless that person opens `claimUrl` and claims it. They are repeated later, when "in 72 h" would no longer be true. So `userMessage` gives the UTC time with the lifetime counted from creation, such as "(72 h after creation)" or "(2 h after creation)" with `--ttl 2h`, unless an earlier run created the database, and `nextStep` and `finalStep` give the UTC time alone.
 
 | Field | When to use it |
 |-------|----------------|
@@ -349,11 +349,11 @@ Keep your database for free: https://create-db.prisma.io/claim?projectID=... . D
 
 With `--json`, a failed command exits with code 1 and prints one JSON object on stdout. Interactive prompts go to stderr. Check the exit code as well as `success`.
 
-A path for `--env` that is empty or can't be written, such as one in a folder that doesn't exist, is an `invalid_flag` error, and no database is created. If the write fails only after the database was created, for example on a full disk, stdout still contains the success object with `success: true`, `connectionString` and `claimUrl`. The file error goes to stderr. Save the returned values yourself, or run the command again in the same folder within an hour to get the same database.
+A path for `--env` that is empty or can't be written, such as one in a folder that doesn't exist, is an `invalid_flag` error, and no database is created. If the write fails only after the database was created, for example on a full disk, stdout still contains the success object with `success: true`, `connectionString` and `claimUrl`. The file error goes to stderr. Save the returned values yourself, or run the command again in the same folder, within an hour of the first run, to get the same database.
 
-If the service created a project without a connection string, use the claim URL to claim that project and get it there. If the exit code was 1, as it is with `--json`, you can also run the command again in the same folder within an hour to get one. If it was 0, a warning on stderr says that there is no connection string, and running the command again creates another database. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which still points to the previous database.
+If the service created a project without a connection string, use the claim URL to claim that project and get it there. If the exit code was 1, as it is with `--json`, you can also run the command again in the same folder, within an hour of the first run, to get one. If it was 0, a warning on stderr says that there is no connection string, and running the command again creates another database. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which still points to the previous database.
 
-Without `--json`, a failed create request prints the message, the hint and, if the service sent one, the retry time on stderr.
+Without `--json`, a failed create request prints the message, the hint and, if the service sent one, the retry time on stderr. In a terminal the message is on stdout.
 
 For errors with `success: false`, `error` says what failed, `retryable` says whether another attempt can work, and `hint` says what to do.
 
@@ -379,7 +379,7 @@ For errors with `success: false`, `error` says what failed, `retryable` says whe
 | `interactive_needs_tty` | `false` | `--interactive` without a terminal |
 | `service_unreachable` | `true` | The Prisma Postgres API can't be reached or does not answer within 10 seconds, or the result of the create request is not known. The message then says that a database may have been created, and `hint` says what running the command again does |
 | `rate_limited` | `true` | Too many requests; `retryAfterSeconds` is included when the service says how long to wait |
-| `api_error` | `true` for a 5xx, a 408, a missing HTTP status, a create whose result is not known, or a 409 that is not about the idempotency key, otherwise `false` | The API refused the request or returned an unusable response |
+| `api_error` | `true` for a 5xx, a 408, a missing HTTP status, a create whose result is not known, or a 409 that is not about the idempotency key, otherwise `false`. With `status` it is `false` for a 408 and a 409 | The API refused the request or returned an unusable response |
 | `no_connection_string` | `true` when running the command again gives the same database, otherwise `false` | The database was created without a connection string; `claimUrl`, `deletionDate` and `projectId` are included |
 | `unexpected_error` | `false` | Anything else |
 

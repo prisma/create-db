@@ -58,7 +58,10 @@ const releaseAll = () => held.splice(0).forEach((release) => release());
 /** With this environment the command takes its pipes for a terminal. */
 function terminalEnv() {
   const shim = path.join(homeDir, "terminal.cjs");
-  fs.writeFileSync(shim, "process.stdin.isTTY = process.stdout.isTTY = true;");
+  fs.writeFileSync(shim, `
+    process.stdin.isTTY = process.stdout.isTTY = process.stderr.isTTY = true;
+    process.stdin.setRawMode = () => process.stdin;
+  `);
   return { NODE_OPTIONS: `--require="${shim}"` };
 }
 
@@ -257,6 +260,8 @@ describe("after a kill during the create", () => {
     expect(second.exitCode).toBe(0);
     expect(second.stderr).toBe(REUSED_NOTE);
     expect(second.stdout).toContain("Creating database in us-west-1");
+    expect(second.stdout).toContain("Your database is ready.");
+    expect(second.stdout).not.toContain("created successfully");
     expect(databases.size).toBe(1);
     expect(savedFiles()).toEqual([path.join(homeDir, "terminal.cjs")]);
   });
@@ -277,7 +282,35 @@ describe("after a kill during the create", () => {
     const second = await start(["--json"]);
     const result = JSON.parse(second.stdout);
     expect(result).toMatchObject({ projectId: "proj_1", region: "eu-west-3" });
-    expect(result.userMessage).toContain("(2 h after creation)");
+    expect(requests[1]).toMatchObject({ region: "eu-west-3", ttlMs: 2 * 60 * 60 * 1000 });
+    // It can live longer by now, so only the time is said.
+    expect(result.userMessage).toContain(`it is deleted on ${result.deletionDate}. Claim it`);
+  });
+
+  it.each([[["--json"]], [[]]])("a region picked from the list is another database (%j)", async (args) => {
+    await killDuringCreate(["--json", "--region", "us-east-1"]);
+    const run = start(["--interactive", ...args], terminalEnv());
+    let hasPicked = false;
+    const output = args.length > 0 ? run.stderr : run.stdout;
+    output.on("data", (text) => {
+      if (hasPicked || !String(text).includes("Choose a region")) return;
+      hasPicked = true;
+      // Down to the next region, then Enter.
+      run.stdin.write("\x1b[B\r");
+    });
+    expect((await run).exitCode).toBe(0);
+    expect(requests[1]!.region).toBe("eu-west-3");
+    expect(requests[1]!.key).not.toBe(requests[0]!.key);
+    expect(databases.size).toBe(2);
+  });
+
+  it("a pooled URL that --env keeps may be for another database", async () => {
+    await killDuringCreate();
+    fs.writeFileSync(path.join(workDir, ".env"), "DATABASE_URL_POOLED=postgresql://old\n");
+    const second = await start(["--env", ".env"]);
+    expect(second.exitCode).toBe(0);
+    expect(second.stderr).toContain("It may be for another database: use DATABASE_URL");
+    expect(second.stderr).not.toContain("the new database");
   });
 
   it.each([
@@ -365,7 +398,7 @@ describe("after a kill during the create", () => {
   });
 });
 
-describe("after exit code 1", () => {
+describe("after a run that failed or was stopped", () => {
   /** The path is fine before the create and is a folder after it. */
   const failedEnvWrite = async () => {
     onCreated = () => fs.mkdirSync(path.join(workDir, "bad.env"));
@@ -427,13 +460,28 @@ describe("after exit code 1", () => {
     });
   });
 
-  it("of a missing connection string, the key is kept only with --json: other modes exit 0", async () => {
+  it("of a missing connection string, no key is kept when the command exits with 0", async () => {
     hasConnectionString = false;
     for (const args of [[], ["--quiet"], ["--env", ".env"]]) {
       expect((await start(args)).exitCode).toBe(0);
       expect(savedFiles()).toEqual([]);
     }
     expect(databases.size).toBe(3);
+  });
+
+  it("of a missing connection string, the next one says that the database is not new", async () => {
+    hasConnectionString = false;
+    fs.writeFileSync(path.join(workDir, ".env"), "DATABASE_URL=postgresql://old\n");
+    const first = JSON.parse((await start(["--json"])).stdout);
+    expect(first).not.toHaveProperty("reused");
+    const second = await start(["--json", "--env", ".env"]);
+    expect(JSON.parse(second.stdout)).toMatchObject({
+      error: "no_connection_string",
+      projectId: first.projectId,
+      reused: true,
+    });
+    expect(second.stderr).toContain("It may be for another database than CLAIM_URL");
+    expect(second.stderr).not.toContain("the new database");
   });
 
   it("of a missing connection string, the warning says what the next run does", async () => {
@@ -719,6 +767,30 @@ describe("the user's own key", () => {
     fs.writeFileSync(path.join(workDir, ".env"), `CREATE_DB_IDEMPOTENCY_KEY=${key}\n`);
     expect((await start(["--json"])).exitCode).toBe(0);
     expect(requests[0]!.key).not.toBe(key);
+  });
+
+  it("fails before the create in a terminal too when the service does not know keys", async () => {
+    health = {};
+    const result = await start([], {
+      ...terminalEnv(),
+      CREATE_DB_IDEMPOTENCY_KEY: randomUUID(),
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("The create service does not support idempotency keys.");
+    expect(requests).toEqual([]);
+  });
+
+  it("has the hint about uuidgen when the service refuses the key itself", async () => {
+    steps = [{ status: 400, error: "invalid_idempotency_key" }];
+    const result = await start(...byFlag(randomUUID()));
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: "api_error",
+      status: 400,
+      retryable: false,
+      hint: expect.stringContaining("Use the output of uuidgen"),
+    });
+    expect(requests).toHaveLength(1);
   });
 
   it("fails before the create when the service does not know keys", async () => {

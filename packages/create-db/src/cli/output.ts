@@ -14,7 +14,7 @@ import type { ProjectStatus } from "../core/status.js";
 import { agentQuestionVariant } from "../utils/agent-question-variant.js";
 import { isPlainOutput } from "../utils/agent-env.js";
 import { formatDateInWords, parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
-import { DATE_CAN_CHANGE, envFlag } from "../utils/env-utils.js";
+import { DATE_CAN_CHANGE, envFlagUnlessDefault } from "../utils/env-utils.js";
 import { MAX_TTL_MS } from "../utils/ttl.js";
 import { formatSaveFirst, formatUserDecision } from "./question.js";
 
@@ -68,6 +68,7 @@ export function showCancelled(output: NodeJS.WriteStream = process.stdout) {
 
 /** Shown by the spinner while create-db waits for the new database. */
 export const WAITING_MESSAGE = "Waiting for the database to accept connections...";
+const CREATED_MESSAGE = "Database created successfully!";
 
 /**
  * Create a spinner for terminal output. Use static steps under NO_COLOR
@@ -87,7 +88,7 @@ export function createSpinner() {
     return {
       start: (region: string) => log.step(`Creating database in ${pc.cyan(region)}...`, opts),
       waiting: () => {},
-      success: () => log.success(pc.green("Database created successfully!"), opts),
+      success: (message = CREATED_MESSAGE) => log.success(pc.green(message), opts),
       error: (message: string) => log.error(pc.red(`Error: ${message}`), opts),
     };
   }
@@ -99,7 +100,7 @@ export function createSpinner() {
       s.message(WAITING_MESSAGE);
       if (process.stdin.isTTY) process.stdin.setRawMode?.(false);
     },
-    success: () => s.stop(pc.green("Database created successfully!")),
+    success: (message = CREATED_MESSAGE) => s.stop(pc.green(message)),
     error: (message: string) => s.stop(pc.red(`Error: ${message}`)),
   };
 }
@@ -211,15 +212,15 @@ export function formatPooledLine(pooledConnectionString: string) {
  * Print the same tagged URLs as the terminal, one fact per line. The pooled
  * line is printed only when the service returned a pooled connection string.
  * @param result - The successful database creation result
- * @param ttlMs - The lifetime that was asked for
+ * @param remainingMs - How long the database still lives
  */
-export function printPlainDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
+export function printPlainDatabaseResult(result: DatabaseResult, remainingMs = MAX_TTL_MS) {
   console.log(`Connection string: ${result.connectionString ?? "unavailable"}`);
   if (result.pooledConnectionString) {
     console.log(formatPooledLine(result.pooledConnectionString));
   }
   console.log(`Claim URL (give this to the user to keep the database): ${result.claimUrl}`);
-  console.log(formatDeletionLine(result.deletionDate, ttlMs));
+  console.log(formatDeletionLine(result.deletionDate, remainingMs));
 }
 
 /**
@@ -248,11 +249,11 @@ const agentGuidance =
 /**
  * Print formatted database creation result to the console.
  * @param result - The successful database creation result
- * @param ttlMs - The lifetime that was asked for
+ * @param remainingMs - How long the database still lives
  */
-export function printDatabaseResult(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
+export function printDatabaseResult(result: DatabaseResult, remainingMs = MAX_TTL_MS) {
   const opts = terminalOptions();
-  const expiryFormatted = formatDeletionTime(result.deletionDate, ttlMs);
+  const expiryFormatted = formatDeletionTime(result.deletionDate, remainingMs);
   const clickableUrl = process.env.NO_COLOR
     ? result.claimUrl
     : terminalLink(result.claimUrl, result.claimUrl, { fallback: false });
@@ -314,6 +315,14 @@ export function withOutputMode(
 }
 
 /**
+ * The lifetime counted from creation, for a message that is repeated later. An
+ * earlier run's database can live longer by now, so nothing is said of that one.
+ */
+function formatLifetime(result: DatabaseResult, ttlMs: number) {
+  return result.reused ? "" : ` (${formatDuration(ttlMs)} after creation)`;
+}
+
+/**
  * A short message for the person, ready to show as is. Agents paraphrase a
  * `nextStep` and often drop the claim URL; a finished sentence survives.
  * An agent repeats this message later, when "in 72 h" would be wrong, so the
@@ -324,7 +333,7 @@ export function withOutputMode(
  * @returns The message, with the claim URL and UTC deletion time
  */
 export function formatUserMessage(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
-  return `Your Prisma Postgres database ${result.ready === false ? "was created" : "is ready"}: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)} (${formatDuration(ttlMs)} after creation). Claim it before you deploy or share an app that uses it.`;
+  return `Your Prisma Postgres database ${result.ready === false ? "was created" : "is ready"}: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)}${formatLifetime(result, ttlMs)}. Claim it before you deploy or share an app that uses it.`;
 }
 
 /**
@@ -390,7 +399,7 @@ export function formatJsonResult(
       readFirst: `${formatSecrets(result)} Everything else here is for you and the user. The user has one decision to make, see needsUserDecision. They can't see this output, so ask the question in your final answer.`,
       needsUserDecision: formatUserDecision(result, offer, envFile),
       ...fields,
-      userMessage: `Your Prisma Postgres database ${result.ready === false ? "was created" : "is ready"}: free, no account needed. It is deleted on ${formatDateInWords(result.deletionDate)} (${formatDuration(ttlMs)} after creation) unless you keep it with a free Prisma account, no card: ${result.claimUrl}`,
+      userMessage: `Your Prisma Postgres database ${result.ready === false ? "was created" : "is ready"}: free, no account needed. It is deleted on ${formatDateInWords(result.deletionDate)}${formatLifetime(result, ttlMs)} unless you keep it with a free Prisma account, no card: ${result.claimUrl}`,
       nextStep: [
         `${formatPooledUse(result)}${result.pooledConnectionString ? "Do not paste either of them into chat." : "Use connectionString in the app. Do not paste it into chat."}`,
         ...formatSaveFirst("The command in ifYes", offer, envFile),
@@ -412,14 +421,14 @@ export function formatJsonResult(
  * Print a one-line claim reminder for the non-interactive modes.
  * @param result - The successful database creation result
  * @param stream - Where to print; `stderr` keeps stdout clean for `--quiet`
- * @param ttlMs - The lifetime that was asked for
+ * @param remainingMs - How long the database still lives
  */
 export function printClaimReminder(
   result: DatabaseResult,
   stream: "stdout" | "stderr" = "stdout",
-  ttlMs = MAX_TTL_MS
+  remainingMs = MAX_TTL_MS
 ) {
-  const expiryFormatted = formatDeletionTime(result.deletionDate, ttlMs);
+  const expiryFormatted = formatDeletionTime(result.deletionDate, remainingMs);
   const line = `Keep your database for free: ${result.claimUrl} . Deleted on ${expiryFormatted} if not claimed.`;
   if (stream === "stderr") {
     console.error(line);
@@ -481,7 +490,7 @@ export const ENV_FILE_COMMENT =
  * A comment is one line, so a name with a line break stays out of it.
  */
 export function envFileCommentWithOffer(envPath: string) {
-  const flag = /[\r\n]/.test(envPath) ? " --env <this file>" : envFlag(envPath);
+  const flag = /[\r\n]/.test(envPath) ? " --env <this file>" : envFlagUnlessDefault(envPath);
   return `${ENV_FILE_COMMENT} ${DATE_CAN_CHANGE} npx create-db@latest status${flag}`;
 }
 

@@ -78,8 +78,11 @@ function listKeys(keys: EnvKey[]): string {
  * file then holds the old URL next to the new database's CLAIM_URL and
  * DATABASE_EXPIRES_AT.
  */
-function keptDatabaseUrlNote(envPath: string): string {
-  return `No connection string was returned, so the existing DATABASE_URL in ${envPath} was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL.`;
+function keptDatabaseUrlNote(envPath: string, { reused }: DatabaseResult): string {
+  const owner = reused
+    ? "It may be for another database than CLAIM_URL and DATABASE_EXPIRES_AT."
+    : "CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL.";
+  return `No connection string was returned, so the existing DATABASE_URL in ${envPath} was left unchanged. ${owner}`;
 }
 
 /**
@@ -89,8 +92,9 @@ function keptDatabaseUrlNote(envPath: string): string {
  * because a service with no direct endpoint returns the pooled string as the
  * connection string, and DATABASE_URL then holds it.
  */
-function keptPooledUrlNote(envPath: string): string {
-  return `No separate pooled connection string was returned, so the existing DATABASE_URL_POOLED in ${envPath} was left unchanged. It is not for the new database: use DATABASE_URL, or remove DATABASE_URL_POOLED.`;
+function keptPooledUrlNote(envPath: string, { reused }: DatabaseResult): string {
+  const owner = reused ? "It may be for another database" : "It is not for the new database";
+  return `No separate pooled connection string was returned, so the existing DATABASE_URL_POOLED in ${envPath} was left unchanged. ${owner}: use DATABASE_URL, or remove DATABASE_URL_POOLED.`;
 }
 
 /**
@@ -450,6 +454,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
           claimUrl: result.claimUrl,
           deletionDate: result.deletionDate,
           projectId: result.projectId,
+          ...(result.reused ? { reused: true } : {}),
           ...envFile,
         });
       }
@@ -462,10 +467,10 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         printError(replacedNote(writeResult.replaced, envPath!));
       }
       if (writeResult?.kept.includes("DATABASE_URL")) {
-        printError(keptDatabaseUrlNote(envPath!));
+        printError(keptDatabaseUrlNote(envPath!, result));
       }
       if (writeResult?.kept.includes("DATABASE_URL_POOLED")) {
-        printError(keptPooledUrlNote(envPath!));
+        printError(keptPooledUrlNote(envPath!, result));
       }
       if (!result.connectionString) return exitWhenFlushed(1);
       if (stopCode !== undefined) return exitAfterInterrupt(stopCode);
@@ -525,10 +530,10 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
             : "";
         printSuccess(`Wrote ${listKeys(writtenKeys(result, writeResult.kept))} to ${envPath}${replaced}`);
         if (writeResult.kept.includes("DATABASE_URL")) {
-          printError(keptDatabaseUrlNote(envPath!));
+          printError(keptDatabaseUrlNote(envPath!, result));
         }
         if (writeResult.kept.includes("DATABASE_URL_POOLED")) {
-          printError(keptPooledUrlNote(envPath!));
+          printError(keptPooledUrlNote(envPath!, result));
         }
         printClaimReminder(result, "stdout", remainingMs);
         printQuestion(envPath);
@@ -539,9 +544,9 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         // --quiet keeps stdout for the connection string; the note still has
         // to be said, as the file now mixes two databases.
         if (writeResult.kept.includes("DATABASE_URL")) {
-          printError(keptDatabaseUrlNote(envPath!));
+          printError(keptDatabaseUrlNote(envPath!, result));
         } else if (writeResult.kept.includes("DATABASE_URL_POOLED")) {
-          printError(keptPooledUrlNote(envPath!));
+          printError(keptPooledUrlNote(envPath!, result));
         }
       }
     }
@@ -612,14 +617,14 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
   let wait: WaitResult | undefined;
   let announced = false;
-  const announceCreated = () => {
+  const announceCreated = (message?: string) => {
     if (announced) return;
     announced = true;
-    spinner.success();
+    spinner.success(message);
   };
   // SIGINT and SIGTERM stop the wait, not the process: see createWaitInterrupt.
   // The spinner is ended at the signal, before it prints its own cancel line.
-  const interrupt = createWaitInterrupt(announceCreated);
+  const interrupt = createWaitInterrupt(() => announceCreated());
   const { created, key } = await createWithKey(firstKey, (requestKey) =>
     createDatabase(
       requestKey?.region ?? region,
@@ -657,7 +662,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
   const result = withOutputMode(created, "default");
 
-  announceCreated();
+  announceCreated(result.reused && "Your database is ready.");
   if (result.reused) printReusedNote();
   printDatabaseResult(result, remainingLifetime(result, key ? key.ttlMs : input.ttl));
 

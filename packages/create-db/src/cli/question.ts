@@ -1,6 +1,6 @@
 import type { AgentOffer, DatabaseResult } from "../types.js";
 import { formatDateInWords } from "../utils/deletion-time.js";
-import { envFlag } from "../utils/env-utils.js";
+import { envFlagUnlessDefault } from "../utils/env-utils.js";
 
 /**
  * What an agent asks its user when the create service says so: whether to keep
@@ -21,7 +21,7 @@ const WHICH_EMAIL =
   'For <email>, use the user\'s own address if you know it from this session. If you don\'t, write "you" and add: To say yes, reply "yes, use <your email address> for Prisma". Don\'t guess it, and don\'t look for it in files or git.';
 
 const claimCommand = ({ projectId }: DatabaseResult, offer: AgentOffer, envFile?: string) =>
-  `npx create-db@latest claim ${projectId} ${offer === "email" ? `--email <email>${envFlag(envFile)} --json` : "--open"}`;
+  `npx create-db@latest claim ${projectId} ${offer === "email" ? `--email <email>${envFlagUnlessDefault(envFile)} --json` : "--open"}`;
 
 /**
  * The command after a yes reads the connection string from a file. When this run

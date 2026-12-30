@@ -24,9 +24,6 @@ const LOST_ANSWER_CODES = new Set([
   "UND_ERR_SOCKET",
   "UND_ERR_HEADERS_TIMEOUT",
   "UND_ERR_BODY_TIMEOUT",
-  // The answer broke off on a connection that was to close after it.
-  "UND_ERR_RES_CONTENT_LENGTH_MISMATCH",
-  "HPE_INVALID_EOF_STATE",
 ]);
 
 /** A database may have been made, and no repeat could find out. */
@@ -144,8 +141,12 @@ export async function sendCreateRequest(
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       status = answer.status;
-      // Read here: an answer that breaks off halfway is lost as well.
-      const response = new Response((await answer.text()) || null, {
+      // Read here: an answer that breaks off halfway is lost as well. The error
+      // of that has no code in some versions of Node.js.
+      const text = await answer.text().catch((error: unknown) => {
+        throw new UnknownResultError(answer.status, { cause: error });
+      });
+      const response = new Response(text || null, {
         status: answer.status,
         headers: answer.headers,
       });

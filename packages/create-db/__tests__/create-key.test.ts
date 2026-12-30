@@ -142,11 +142,18 @@ describe("a saved key", () => {
     expect(fs.readdirSync(folder)).toHaveLength(1);
   });
 
-  it.each(["", "{", "null", "x".repeat(5000)])("is replaced when the file is broken (%#)", (text) => {
+  it.each(["", "{", "null"])("is replaced when the file is broken (%j)", (text) => {
     open();
     fs.writeFileSync(recordFile(), text);
     expect(open()).toMatchObject({ source: "new", isKept: true });
     expect(readRecord().key).toMatch(UUID_V4);
+  });
+
+  it("is replaced when the file is too long for a record", () => {
+    const first = open();
+    fs.appendFileSync(recordFile(), " ".repeat(5000));
+    expect(open()).toMatchObject({ source: "new", isKept: true });
+    expect(readRecord().key).not.toBe(first.value);
   });
 
   it.runIf(isPosix)("is replaced when others could read it", () => {
@@ -217,13 +224,15 @@ describe("a saved key", () => {
   it("is deleted after an hour, also when its folder is never used again", () => {
     open({}, "https://other.example.test");
     const old = recordFile();
+    // The name while a run takes the record over, and the run was killed then.
+    const taken = `${old}.5b0c4a3e-93f1-4d6e-8a57-2f6f0c1f7a11`;
+    const notes = path.join(folder, "notes.txt");
+    fs.copyFileSync(old, taken);
+    fs.writeFileSync(notes, "not a record");
     const time = (Date.now() - HOUR_MS - 1000) / 1000;
-    fs.utimesSync(old, time, time);
-    fs.writeFileSync(path.join(folder, "notes.txt"), "not a record");
-    fs.utimesSync(path.join(folder, "notes.txt"), time, time);
+    for (const file of [old, taken, notes]) fs.utimesSync(file, time, time);
     open();
-    expect(fs.existsSync(old)).toBe(false);
-    expect(fs.existsSync(path.join(folder, "notes.txt"))).toBe(true);
+    expect([old, taken, notes].map((file) => fs.existsSync(file))).toEqual([false, false, true]);
   });
 });
 
@@ -299,8 +308,9 @@ describe("the run that left a key", () => {
       const pid = Number(
         await new Promise<string>((resolve) => parent.stdout.once("data", (data) => resolve(String(data))))
       );
-      await vi.waitFor(() =>
-        expect(fs.readFileSync(`/proc/${pid}/stat`, "utf8")).toContain(") Z ")
+      await vi.waitFor(
+        () => expect(fs.readFileSync(`/proc/${pid}/stat`, "utf8")).toContain(") Z "),
+        { timeout: 10_000 }
       );
       usedBy({ pid, processStart: startOf(pid) });
       expect(open()).toMatchObject({ value, source: "saved" });
@@ -348,6 +358,20 @@ describe("a cache folder that can't be used", () => {
     expectNotKept();
     expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(target, "utf8")).toBe(before);
+  });
+
+  it.runIf(isPosix)("has a record that belongs to someone else", () => {
+    open();
+    const file = recordFile();
+    const before = fs.readFileSync(file, "utf8");
+    const lstat = fs.lstatSync;
+    vi.spyOn(fs, "lstatSync").mockImplementation(((target: string) => {
+      const stat = lstat(target);
+      if (target === file) stat.uid++;
+      return stat;
+    }) as typeof fs.lstatSync);
+    expectNotKept();
+    expect(fs.readFileSync(file, "utf8")).toBe(before);
   });
 
   it.runIf(isPosix)("belongs to someone else", () => {

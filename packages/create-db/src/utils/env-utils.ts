@@ -59,15 +59,20 @@ export function readEnvFile(
 
 /**
  * `--env` with this file and a space before it, for a command that someone is
- * told to run. Empty for `.env`, which every command reads first. A name with
- * other than plain characters is quoted, so a shell takes it as it is, and one
- * that starts with a dash gets `./`, so it isn't taken for a flag.
+ * told to run. Empty without a file. A name with other than plain characters is
+ * quoted, so a shell takes it as it is, and one that starts with a dash gets
+ * `./`, so it isn't taken for a flag.
  */
 export function envFlag(envPath: string | undefined): string {
-  // Not path.normalize(): it drops "link/.." from the path, where the file system
-  // follows the link first.
-  if (!envPath || envPath.replace(/^(\.\/+)+/, "") === ".env") return "";
+  if (!envPath) return "";
   const file = envPath.replace(/^-/, "./-");
   const isPlain = /^[\w./@:+-]+$/.test(file);
   return ` --env ${isPlain ? file : `'${file.replaceAll("'", "'\\''")}'`}`;
+}
+
+/** The same, but empty for `.env` too: every command reads that one first. */
+export function envFlagUnlessDefault(envPath: string | undefined): string {
+  // Not path.normalize(): it drops "link/.." from the path, where the file system
+  // follows the link first.
+  return envPath?.replace(/^(\.\/+)+/, "") === ".env" ? "" : envFlag(envPath);
 }

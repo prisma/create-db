@@ -32,6 +32,7 @@ const MAX_RUN_MS = 10 * 60 * 1000;
 const RECORD_LENGTH = 1024;
 
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** A record, or `<record>.<random id>`: what a run leaves that was killed in {@link takeRecord}. */
 const RECORD_NAME_PATTERN = /^[0-9a-f]{64}\.json/;
 
 export function isUuidV4(value: string): boolean {
