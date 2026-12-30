@@ -17,6 +17,14 @@ Use create-db when a task needs temporary PostgreSQL and no database is configur
 3. At the end of the task, follow finalStep in the JSON, including any question for the user. Give the user the complete claimUrl and exact UTC deletionDate (ISO 8601, to the second) in your final reply. Ask them to open the link and sign in with a free Prisma account to keep the database before it expires. An unclaimed database is deleted after 72 hours by default. A shorter --ttl changes the deadline.
    - Before that reply, re-check the link and deadline. If --env .env was written (the create command exited with code 0), run npx create-db@latest status --json. It reads CLAIM_URL from .env (or the file given with --env), adds remainingSeconds and never prints DATABASE_URL. Otherwise, use status <projectId> --json.
 
+## Without a terminal
+
+- Connect the MCP server https://create-db.prisma.io/mcp (Streamable HTTP, no sign-in) and call create_temporary_prisma_postgres_database once per task.
+- Or send POST https://create-db.prisma.io/v1/databases with Content-Type: application/json.
+- Both return the JSON described above, without ready and pooledReady, and do not wait for the database. If the first connection fails, retry the connection for up to 30 seconds instead of creating another database.
+- Running the command again in the same folder, as described below, works only with the command: a repeated request never returns an earlier database. After invalid_request, invalid_region, invalid_ttl or rate_limited, no database was created, so correct the request or wait, and send it again. After any other error without a claimUrl, a database may exist that nobody can reach: tell the user, and send the request again only if they agree.
+- The re-check above needs a terminal. Without one, skip it and give the user the claimUrl and deletionDate from the create response.
+
 ## Recovery
 
 - If creation returns a claimUrl, the database exists even if the command exits with an error. For no_connection_string with retryable true, run the same command again in the same folder, within an hour of the first run: you can get the same database with a connection string. Otherwise, give the user the link and deadline so they can claim it and get credentials in Console.
@@ -50,6 +58,14 @@ Use create-db when a task needs temporary PostgreSQL and no database is configur
    - To also save them to a file, add --env .env to the create command. It writes DATABASE_URL (direct), DATABASE_URL_POOLED, CLAIM_URL and DATABASE_EXPIRES_AT. Without a pooled string, DATABASE_URL_POOLED is not written, and one already in the file belongs to another database.
 3. At the end of the task, follow finalStep in the JSON, including any question for the user. Give the user the complete claimUrl and exact UTC deletionDate (ISO 8601, to the second) in your final reply. Ask them to open the link and sign in with a free Prisma account to keep the database before it expires. An unclaimed database is deleted after 72 hours by default. A shorter --ttl changes the deadline.
    - Before that reply, re-check the link and deadline. If --env .env was written (the create command exited with code 0), run npx create-db@latest status --json. It reads CLAIM_URL from .env (or the file given with --env), adds remainingSeconds and never prints DATABASE_URL. Otherwise, use status <projectId> --json.
+
+## Without a terminal
+
+- Connect the MCP server https://create-db.prisma.io/mcp (Streamable HTTP, no sign-in) and call create_temporary_prisma_postgres_database once per task.
+- Or send POST https://create-db.prisma.io/v1/databases with Content-Type: application/json.
+- Both return the JSON described above, without ready and pooledReady, and do not wait for the database. If the first connection fails, retry the connection for up to 30 seconds instead of creating another database.
+- Running the command again in the same folder, as described below, works only with the command: a repeated request never returns an earlier database. After invalid_request, invalid_region, invalid_ttl or rate_limited, no database was created, so correct the request or wait, and send it again. After any other error without a claimUrl, a database may exist that nobody can reach: tell the user, and send the request again only if they agree.
+- The re-check above needs a terminal. Without one, skip it and give the user the claimUrl and deletionDate from the create response.
 
 ## Recovery
 
