@@ -182,6 +182,7 @@ const rerunHelp =
   "  too. Keep the key private: whoever has it can connect to the database.";
 const agentHelp =
   "For agents: use --json. Give the user claimUrl and the exact deletionDate.\n" +
+  "If the output has needsUserDecision, ask the user its question and do what it says.\n" +
   "Create one database per task. Pass --user-agent <agent>/<version> when you create\n" +
   "a database, never with claim.";
 const telemetryHelp =

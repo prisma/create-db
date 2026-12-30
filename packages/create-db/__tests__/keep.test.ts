@@ -1179,7 +1179,7 @@ describe("flags that don't go together", () => {
     // The way the email shows it.
     [["--code", "012", "345"], "too many arguments for 'claim'"],
     [["--mail", EMAIL], "unknown option '--mail'"],
-  ])("%j: the hint names the help of claim", async (args, message) => {
+  ])("%j: the hint names the help that has these flags", async (args, message) => {
     const { stdout, exitCode } = await runCli(["claim", PROJECT_ID, ...args, "--json"]);
     expect(JSON.parse(stdout)).toEqual({
       success: false,
@@ -1190,18 +1190,8 @@ describe("flags that don't go together", () => {
     });
     expect(exitCode).toBe(1);
     expect(calls).toEqual([]);
-  });
-
-  it("no help and no suggestion names them, as long as the service has them switched off", async () => {
-    const claimHelp = (await runCli(["claim", "--help"])).stdout;
-    expect(claimHelp).toContain("--open");
-    expect(claimHelp).not.toContain("--env");
-    const texts = [claimHelp];
-    for (const args of [["--help"], ["create", "--help"]]) texts.push((await runCli(args)).stdout);
-    const mistyped = await runCli(["claim", PROJECT_ID, "--mail", EMAIL]);
-    expect(mistyped.stderr).toContain("unknown option '--mail'");
-    texts.push(mistyped.stderr);
-    for (const text of texts) expect(text).not.toMatch(/--email|--code|needsUserDecision/);
+    const help = (await runCli(["claim", "--help"])).stdout;
+    for (const flag of ["--email", "--code", "--env"]) expect(help).toContain(flag);
   });
 
   it("an invalid project ID comes before the address", async () => {

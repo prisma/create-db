@@ -41,6 +41,7 @@ To keep the database, open the link and claim it with a free Prisma account befo
 
 - Run `npx create-db@latest --json` and read the one JSON object on stdout.
 - Give the user the full `claimUrl` and exact UTC `deletionDate` in your private final reply. Keep the connection string out of chat and logs.
+- If the output has `needsUserDecision`, ask its question in your final reply and do what it says. Without that field, the claim URL is the way to keep the database. See [Keep a database by email](#keep-a-database-by-email).
 - Create one database per task and reuse it; don't run the command again to retry a later step.
 - Pass `--user-agent <agent>/<version>` only when you create a database, never with `claim`.
 - If `success` is `false`, do what `hint` says. If the command was killed before it printed a result, run it again in the same folder, within an hour of the first run. [Running the command again](#running-the-command-again) says when you get the same database.
@@ -73,10 +74,11 @@ Claim URL (give this to the user to keep the database): https://create-db.prisma
 Deleted at: 2026-10-30T12:48:58Z (in 2 h) unless claimed
 ```
 
-Every deletion time is printed as ISO 8601 UTC, such as `2026-10-30T12:48:58Z`,
+The deletion time is printed as ISO 8601 UTC, such as `2026-10-30T12:48:58Z`,
 in every locale and time zone, with a hint of how long that is from now. When
 the service returns the time it has scheduled the deletion for, that is the
-time printed.
+time printed. A question to the user, the `userMessage` next to it and the
+answer to `claim --email` give it in words, such as `30 October 2026, 12:48 UTC`.
 
 ### Pooled and direct connection strings
 
@@ -254,11 +256,12 @@ When using `--json` with `create`, the output includes:
 
 `deletionDate` is ISO 8601 UTC to the second: the time the service has scheduled the deletion for. An older service returns none, and the CLI then counts the lifetime from its own clock.
 
-`userMessage`, `nextStep` and `finalStep` are for agents and scripts that run `create-db` for someone else: the database is deleted at `deletionDate` unless that person opens `claimUrl` and claims it. They are repeated later, when "in 72 h" would no longer be true. So `userMessage` gives the UTC time with the lifetime counted from creation, such as "(72 h after creation)" or "(2 h after creation)" with `--ttl 2h`, unless an earlier run created the database, and `nextStep` and `finalStep` give the UTC time alone.
+`userMessage`, `nextStep` and `finalStep` are for agents and scripts that run `create-db` for someone else: the database is deleted at `deletionDate` unless that person opens `claimUrl` and claims it. They are repeated later, when "in 72 h" would no longer be true. So `userMessage` gives the UTC time with the lifetime counted from creation, such as "(72 h after creation)" or "(2 h after creation)" with `--ttl 2h`, unless an earlier run created the database, and `nextStep` and `finalStep` give the UTC time alone. With `needsUserDecision`, the time is in there and in `userMessage`.
 
 | Field | When to use it |
 |-------|----------------|
 | `readFirst` | Which fields are secret. The other fields can be read and shown to the user. |
+| `needsUserDecision` | Only when the service offers it, and never in CI: a `question` for the user, `why` and `howToAsk`, and what to run `ifYes` and `ifNo`. `finalStep` then only points to this question, and `nextStep` is only about the connection strings. |
 | `agentGuidance` | Optional Prisma skills and app hosting on Prisma Compute. Claim the database before deploying. |
 | `userMessage` | A sentence to show the user as is, with the claim URL and the deletion time. |
 | `nextStep` | Show `userMessage` privately. Keep database credentials out of chat. With a `pooledConnectionString`, which connection string to use for what, and to retry the pooled one if it is not ready yet. When `ready` is `false`, it says that the connection is not confirmed, and `userMessage` says "was created" instead of "is ready". |
@@ -324,7 +327,7 @@ When using `--json` with `regions`, the output is an array of region objects:
 
 ### Environment File Output
 
-When using `--env`, the following variables are written to the specified file. If the file already has `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` or `DATABASE_EXPIRES_AT`, that line gets the new value in place, and any later duplicate of the key is removed; keys it lacks are appended. Other lines are left unchanged. When another value was replaced, the CLI names its key: in the `Wrote ...` line, or on stderr with `--json` and `--quiet`.
+When using `--env`, the following variables are written to the specified file. If the file already has `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` or `DATABASE_EXPIRES_AT`, that line gets the new value in place, and any later duplicate of the key is removed; keys it lacks are appended. Other lines are left unchanged, except the comment of `create-db` above them. When another value was replaced, the CLI names its key: in the `Wrote ...` line, or on stderr with `--json` and `--quiet`.
 
 ```env
 DATABASE_URL="postgresql://user:pass@host:5432/postgres?sslmode=require"
@@ -335,7 +338,7 @@ DATABASE_EXPIRES_AT="2026-10-30T12:48:58Z"
 
 `DATABASE_URL` is the direct connection string, for migrations and Prisma Studio (the pooled one if the service returns no direct endpoint). `DATABASE_URL_POOLED` is the pooled one, for the app at runtime: the same two names the Prisma Postgres integration for Vercel sets. If the service returns no pooled connection string, no `DATABASE_URL_POOLED` is written. A `DATABASE_URL_POOLED` line the file already has is then left unchanged. Next to a new `DATABASE_URL`, the CLI says on stderr that it can be for another database.
 
-`DATABASE_EXPIRES_AT` is when the database is deleted unless it is claimed, in ISO 8601 UTC: the same value as `deletionDate` in the JSON output. Claiming the database keeps it, and the line then no longer applies. It is the deadline of the database behind `CLAIM_URL`. If the CLI kept an existing `DATABASE_URL` because no connection string was returned, it is not the deadline of that `DATABASE_URL`.
+`DATABASE_EXPIRES_AT` is when the database is deleted unless it is claimed, in ISO 8601 UTC: the same value as `deletionDate` in the JSON output. Claiming the database keeps it, and the line then no longer applies. [Keeping it by email](#keep-a-database-by-email) moves the date, but the file isn't changed: `create-db status` asks the service for the new one. The time in the file stays the deadline for opening `CLAIM_URL`. If the CLI kept an existing `DATABASE_URL` because no connection string was returned, it is not the deadline of that `DATABASE_URL`.
 
 The CLI also prints the claim URL and deletion time, so the person running it can claim the database before it is deleted:
 
@@ -369,7 +372,7 @@ For errors with `success: false`, `error` says what failed, `retryable` says whe
 
 | `error` | `retryable` | When |
 |---------|-------------|------|
-| `invalid_flag` | `false` | A wrong flag, argument or `--env` path |
+| `invalid_flag` | `false` | A wrong flag, argument or `--env` path, or flags that don't go together |
 | `invalid_project_id` | `false` | The project ID given to `status` or `claim` is not valid |
 | `no_claim_url` | `false` | `status` without a project ID found no env file, or no usable `CLAIM_URL` in it |
 | `invalid_region` | `false` | An unknown or unavailable `--region` |
@@ -382,6 +385,23 @@ For errors with `success: false`, `error` says what failed, `retryable` says whe
 | `api_error` | `true` when `hint` says to retry or to run the command again, otherwise `false` | The API refused the request or returned an unusable response |
 | `no_connection_string` | `true` when running the command again can give the same database, otherwise `false` | The database was created without a connection string; `claimUrl`, `deletionDate` and `projectId` are included |
 | `unexpected_error` | `false` | Anything else |
+
+`claim` with `--email` or `--code` can also fail with these. When the `hint` names the claim link, `claimUrl` has it.
+
+| `error` | `retryable` | When |
+|---------|-------------|------|
+| `not_available` | `false` | The service doesn't offer this now |
+| `no_connection_string_found` | `false` | No Prisma Postgres connection string in the env file or the environment, under one of the names that are read. Or the file named with `--env` is missing or can't be read |
+| `proof_failed` | `false` | The connection string belongs to another database, or the service has no record of this one. The service takes five at most, so with more databases in the files and the environment, `message` says that only the first five were tried |
+| `invalid_email`, `invalid_code` | `false` | Not an address that can be used, or not six digits |
+| `wrong_code` | `false` | Not the code from the email; `attemptsLeft` says how many tries are left |
+| `code_expired` | `false` | The code is too old, or there were too many wrong ones. The button in the email still works |
+| `database_gone` | `false` | The database was deleted, or it is already in an account |
+| `account_unavailable` | `false` | Prisma can't use this address for an account |
+| `workspace_limit` | `false` | Too many databases kept in 24 hours |
+| `rate_limited` | `true` | Too many requests; `retryAfterSeconds` says how long to wait |
+| `service_unreachable` | `true` | Prisma didn't answer. Run the same command again after `retryAfterSeconds` |
+| `invalid_request` | `false` | The service couldn't read the request: the project ID is wrong, or this version of the command is too old |
 
 ## Programmatic API
 
@@ -560,7 +580,7 @@ For an unclaimed database, both commands also give the deletion time when the se
 |---|---|
 | `status`, database `unclaimed` or `claimed_or_deleted` | 0 |
 | `status <projectId>`, state can't be read (service down, rate limited, unexpected answer) | 1 |
-| `claim`, any state | 0 |
+| `claim` without `--email` or `--code`, any state | 0 |
 | either, invalid project ID or misconfigured `CLAIM_DB_WORKER_URL` | 1, no request made |
 
 With `--json`, both commands report an invalid project ID or claim service URL with `success: false`, `error`, `message`, `retryable`, and `hint`.
@@ -568,6 +588,32 @@ With `--json`, both commands report an invalid project ID or claim service URL w
 If the status lookup fails, `status <projectId> --json` exits with code 1 and uses the same error format. The lookup error is `rate_limited`, `service_unreachable`, or `api_error`.
 
 In that case, `claim --json` still exits with code 0 and returns `success: true`, `projectId`, and `claimUrl` without `state`. Success means the CLI generated a link. You still need to open it and sign in to claim the database.
+
+### Keep a database by email
+
+The service can offer a way to keep a database without leaving your terminal or your agent. The output of a create then has a question for you: `needsUserDecision` with `--json`, and a few lines of text when Claude Code, Cursor or Codex reads the plain output. Your agent asks if it may set up your account with your email address, or if it may open the page where you sign up. Nothing happens without your yes. When there is no such question, use the claim URL.
+
+```bash
+npx create-db claim proj_abc123 --email you@example.com   # Prisma emails you a code
+npx create-db claim proj_abc123 --code 123456             # finish with that code
+```
+
+1. After `--email`, Prisma sends a 6-digit code and a button to this address, and the database stays for 30 days instead of being deleted at the first deletion time. The 30 days count from the first time you do this.
+2. The code or the button moves the database into your free Prisma account. If you don't have one, it is created for you, and you accept the terms named in the email. The connection string stays the same.
+3. If you do nothing, the database is deleted at the new time.
+
+| Flag | Description |
+|------|-------------|
+| `--email <address>` | After a yes to the question in `needsUserDecision`: keep the database and email the user a code |
+| `--code <code>` | Finish with the 6-digit code from that email. `123-456` and, in quotes, `"123 456"` work too |
+| `--env <path>` | The .env file with the connection string. Default: `.env`, then `.env.local` in the current folder |
+| `--json` | Output machine-readable JSON, for errors too |
+
+The command shows the service that you have the connection string, without sending it. It looks for `DATABASE_URL`, `DATABASE_URL_POOLED`, `DIRECT_URL` and `POSTGRES_URL` in the env file and in the environment, and uses only those of a Prisma Postgres database. Never pass the connection string itself. Your env file isn't changed.
+
+With `--json`, a success has `state`: `code_sent` (with the new `deletionDate`, `claimLinkEndsAt` and `codeExpiresAt`) or `kept`. The exit code is then 0, and 1 for every [error](#json-errors).
+
+The claim URL of such a database still ends at the first deletion time. `status` and `claim` say so, and with `--json` they have `claimLinkEndsAt`, and `claimLinkEnded: true` with a `nextStep` once it has passed. After that, the button in the email still works, and `claim` with `--email` sends a new one. `claim --open` then opens nothing.
 
 ### Check the database of this folder
 
@@ -587,9 +633,10 @@ Deleted at: 2026-10-30T12:48:58Z (in 1 h 59 min) unless claimed
 
 The output is the one of `status <projectId>`, with these differences:
 
-- The deletion time is the service's when it sends one, else `DATABASE_EXPIRES_AT` from the file, counted on your machine's clock. With `--json`, `remainingSeconds` is the time left when the command ran. It is left out when the time has passed, or is more than 72 hours away (a wrong clock).
+- The deletion time is the service's when it sends one, else `DATABASE_EXPIRES_AT` from the file, counted on your machine's clock. With `--json`, `remainingSeconds` is the time left when the command ran. It is left out when the time has passed, or is further away than the database can live (a wrong clock).
 - The claim link is built for the project ID in `CLAIM_URL` and ends in `utm_content=reminder`. Nothing else from the file is printed: `DATABASE_URL` is never printed.
-- If the state can't be checked (service down, rate limited, unexpected answer), the command still exits with code 0 and prints the claim link and the time from the file. The first line then says that the live state could not be checked. With `--json` there is no `state`, and `warnings` holds one entry with the code `status_check_failed`, which is also a line on stderr.
+- If the state can't be checked (service down, rate limited, unexpected answer), the command still exits with code 0 and prints the claim link and the time from the file. The first line then says that the live state could not be checked. With `--json` there is no `state`, and `warnings` holds an entry with the code `status_check_failed`, which is also a line on stderr.
+- The time in the file is out of date once somebody has [kept the database by email](#keep-a-database-by-email). When the comment in the file says that the date can change and the service sends no time, the command prints a note instead of a deletion time. With `--json`, the note is an entry in `warnings` with the code `deletion_date_unknown`, and there is no `deletionDate`.
 
 | Case | Exit code |
 |---|---|
@@ -601,7 +648,7 @@ When no database is found, the command prints one message and a hint on stderr. 
 
 ## Telemetry
 
-`create-db`, `create-db status`, `create-db claim` and `create()` send analytics events to Prisma: which flags were used, the region, how long the steps took and how they ended, how often the create request was repeated, which question a create printed for the user, the project ID, the CLI and Node.js versions, the operating system and CPU architecture, whether Claude Code, Cursor or Codex ran it, and the `--user-agent` label. Without `--user-agent`, the label is made of `PRISMA_ACTOR_NAME` and `PRISMA_ACTOR_PROJECT` when the `.env` file of the current folder has both. The connection string and the claim URL are never sent.
+`create-db`, `create-db status`, `create-db claim` and `create()` send analytics events to Prisma: which flags were used, the region, how long the steps took and how they ended, how often the create request was repeated, which question a create printed for the user, whether `claim` was used with an email address or a code, the project ID, the CLI and Node.js versions, the operating system and CPU architecture, whether Claude Code, Cursor or Codex ran it, and the `--user-agent` label. Without `--user-agent`, the label is made of `PRISMA_ACTOR_NAME` and `PRISMA_ACTOR_PROJECT` when the `.env` file of the current folder has both. An event never has the connection string, the claim URL, or the email address and the code that you give to `claim`.
 
 To turn the events off, pass `--no-telemetry` or set `DO_NOT_TRACK=1`, in the environment or in `.env`. `DO_NOT_TRACK=1` also covers `create()`. The names in `.env` are then not read. The create request itself is still sent, because the database is made from it.
 

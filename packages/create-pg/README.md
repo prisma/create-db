@@ -68,7 +68,7 @@ Keep the connection string and raw JSON out of chat and logs.
 
 To keep the database, open the link and claim it with a free Prisma account before the deadline. If you plan to share or deploy the app, claim the database first.
 
-Agents should include the full `claimUrl` and exact UTC `deletionDate` in the private reply and reuse the same database throughout the task. See [Use with coding agents](https://github.com/prisma/create-db/tree/main/packages/create-db#use-with-coding-agents) in the create-db README.
+Agents should include the full `claimUrl` and exact UTC `deletionDate` in the private reply, ask the question in `needsUserDecision` if the output has one, and reuse the same database throughout the task. See [Use with coding agents](https://github.com/prisma/create-db/tree/main/packages/create-db#use-with-coding-agents) in the create-db README.
 
 ## Programmatic API
 

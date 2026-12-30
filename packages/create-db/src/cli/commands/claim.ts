@@ -38,22 +38,19 @@ export const ClaimFlags = z.object({
     .default(false)
     .describe("Open the claim URL in your browser")
     .meta({ alias: "o" }),
-  // The service has these switched off, so the help doesn't list them yet.
   email: z
     .string()
     .optional()
-    .describe("After a yes to the question in needsUserDecision: keep the database and email the user a code")
-    .meta({ hidden: true }),
+    .describe("After a yes to the question in needsUserDecision: keep the database and email the user a code"),
   code: z
     .string()
     .optional()
-    .describe("Finish with the 6-digit code from that email")
-    .meta({ hidden: true }),
+    .describe("Finish with the 6-digit code from that email"),
   env: z
     .string()
     .optional()
     .describe("With --email or --code: the .env file with the connection string (default: .env, then .env.local)")
-    .meta({ alias: "e", hidden: true }),
+    .meta({ alias: "e" }),
   json: z
     .boolean()
     .optional()
