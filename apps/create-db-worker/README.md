@@ -70,6 +70,8 @@ An unclaimed database lives for 72 hours at most. A user can also keep it withou
 | `on` | `email` | works | work |
 | `closed` | none | refused | do not work. "This wasn't me" still does |
 
+Upper case and spaces around the value do not matter. Any other value counts as `off`, which leaves the codes and buttons working.
+
 The variable `PLATFORM_API_URL` sends these calls, and no others, to another address than `https://api.prisma.io`, for tests.
 
 **Rolling back:** once a deletion time has moved, never go back to a version without the check in [`src/delete-project.ts`](src/delete-project.ts) and the date check in [`src/delete-stale-workflow.ts`](src/delete-stale-workflow.ts). The daily sweep of an older version deletes everything older than 72 hours, so it would also delete every database that somebody asked to keep. A version without `getClaimLinkEnd` would let claim links work again that have ended. To stop new requests, use the switch.
@@ -131,4 +133,4 @@ Each create whose upstream answer is JSON writes one data point to the `create_d
 
 When the create request carries an `analytics` event, that PostHog event gets the same two values as `upstream-duration-ms` and `upstream-status-code`. Nothing is recorded when the upstream call throws or its answer is not JSON. Older data points lack the numbers, the region or both, so leave them out of averages and comparisons.
 
-[Cloudflare Dashboard](https://dash.cloudflare.com/0ef7f922ce028e16c1a44d98c86511b0/workers/services/view/create-db-worker/production/metrics)
+[Cloudflare Dashboard](https://dash.cloudflare.com/16b32bbb36161aca01a6357a37bc453e/workers/services/view/create-db-worker/production/metrics)
