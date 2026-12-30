@@ -782,13 +782,14 @@ describe("claim link handoff", () => {
 
   describe("a connection string given by mistake is not repeated", () => {
     const FILE = "--env takes the name of a file, not a URL.";
-    const ID = "That is a URL, not a project id.";
+    const ID = "That is not a project id.";
 
     it.each([
       ["create --env", ["--env", CONNECTION_STRING], "invalid_flag", `${FILE} No database was created.`],
       ["status --env", ["status", "--env", CONNECTION_STRING], "no_claim_url", FILE],
       ["status", ["status", CONNECTION_STRING], "invalid_project_id", ID],
       ["claim", ["claim", CONNECTION_STRING], "invalid_project_id", ID],
+      ["no URL", ["status", "host=db.example.test password=not-a-real-secret"], "invalid_project_id", ID],
     ])("%s", async (_, args, error, message) => {
       const plain = await runCli(args);
       const json = await runCli([...args, "--json"]);
@@ -800,6 +801,25 @@ describe("claim link handoff", () => {
       }
       expect(createRequests).toBe(0);
       expect(JSON.stringify(analytics)).not.toContain("not-a-real-secret");
+    });
+
+    it.each([
+      ["--region", ["--region", CONNECTION_STRING], "invalid_region"],
+      ["--ttl", ["--ttl", CONNECTION_STRING], "invalid_ttl"],
+      ["an unknown flag", [`--${CONNECTION_STRING}`], "invalid_flag"],
+      ["the value after --json", ["status", "--json", CONNECTION_STRING], undefined],
+    ])("in the parser's message: %s", async (_, args, error) => {
+      const runs = [await runCli(args), await runCli([...args, "--json"])];
+      for (const { exitCode, stdout, stderr } of runs) {
+        expect(exitCode).toBe(1);
+        expect(stdout + stderr).not.toContain("not-a-real-secret");
+      }
+      if (error) {
+        const { message } = JSON.parse(runs[1].stdout);
+        expect(JSON.parse(runs[1].stdout)).toMatchObject({ success: false, error });
+        expect(message).toContain("<hidden>");
+      }
+      expect(createRequests).toBe(0);
     });
   });
 

@@ -471,11 +471,13 @@ export function databaseErrorAdvice(error: DatabaseError, key?: CreateKey): stri
 }
 
 /**
- * Remove what can be an idempotency key from a message of the CLI parser: any
- * UUID, and the value of an unknown option, such as a misspelled one.
+ * Remove what can be a secret from a message of the CLI parser: a quoted value
+ * with a URL, which can be a connection string, any UUID, which can be an
+ * idempotency key, and the value of an unknown option, such as a misspelled one.
  */
 export function withoutKeys(message: string): string {
   return message
+    .replace(/(['"])[^'"\n]*[\w+.-]{2}:\/\/[^\n]*?\1(?=[\s.,)]|$)/g, "$1<hidden>$1")
     .replace(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/gi, "<hidden>")
     .replace(/(unknown option '-[^'=]*)=.*/, "$1'");
 }

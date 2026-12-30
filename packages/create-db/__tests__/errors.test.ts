@@ -153,6 +153,15 @@ describe("withoutKeys", () => {
     const message = "option '-r, --region [value]' argument 'a=b' is invalid";
     expect(withoutKeys(message)).toBe(message);
   });
+
+  it("hides a quoted value with a URL, and leaves links in the help alone", () => {
+    const url = "postgresql://user:it's-secret@db.example.test:5432/postgres";
+    expect(withoutKeys(`argument '${url}' is invalid. --ttl value "${url}" is invalid.`)).toBe(
+      `argument '<hidden>' is invalid. --ttl value "<hidden>" is invalid.`
+    );
+    const help = "option '--ttl' is invalid.\n\nDocs: https://www.prisma.io/docs";
+    expect(withoutKeys(help)).toBe(help);
+  });
 });
 
 describe("databaseErrorToJson", () => {
