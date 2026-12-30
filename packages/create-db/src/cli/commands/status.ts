@@ -131,7 +131,8 @@ async function handleSavedStatus(input: StatusFlagsInput): Promise<void> {
   // The claim service's time when it sends one, else the time in the file,
   // counted from this machine's clock. That one can be old when the file's
   // comment says so, and it is old when the claim link has an end of its own.
-  const dateCanBeOld = saved.dateCanChange || status?.claimLinkEndsAt !== undefined;
+  const dateCanBeOld =
+    saved.dateCanChange || status?.claimLinkEndsAt !== undefined || status?.claimLinkEnded;
   const deletionDate =
     status?.deletionDate ?? (dateCanBeOld ? undefined : saved.deletionDate);
   const undated =

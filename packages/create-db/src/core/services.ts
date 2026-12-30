@@ -30,8 +30,9 @@ const urlsFromEnvironment = {
 };
 
 // The .env file of the current folder is for the user's app. It is read but not
-// loaded, so nothing it sets changes how this process runs. DO_NOT_TRACK is the
-// exception, and the environment wins over it.
+// loaded, so what it sets for the app doesn't change this process. Only two
+// things in it count: DO_NOT_TRACK, unless the environment sets it, and the
+// PRISMA_ACTOR names, which a create takes its label from.
 const envFile = readEnvFile(".env")?.variables ?? {};
 if (!isTelemetryEnabled({ DO_NOT_TRACK: process.env.DO_NOT_TRACK ?? envFile.DO_NOT_TRACK })) {
   disableTelemetry();

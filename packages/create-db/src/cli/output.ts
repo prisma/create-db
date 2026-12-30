@@ -471,7 +471,7 @@ export const ENV_FILE_COMMENT =
  * A comment is one line, so a name with a line break stays out of it.
  */
 export function envFileCommentWithOffer(envPath: string) {
-  const flag = /[\r\n]/.test(envPath) ? " --env <this file>" : envFlag(envPath, [".env"]);
+  const flag = /[\r\n]/.test(envPath) ? " --env <this file>" : envFlag(envPath);
   return `${ENV_FILE_COMMENT} ${DATE_CAN_CHANGE} npx create-db@latest status${flag}`;
 }
 

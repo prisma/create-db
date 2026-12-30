@@ -151,7 +151,7 @@ export function noConnectionStringFoundError(files: string[], isUnread = false):
       ? `The file ${files.join(", ")} was not found, or it can't be read.`
       : `No connection string of a Prisma Postgres database was found. The command looks for ${CONNECTION_STRING_NAMES.slice(0, -1).join(", ")} and ${CONNECTION_STRING_NAMES.at(-1)} in ${files.join(", ")} and the environment.`,
     retryable: false,
-    hint: "Run this in the project's folder, or name the file with --env. Never pass the connection string itself. If you can't, give the user the claim link.",
+    hint: `Run this in the project's folder, or name the file with --env. Never pass the connection string itself. If you can't, ${CLAIM_LINK}`,
   };
 }
 

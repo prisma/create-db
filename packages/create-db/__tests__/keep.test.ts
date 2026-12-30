@@ -230,7 +230,7 @@ const WHICH_EMAIL =
 const SAVE_FIRST =
   "reads the connection string from .env or .env.local, as DATABASE_URL or DIRECT_URL. Save it there before you run it.";
 const PLAIN_QUESTION = {
-  /** `envFlag` is there when the run wrote a file, and empty for one that `claim` finds by itself. */
+  /** `envFlag` is there when the run wrote a file, and empty for `.env`. */
   email: (url: string, envFlag?: string) => [
     "The user has one decision to make. They can't see this output, so ask them in your final answer:",
     QUESTION.email(url),
@@ -247,11 +247,11 @@ const PLAIN_QUESTION = {
   ],
 };
 const DATE_CAN_CHANGE = "The date can change. To check it, run: npx create-db@latest status";
-/** Names of env files, and how a shell gets them in a command. None for a file that `claim` finds by itself. */
+/** Names of env files, and how a shell gets them in a command. None for `.env`, which comes first anyway. */
 const ENV_FLAGS = [
   [".env", ""],
   ["./.env", ""],
-  [".env.local", ""],
+  [".env.local", " --env .env.local"],
   [".env.test", " --env .env.test"],
   ["apps/web/.env", " --env apps/web/.env"],
   ["my app/.env", " --env 'my app/.env'"],
@@ -781,7 +781,7 @@ describe("create-db claim --email", () => {
       error: "no_connection_string_found",
       message: `No connection string of a Prisma Postgres database was found. The command looks for DATABASE_URL, DATABASE_URL_POOLED, DIRECT_URL and POSTGRES_URL in ${files} the environment.`,
       retryable: false,
-      hint: "Run this in the project's folder, or name the file with --env. Never pass the connection string itself. If you can't, give the user the claim link.",
+      hint: "Run this in the project's folder, or name the file with --env. Never pass the connection string itself. If you can't, give the user the claim link. If it has ended, the button in the newest email from Prisma still works.",
       claimUrl: claimUrl(),
     });
     expect(result.exitCode).toBe(1);
@@ -1393,16 +1393,21 @@ describe("status without an ID, when the service has no date", () => {
     expect(stderr).toBe(`Warning: ${note(date)}`);
   });
 
-  it("doesn't give one that has moved: the service knows that the link ends before the database", async () => {
+  it.each([
+    { claimLinkEndsAt: LINK_WORKS },
+    { claimLinkEndsAt: LINK_ENDED, claimLinkEnded: true },
+    { claimLinkEnded: true },
+  ])("doesn't give one that has moved: the claim link has an end of its own (%j)", async (link) => {
     writeEnv(`CLAIM_URL="${claimUrl()}"\nDATABASE_EXPIRES_AT="${LINK_ENDED}"\n`);
-    statusAnswer = { body: { state: "unclaimed", claimLinkEndsAt: LINK_ENDED, claimLinkEnded: true } };
+    statusAnswer = { body: { state: "unclaimed", ...link } };
     const { lines, json } = await status();
     expect(lines).toEqual([
       `${PROJECT_ID} is unclaimed.`,
+      ...(link.claimLinkEnded ? [] : [expect.stringMatching(/^Claim it for free, no card: http/)]),
       note(LINK_ENDED),
-      expect.stringMatching(/^The claim link has ended\./),
+      expect.stringMatching(link.claimLinkEnded ? /^The claim link has ended\./ : /^This link works until /),
     ]);
-    expect(json).toMatchObject({ claimLinkEndsAt: LINK_ENDED, claimLinkEnded: true });
+    expect(json).toMatchObject(link);
     expect(json).not.toHaveProperty("deletionDate");
     expect(json).not.toHaveProperty("remainingSeconds");
     expect(json.warnings).toEqual([{ code: "deletion_date_unknown", message: note(LINK_ENDED) }]);
