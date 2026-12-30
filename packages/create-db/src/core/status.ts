@@ -55,7 +55,7 @@ const MAX_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The longest a database can live: longer once somebody asked to keep it by email. */
 export function maxLifetime(status?: ProjectStatus): number {
-  return status?.claimLinkEndsAt ? MAX_KEPT_MS : MAX_TTL_MS;
+  return status?.claimLinkEndsAt || status?.claimLinkEnded ? MAX_KEPT_MS : MAX_TTL_MS;
 }
 
 export type StatusError = CliJsonError & {

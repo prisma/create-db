@@ -31,8 +31,9 @@ const urlsFromEnvironment = {
 
 // The .env file of the current folder is for the user's app. It is read but not
 // loaded, so what it sets for the app doesn't change this process. Only two
-// things in it count: DO_NOT_TRACK, unless the environment sets it, and the
-// PRISMA_ACTOR names, which a create takes its label from.
+// things in it count as settings: DO_NOT_TRACK, unless the environment sets it,
+// and the PRISMA_ACTOR names, which a create takes its label from. What
+// `status` and `claim` look up in an env file, they read themselves.
 const envFile = readEnvFile(".env")?.variables ?? {};
 if (!isTelemetryEnabled({ DO_NOT_TRACK: process.env.DO_NOT_TRACK ?? envFile.DO_NOT_TRACK })) {
   disableTelemetry();

@@ -620,7 +620,7 @@ describe("the proof", () => {
 describe("create-db claim --email", () => {
   const MESSAGE = `The database now stays until ${IN_WORDS}. Prisma sent an email to ${EMAIL}. Is this address right? Whoever gets the email can take the database. Paste the 6-digit code from it here, and I'll finish your account. The code works for 15 minutes, and nobody can sign in with it. If you're later than that, press the button in the same email, and then "Keep it" on the page.`;
   const nextStep = (envFlag = "") =>
-    `When the user gives you the code, run: npx create-db@latest claim ${PROJECT_ID} --code <code>${envFlag} --json. Write the code without the space. Don't look for the code yourself, for example in the user's inbox. If the address was wrong, run claim again with --email and the right one. If no email came after a minute, check the spam folder with the user, then run claim with --email once more. If the user pressed the button instead, check with: npx create-db@latest status ${PROJECT_ID} --json. "state": "unclaimed" means they still have to press "Keep it" on the page. "outcome": "claimed" means it's done. If it says so and the user pressed nothing, someone else has the database: tell them to write to support@prisma.io.`;
+    `When the user gives you the code, run: npx create-db@latest claim ${PROJECT_ID} --code <code>${envFlag} --json. Write the code without the space. Don't look for the code yourself, for example in the user's inbox. If the address was wrong, run claim again with --email and the right one. If no email came after a minute, check the spam folder with the user, then run claim with --email once more. If the user pressed the button instead, check with: npx create-db@latest status ${PROJECT_ID} --json. "state": "unclaimed" means they still have to press "Keep it" on the page. "outcome": "claimed" means it's done. If it says so but the user didn't use the code, the button or the claim link, someone else has the database: tell the user to write to support@prisma.io.`;
 
   beforeEach(() => {
     writeEnv(`DATABASE_URL="${DIRECT}"\nDATABASE_URL_POOLED="${POOLED}"\n`);
@@ -789,10 +789,13 @@ describe("create-db claim --email", () => {
     expect(claimEvent()?.result).toBe("no_connection_string_found");
   });
 
-  it.each(["web/.env", "folder"])("sends nothing when the named file can't be read (%s)", async (name) => {
-    fs.mkdirSync(path.join(workDir, "folder"));
+  it.each([
+    ["web/.env", {}],
     // Another database, which would only get "doesn't belong to this project".
-    const env = { DATABASE_URL: databaseUrl("another database") };
+    ["web/.env", { DATABASE_URL: databaseUrl("another database") }],
+    ["folder", { DATABASE_URL: databaseUrl("another database") }],
+  ])("sends nothing when the named file can't be read (%s, %j)", async (name, env) => {
+    fs.mkdirSync(path.join(workDir, "folder"));
     const result = await runCli(["claim", PROJECT_ID, "--email", EMAIL, "--json", "--env", name], env);
     expect(JSON.parse(result.stdout)).toMatchObject({
       error: "no_connection_string_found",
@@ -974,6 +977,15 @@ describe("when the service says no", () => {
       [5, false],
       [2, true],
     ]);
+  });
+
+  it("then names only the files it read", async () => {
+    writeOthers(4);
+    fs.rmSync(path.join(workDir, ".env.local"));
+    keepAnswer = { status: 403, body: contract.keepError("proof_failed") };
+    const env = { DATABASE_URL: databaseUrl("another"), DIRECT_URL: databaseUrl("one more") };
+    const { stdout } = await runCli(["claim", PROJECT_ID, "--email", EMAIL, "--json"], env);
+    expect(JSON.parse(stdout).message).toMatch(/of more than 5 databases in \.env and the environment\./);
   });
 
   it.each<[contract.KeepErrorCode, number]>([
@@ -1330,10 +1342,10 @@ describe("status and claim of a database that lives longer than its claim link",
     const json = JSON.parse((await runCli(["status", PROJECT_ID, "--json"])).stdout);
     expect(Object.keys(json)).toEqual(keys);
 
-    // That the link has ended is still good to know.
+    // That the link has ended is still good to know, and why the date is far away.
     statusAnswer = kept({ claimLinkEndsAt, claimLinkEnded: true });
     const ended = await runCli(["status", PROJECT_ID]);
-    expect(ended.stdout.split("\n").slice(-2)).toEqual([deleted, ENDED]);
+    expect(ended.stdout.split("\n").slice(-2)).toEqual([DELETED, ENDED]);
     const endedJson = JSON.parse((await runCli(["status", PROJECT_ID, "--json"])).stdout);
     expect(Object.keys(endedJson)).toEqual([...keys, "claimLinkEnded", "nextStep"]);
   });

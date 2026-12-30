@@ -92,10 +92,11 @@ function printClaimedOrDeleted({ projectId, outcome }: ProjectStatus) {
  * env file that `create-db --env` wrote. Prints what `status <projectId>`
  * prints, with the deletion time of `DATABASE_EXPIRES_AT` when the claim
  * service sends none. If the comment in the file says that this time can
- * change, there is a note instead. When the state can't be checked, the claim
- * link and the time from the file are still printed, with a note, and the
- * command exits with 0, as `claim` does. A file without a usable `CLAIM_URL`
- * exits with 1. `DATABASE_URL` is never printed.
+ * change, or the claim link has an end of its own, there is a note instead.
+ * When the state can't be checked, the claim link and the time from the file
+ * are still printed, with a note, and the command exits with 0, as `claim`
+ * does. A file without a usable `CLAIM_URL` exits with 1. `DATABASE_URL` is
+ * never printed.
  */
 async function handleSavedStatus(input: StatusFlagsInput): Promise<void> {
   // As it was given: a file name can start or end with a space.

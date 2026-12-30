@@ -139,7 +139,8 @@ export function keepError(error: keyof typeof OWN_ERRORS): KeepError {
 }
 
 /**
- * The service never got a call: without a proof it would refuse.
+ * The service never got a call: without a proof it would refuse, and a file
+ * that was named has to be there.
  * @param files - Where the command looked
  * @param isUnread - The file that was named with `--env` is missing or can't be read
  */
@@ -155,7 +156,10 @@ export function noConnectionStringFoundError(files: string[], isUnread = false):
   };
 }
 
-/** For `proof_failed` when there were more than {@link MAX_PROOFS}: the right one may be among the rest. */
+/**
+ * For `proof_failed` when there were more than {@link MAX_PROOFS}: the right one may be among the rest.
+ * @param files - The files that were read
+ */
 export function rightDatabaseNotFoundError(files: string[]): KeepError {
   return {
     success: false,
