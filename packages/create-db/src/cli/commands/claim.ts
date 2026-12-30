@@ -92,13 +92,16 @@ export async function handleClaim(input: ClaimFlagsInput): Promise<void> {
   const env = input.env?.trim() ? input.env : undefined;
   if (input.email !== undefined || input.code !== undefined || env) {
     if (input.projectId === undefined) {
+      const onlyEnv = input.email === undefined && input.code === undefined;
       return failLookup(
         {
           success: false,
           error: "invalid_flag",
-          message: "--email, --code and --env need the project id.",
+          message: onlyEnv
+            ? "--env only works with --email or --code."
+            : "--email and --code need the project id.",
           retryable: false,
-          hint: HINTS.invalid_claim_flag,
+          hint: onlyEnv ? HINTS.claim_link_in_env_file : HINTS.invalid_claim_flag,
         },
         input.json
       );

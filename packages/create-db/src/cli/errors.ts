@@ -76,6 +76,8 @@ export const HINTS = {
     "Pass the project id: npx create-db@latest status <projectId>. Or name the env file that has CLAIM_URL: npx create-db@latest status --env <file>. Only if you have no database yet, create one: npx create-db@latest --env .env",
   no_saved_claim_link:
     "Pass the project id: npx create-db@latest claim <projectId>. Or run this in the folder whose .env has CLAIM_URL.",
+  claim_link_in_env_file:
+    "To get the claim link from an env file, run npx create-db@latest status --env <file>.",
   invalid_flag: "Run create-db --help to see the flags.",
   invalid_claim_flag: "Run create-db claim --help to see the flags.",
   invalid_region: `Use one of: ${REGION_IDS.join(", ")}. Or leave out --region to use the nearest one.`,
@@ -472,14 +474,27 @@ export function databaseErrorAdvice(error: DatabaseError, key?: CreateKey): stri
     .join("\n");
 }
 
+/** A connection string: a URL, `user:password@host`, or `host=... password=...`. */
+const CONNECTION_STRING = /:\/\/|:\S*@|password\s*=/i;
+
+/** The values in the arguments that can be a connection string, as the parser repeats them. */
+function connectionStrings(args: string[]): string[] {
+  return args
+    .map((arg) => /^(?:--[\w-]+=|-\w)([^]*)$/.exec(arg)?.[1] ?? arg)
+    .filter((value) => CONNECTION_STRING.test(value))
+    .sort((a, b) => b.length - a.length);
+}
+
 /**
- * Remove what can be a secret from a message of the CLI parser: a quoted value
- * with a URL, which can be a connection string, any UUID, which can be an
- * idempotency key, and the value of an unknown option, such as a misspelled one.
+ * Remove what can be a secret from a message of the CLI parser: an argument
+ * that can be a connection string, any UUID, which can be an idempotency key,
+ * and the value of an unknown option, such as a misspelled one.
+ * @param args - The arguments of this run. The message is not searched for
+ * connection strings, as their own quotes would hide where they end.
  */
-export function withoutKeys(message: string): string {
-  return message
-    .replace(/(['"])[^'"\n]*[\w+.-]{2}:\/\/[^\n]*?\1(?=[\s.,)]|$)/g, "$1<hidden>$1")
+export function withoutKeys(message: string, args: string[]): string {
+  return connectionStrings(args)
+    .reduce((text, value) => text.replaceAll(value, "<hidden>"), message)
     .replace(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/gi, "<hidden>")
     .replace(/(unknown option '-[^'=]*)=.*/, "$1'");
 }

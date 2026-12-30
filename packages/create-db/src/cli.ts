@@ -90,7 +90,7 @@ function jsonCliErrors(): TrpcCliRunParams {
     logger: {
       error: (...parts) => {
         // trpc-cli appends the command's help to validation errors.
-        message ??= withoutKeys(parts.join(" "))
+        message ??= withoutKeys(parts.join(" "), process.argv.slice(2))
           .replace(/\n+Usage: [\s\S]*$/, "")
           .trim()
           .replace(/^error: /, "");
@@ -116,7 +116,7 @@ const plainCliErrors: TrpcCliRunParams = {
     error: (...parts) =>
       console.error(
         ...parts.map((part) =>
-          typeof part === "string" ? plainArgumentError(withoutKeys(part)) : part
+          typeof part === "string" ? plainArgumentError(withoutKeys(part, process.argv.slice(2))) : part
         )
       ),
   },

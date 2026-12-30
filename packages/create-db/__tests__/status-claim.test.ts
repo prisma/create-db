@@ -375,6 +375,15 @@ describe("create-db status", () => {
     expect(requests).toEqual([]);
   });
 
+  it("claim --env without a project id: an error that names the command for it", async () => {
+    const result = await runCli(["claim", "--env", ".env.local", "--json"]);
+    expect(result.exitCode).toBe(1);
+    const output = JSON.parse(result.stdout);
+    expect(output).toMatchObject({ success: false, error: "invalid_flag" });
+    expect(output.hint).toContain("status --env <file>");
+    expect(requests).toEqual([]);
+  });
+
   it("claim without a project id or an env file: an error that names claim", async () => {
     const result = await runCli(["claim", "--json"]);
     expect(result.exitCode).toBe(1);

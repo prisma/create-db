@@ -278,7 +278,7 @@ With `--env`, the object also has `envFile`, once the file is written. It never 
 }
 ```
 
-If the file had the claim link of another database that is not past its deletion time, `envFile.earlierDatabase` has its `projectId`, `claimUrl` and `deletionDate`. The CLI also says this on stderr, with and without `--json`. The old connection string is not repeated.
+If the file had the claim link of another database, `envFile.earlierDatabase` has its `projectId` and `claimUrl`, and its `deletionDate` if the file has one that can't change. The CLI also says this on stderr, with and without `--json`. A database whose `deletionDate` has passed is not mentioned. The old connection string is not repeated.
 
 `--copy` and `--open` also work with `--json`. If the clipboard or the browser can't be used, the database still exists, so the command exits with code 0 and the object lists what failed in `warnings`:
 

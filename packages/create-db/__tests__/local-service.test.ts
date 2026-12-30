@@ -851,6 +851,9 @@ describe("claim link handoff", () => {
       ["--region", ["--region", CONNECTION_STRING], "invalid_region"],
       ["--ttl", ["--ttl", CONNECTION_STRING], "invalid_ttl"],
       ["an unknown flag", [`--${CONNECTION_STRING}`], "invalid_flag"],
+      ["a line of .env", ["--region", `DATABASE_URL="${CONNECTION_STRING}"`], "invalid_region"],
+      ["no URL", ["--ttl", "host=db.example.test password=not-a-real-secret"], "invalid_ttl"],
+      ["the value after --open", ["claim", "--open", `DATABASE_URL="${CONNECTION_STRING}"`], undefined],
       ["the value after --json", ["status", "--json", CONNECTION_STRING], undefined],
     ])("in the parser's message: %s", async (_, args, error) => {
       const runs = [await runCli(args), await runCli([...args, "--json"])];
