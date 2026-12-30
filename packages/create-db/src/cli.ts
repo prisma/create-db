@@ -13,6 +13,7 @@ import { isPlainOutput } from "./utils/agent-env.js";
 import {
   argumentErrorToJson,
   toCliJsonError,
+  withoutKeys,
   type CliJsonError,
 } from "./cli/errors.js";
 
@@ -92,8 +93,7 @@ function jsonCliErrors(): TrpcCliRunParams {
     logger: {
       error: (...parts) => {
         // trpc-cli appends the command's help to validation errors.
-        message ??= parts
-          .join(" ")
+        message ??= withoutKeys(parts.join(" "))
           .replace(/\n+Usage: [\s\S]*$/, "")
           .trim()
           .replace(/^error: /, "");
@@ -129,11 +129,19 @@ function prompts(): Prompter {
   };
 }
 
+/** Without --json, trpc-cli prints failures itself. */
+const plainCliErrors: TrpcCliRunParams = {
+  logger: {
+    error: (...parts) =>
+      console.error(...parts.map((part) => (typeof part === "string" ? withoutKeys(part) : part))),
+  },
+};
+
 // Subcommands take their error output and exit from buildProgram's params,
 // the root command from run's, so both get the same ones.
 const runParams: TrpcCliRunParams = requestsJson(process.argv.slice(2))
   ? jsonCliErrors()
-  : {};
+  : plainCliErrors;
 // trpc-cli would also ask when only stdin is a terminal. It leaves its own checks
 // to whoever passes the prompts.
 const canAsk = !isPlainOutput() && process.stdin.isTTY && !isAgent();

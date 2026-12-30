@@ -23,9 +23,13 @@ const MAX_AGE_MS = 60 * 60 * 1000;
 /**
  * No run takes longer than this after it took the record: about 2 minutes for
  * the create request, twice when the first key is used up, and at most 5 for
- * the wait. Used when nothing better says whether a run has ended.
+ * the wait. Used when nothing better says whether a run has ended, as for one
+ * that was killed on another machine.
  */
 const MAX_RUN_MS = 10 * 60 * 1000;
+
+/** Every record has this length, so it can be changed in place on a full disk. */
+const RECORD_LENGTH = 1024;
 
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RECORD_NAME_PATTERN = /^[0-9a-f]{64}\.json/;
@@ -49,6 +53,8 @@ const RecordSchema = z.object({
     place: z.string(),
     processStart: z.string().optional(),
     takenAt: z.number(),
+    /** The run said that it ended. One that was killed could not. */
+    hasEnded: z.boolean(),
   }),
 });
 
@@ -67,8 +73,13 @@ export interface CreateKey {
   readonly ttlMs?: number;
   /** An earlier run sent `create_db:database_created` for this key. */
   readonly createdEventSent: boolean;
-  /** Remember that the event was sent. */
-  markCreatedEventSent(): void;
+  /**
+   * Remember that the event was sent.
+   * @returns False when a later run would find the key and not know about the event
+   */
+  markCreatedEventSent(): boolean;
+  /** Leave the key to the next run, wherever that one is. Call when the process ends. */
+  markEnded(): void;
   /** Delete the record, so the next run makes a new database. */
   forget(): void;
 }
@@ -93,7 +104,8 @@ const keyWithoutRecord = (
   region,
   ttlMs,
   createdEventSent: false,
-  markCreatedEventSent() {},
+  markCreatedEventSent: () => true,
+  markEnded() {},
   forget() {},
 });
 
@@ -188,26 +200,25 @@ function parseRecord(text: string): KeyRecord | undefined {
   }
 }
 
+/** The text of a record: JSON, filled up with spaces. */
+const recordText = (record: KeyRecord) => JSON.stringify(record).padEnd(RECORD_LENGTH);
+
 /** Fails when the file exists. */
 function writeNewFile(file: string, record: KeyRecord): void {
-  fs.writeFileSync(file, JSON.stringify(record), { flag: "wx", mode: 0o600 });
+  fs.writeFileSync(file, recordText(record), { flag: "wx", mode: 0o600 });
 }
 
-/** Replace the file in one step, so nobody reads half a record. */
-function replaceFile(file: string, record: KeyRecord): void {
-  const temp = `${file}.${randomUUID()}`;
-  try {
-    writeNewFile(temp, record);
-    fs.renameSync(temp, file);
-  } catch (error) {
-    fs.rmSync(temp, { force: true });
-    throw error;
-  }
+/**
+ * Change a record in place, which needs no space on the disk. A run that reads
+ * half a change sees a broken record, and sees that it changed when it takes it.
+ */
+function overwriteFile(file: string, record: KeyRecord): void {
+  fs.writeFileSync(file, recordText(record), { flag: "r+" });
 }
 
 /**
  * Where process ids mean the same: this machine since its last start and, on
- * Linux, this container.
+ * Linux, this container. A hash, which has the same length everywhere.
  */
 function currentPlace(): string {
   const read = (get: () => string) => {
@@ -218,11 +229,12 @@ function currentPlace(): string {
     }
   };
   const isLinux = process.platform === "linux";
-  return [
+  const place = [
     read(() => os.hostname()),
     isLinux ? read(() => fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8")) : "",
     isLinux ? read(() => fs.readlinkSync("/proc/self/ns/pid")) : "",
   ].join(" ");
+  return createHash("sha256").update(place).digest("hex");
 }
 
 /**
@@ -249,11 +261,13 @@ function currentRun(): Run {
     place: currentPlace(),
     ...(start === undefined ? {} : { processStart: start }),
     takenAt: Date.now(),
+    hasEnded: false,
   };
 }
 
 /** Whether a run is still going, or may be: then its key is left alone. */
 function isRunning(run: Run): boolean {
+  if (run.hasEnded) return false;
   const mayStillRun = Date.now() - run.takenAt < MAX_RUN_MS;
   // Another machine or container that shares the folder: nobody can look there.
   if (run.place !== currentPlace()) return mayStillRun;
@@ -290,13 +304,18 @@ function newRecord({ region, ttlMs }: CreateKeyRequest): KeyRecord {
 }
 
 function keyOfRecord(file: string, record: KeyRecord, source: "new" | "saved"): CreateKey {
-  /** Do something with the record, unless another run has replaced it. */
-  const change = (action: () => void) => {
+  /**
+   * Do something with the record, unless it is gone or another run replaced it.
+   * Returns false when that failed. The database exists either way.
+   */
+  const change = (action: (current: KeyRecord) => void): boolean => {
     try {
       const text = readFile(file);
-      if (text && parseRecord(text)?.key === record.key) action();
+      const current = text ? parseRecord(text) : undefined;
+      if (current?.key === record.key) action(current);
+      return true;
     } catch {
-      // The database exists either way.
+      return false;
     }
   };
   return {
@@ -307,8 +326,12 @@ function keyOfRecord(file: string, record: KeyRecord, source: "new" | "saved"): 
     ttlMs: record.ttlMs,
     createdEventSent: record.createdEventSent,
     markCreatedEventSent: () =>
-      change(() => replaceFile(file, { ...record, createdEventSent: true })),
-    forget: () => change(() => fs.rmSync(file)),
+      change((current) => overwriteFile(file, { ...current, createdEventSent: true })),
+    markEnded: () =>
+      void change((current) =>
+        overwriteFile(file, { ...current, run: { ...current.run, hasEnded: true } })
+      ),
+    forget: () => void change(() => fs.rmSync(file)),
   };
 }
 
@@ -326,18 +349,24 @@ function takeRecord(file: string, text: string, request: CreateKeyRequest): Crea
     return undefined;
   }
   const found = parseRecord(text);
-  const isUsable = found !== undefined && isSameRequest(found, request);
-  const record = isUsable ? { ...found, run: currentRun() } : newRecord(request);
-  try {
-    replaceFile(file, record);
-    fs.rmSync(taken, { force: true });
-  } catch (error) {
-    // A full disk, for example, which may be why the earlier run failed. The
-    // record is still good as it was.
-    fs.renameSync(taken, file);
-    if (!isUsable) throw error;
+  if (found === undefined || !isSameRequest(found, request)) {
+    fs.rmSync(taken);
+    const record = newRecord(request);
+    writeNewFile(file, record);
+    return keyOfRecord(file, record, "new");
   }
-  return keyOfRecord(file, record, isUsable ? "saved" : "new");
+  const record = { ...found, run: currentRun() };
+  const key = keyOfRecord(file, record, "saved");
+  try {
+    overwriteFile(taken, record);
+  } catch {
+    // The key is still good. But a record that does not say who uses it could
+    // be taken by another run as well, so there is none from here on.
+    fs.rmSync(taken);
+    return { ...key, isKept: false };
+  }
+  fs.renameSync(taken, file);
+  return key;
 }
 
 /**

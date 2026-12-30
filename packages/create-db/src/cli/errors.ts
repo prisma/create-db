@@ -99,6 +99,8 @@ export const HINTS = {
     "Run create-db again in this folder within an hour to get a connection string for this database, or use claimUrl to claim it.",
   no_connection_string_explicit_key:
     "Run create-db again with the same key to get a connection string for this database, or use claimUrl to claim it.",
+  saved_key_refused:
+    "An earlier run in this folder may have created a database, and the service refuses to return it. To create another one, pass --idempotency-key with a new key, such as the output of uuidgen.",
   invalid_idempotency_key:
     "Use the output of uuidgen, save it, and pass the same key again only to get the same database. Or leave the key out.",
   idempotency_unsupported:
@@ -122,8 +124,18 @@ const REFUSED_KEY_HINTS = new Map<unknown, string>([
   ],
 ]);
 
-/** The advice for a create that failed because of its explicit key, if it did. */
-export function refusedKeyHint(error: DatabaseError): string | undefined {
+/** Refusals that pass with time. */
+const PASSING_STATUSES = new Set([408, 409, 429]);
+
+/**
+ * The advice for a create that failed because of its key, if it did. A saved
+ * key is kept after a refusal, so every run in the folder would fail with it.
+ * @param key - The key of the request, if it had one
+ */
+export function refusedKeyHint(error: DatabaseError, key?: CreateKey): string | undefined {
+  const { status = 0 } = error;
+  const isLasting = status >= 400 && status < 500 && !PASSING_STATUSES.has(status);
+  if (key?.source === "saved" && isLasting) return HINTS.saved_key_refused;
   return REFUSED_KEY_HINTS.get(error.details);
 }
 
@@ -350,8 +362,9 @@ export function readinessWarning(
 /**
  * Map a failed create request to its `--json` error. Fields the CLI printed
  * before (`message`, `status`, `rateLimitInfo`) are kept.
+ * @param key - The key of the request, if it had one
  */
-export function databaseErrorToJson(err: DatabaseError): CliJsonError {
+export function databaseErrorToJson(err: DatabaseError, key?: CreateKey): CliJsonError {
   if (
     err.status === 429 ||
     (err.status === undefined && /^rate_limit(ed|_exceeded)$/i.test(err.error))
@@ -390,12 +403,22 @@ export function databaseErrorToJson(err: DatabaseError): CliJsonError {
     message: err.message,
     retryable,
     hint:
-      refusedKeyHint(err) ?? (retryable ? HINTS.api_error_retryable : HINTS.api_error_client),
+      refusedKeyHint(err, key) ?? (retryable ? HINTS.api_error_retryable : HINTS.api_error_client),
     ...(err.status !== undefined ? { status: err.status } : {}),
     // Kept from the service error printed before this change.
     ...(err.raw !== undefined ? { raw: err.raw } : {}),
     ...(err.details !== undefined ? { details: err.details } : {}),
   };
+}
+
+/**
+ * Remove what can be an idempotency key from a message of the CLI parser: any
+ * UUID, and the value of an unknown option, such as a misspelled one.
+ */
+export function withoutKeys(message: string): string {
+  return message
+    .replace(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/gi, "<hidden>")
+    .replace(/(unknown option '-[^'=]*)=.*/, "$1'");
 }
 
 /**

@@ -97,10 +97,10 @@ export interface CreateRequestOptions {
    */
   key?: string;
   /**
-   * An earlier run left the key. An answer that it is used up is then final,
-   * also after a lost one: it is about the database of the earlier run.
+   * An earlier run may have used the key. An answer that it is used up is then
+   * final, also after a lost one: every repeat would get it again.
    */
-  isSavedKey?: boolean;
+  isUsedKey?: boolean;
   /** For tests. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -119,7 +119,7 @@ export async function sendCreateRequest(
   body: string,
   {
     key,
-    isSavedKey = false,
+    isUsedKey = false,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   }: CreateRequestOptions = {}
 ): Promise<{ response: Response; repeats: number }> {
@@ -148,7 +148,7 @@ export async function sendCreateRequest(
       });
       const unclear = await isUnclear(response);
       if (!unclear && (response.ok || !unknown)) return { response, repeats };
-      if (isSavedKey && (await isKeyUsedUp(response))) return { response, repeats };
+      if (isUsedKey && (await isKeyUsedUp(response))) return { response, repeats };
       unknown = true;
       // A refusal, such as a rate limit, is about this request only. It does not
       // say what became of the first one, and another repeat won't either.

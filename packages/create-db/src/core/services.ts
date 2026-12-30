@@ -33,7 +33,8 @@ const CLAIM_DB_WORKER_URL =
   process.env.CLAIM_DB_WORKER_URL || "https://create-db.prisma.io";
 // The same goes for the key of the create request and the folder that keys are
 // saved in: a .env file can be shared, and a key is a password.
-const IDEMPOTENCY_KEY = process.env.CREATE_DB_IDEMPOTENCY_KEY || undefined;
+// An empty key stays one, and is refused: the user asked for a key and has none.
+const IDEMPOTENCY_KEY = process.env.CREATE_DB_IDEMPOTENCY_KEY;
 const KEY_FOLDER = cacheFolder();
 const urlsFromEnvironment = {
   CREATE_DB_WORKER_URL: Boolean(process.env.CREATE_DB_WORKER_URL),

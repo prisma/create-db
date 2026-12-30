@@ -5,6 +5,7 @@ import {
   databaseErrorToJson,
   interactiveNeedsTtyError,
   noConnectionStringError,
+  withoutKeys,
   serviceUnreachableError,
   toCliJsonError,
 } from "../src/cli/errors.js";
@@ -48,6 +49,19 @@ describe("argumentErrorToJson", () => {
     expect(hint(unknown, "create")).toBe(hint(unknown));
     const ttl = "option '-t, --ttl [duration]' argument '1w' is invalid.";
     expect(hint(ttl, "claim")).toBe(hint(ttl));
+  });
+});
+
+describe("withoutKeys", () => {
+  it("cuts the value of an unknown option and any UUID, and nothing else", () => {
+    expect(withoutKeys("unknown option '--idempotencykey=half-a-key'\n(Did you mean --x?)")).toBe(
+      "unknown option '--idempotencykey'\n(Did you mean --x?)"
+    );
+    expect(withoutKeys("unknown option '-k11112222-3333-4444-8555-666677778888'")).toBe(
+      "unknown option '-k<hidden>'"
+    );
+    const message = "option '-r, --region [value]' argument 'a=b' is invalid";
+    expect(withoutKeys(message)).toBe(message);
   });
 });
 

@@ -164,13 +164,36 @@ describe("a saved key", () => {
     expect(readRecord()).toMatchObject({ key: second.value, createdEventSent: false });
   });
 
-  it("is still used when the record can't be written again", () => {
-    const first = open();
-    vi.spyOn(fs, "writeFileSync").mockImplementation(() => {
+  /** Fail to write to files, or only to new ones, as on a full disk. */
+  const failWrites = (which: "all" | "new") => {
+    const write = fs.writeFileSync;
+    vi.spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
+      if (which === "new" && (options as { flag?: string }).flag === "r+") {
+        return write(file, data, options);
+      }
       throw Object.assign(new Error("no space"), { code: "ENOSPC" });
     });
-    expect(open()).toMatchObject({ value: first.value, source: "saved" });
-    expect(fs.readdirSync(folder)).toHaveLength(1);
+  };
+
+  it("needs no more space on the disk than its first record", () => {
+    const first = open();
+    const { size } = fs.statSync(recordFile());
+    failWrites("new");
+    expect(first.markCreatedEventSent()).toBe(true);
+    first.markEnded();
+    const second = open();
+    expect(second).toMatchObject({ value: first.value, isKept: true, createdEventSent: true });
+    expect(readRecord().run.hasEnded).toBe(false);
+    expect(fs.statSync(recordFile()).size).toBe(size);
+  });
+
+  it("is used once more when the record can't be written, and is then not kept", () => {
+    const first = open();
+    failWrites("all");
+    expect(first.markCreatedEventSent()).toBe(false);
+    expect(open()).toMatchObject({ value: first.value, source: "saved", isKept: false });
+    // Otherwise a run at the same time would take it as well.
+    expect(fs.readdirSync(folder)).toEqual([]);
   });
 
   it("goes to one of two runs that want it at the same moment", () => {
@@ -258,10 +281,20 @@ describe("the run that left a key", () => {
     expect(open()).toMatchObject({ value, source: "saved" });
   });
 
+  it("has ended wherever it was when it said so", () => {
+    const first = open();
+    usedBy({ pid: 999_999_999, place: "another machine" });
+    first.markEnded();
+    expect(open()).toMatchObject({ value: first.value, source: "saved" });
+    // The record now belongs to the later run, which is going.
+    expect(readRecord().run.hasEnded).toBe(false);
+  });
+
   it.runIf(isLinux)("has ended when it was killed and its parent has not noticed", async () => {
     const { value } = open();
     // `exec` turns the shell into a parent that never asks for its child's end.
-    const parent = spawn("sh", ["-c", "sleep 0 & echo $!; exec sleep 20"]);
+    // The child has to outlive the shell, which would ask.
+    const parent = spawn("sh", ["-c", "sleep 0.5 & echo $!; exec sleep 20"]);
     try {
       const pid = Number(
         await new Promise<string>((resolve) => parent.stdout.once("data", (data) => resolve(String(data))))

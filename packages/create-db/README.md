@@ -114,7 +114,7 @@ After a run that succeeded (exit code 0), the command creates another database. 
 - Without `--region` and `--ttl`, the values of the first run are used. If you pass different ones, you get a new database.
 - If the database was claimed or deleted in the meantime, or five new connection strings were asked for, you get a new database.
 - A run that starts while another one is still going gets a database of its own.
-- If the first run was on another machine or in another container that shares the cache folder, this works 10 minutes after it started.
+- If the first run was killed on another machine or in another container that shares the cache folder, this works 10 minutes after it started.
 
 For this, the command saves a random key before the create request and deletes it when the run succeeds. The key is in a file that only your user can read, in `create-db` in your cache folder: `$XDG_CACHE_HOME` or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows. If the file can't be written, the create works as usual, and another run creates another database. The same goes for a create service that does not support such keys.
 
@@ -126,7 +126,7 @@ CREATE_DB_IDEMPOTENCY_KEY="$(cat .create-db-key)" npx create-db --region us-east
 ```
 
 - The key is a password: whoever has it can get a connection string for the database. Use the output of `uuidgen`, never a value that you or an agent made up, and keep it out of logs. Only version 4 UUIDs are accepted.
-- Set `CREATE_DB_IDEMPOTENCY_KEY` in the environment. It is not read from `.env`. `--idempotency-key <uuid>` does the same, but other users of the machine can see the arguments of a running command.
+- Set `CREATE_DB_IDEMPOTENCY_KEY` in the environment. It is not read from `.env`. An empty value is an error, not the same as no key. `--idempotency-key <uuid>` does the same, but other users of the machine can see the arguments of a running command.
 - Pass the same `--region` and `--ttl` each time. With other values the command fails.
 - If the database was claimed or deleted, or the key was used for five new connection strings, the command fails and creates nothing. Use a new key for another database.
 
@@ -339,7 +339,7 @@ With `--json`, a failed command exits with code 1 and prints one JSON object on 
 
 A path for `--env` that can't be written, such as one in a folder that doesn't exist, is an `invalid_flag` error, and no database is created. If the write fails only after the database was created, for example on a full disk, stdout still contains the success object with `success: true`, `connectionString` and `claimUrl`. The file error goes to stderr. Save the returned values yourself, or run the command again in the same folder within an hour to get the same database.
 
-If the service created a project without a connection string, run the command again in the same folder within an hour to get one, or use `claimUrl` to claim that project and get it there. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which still points to the previous database.
+If the service created a project without a connection string, use the claim URL to claim that project and get it there. If the exit code was 1, as it is with `--json`, you can also run the command again in the same folder within an hour to get one. If it was 0, running the command again creates another database. With `--env`, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and keeps an existing `DATABASE_URL`, which still points to the previous database.
 
 For errors with `success: false`, `error` says what failed, `retryable` says whether another attempt can work, and `hint` says what to do.
 

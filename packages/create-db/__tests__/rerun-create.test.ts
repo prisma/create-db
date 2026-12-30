@@ -3,7 +3,7 @@ import { execa } from "execa";
 import { randomUUID } from "crypto";
 import fs from "fs";
 import http from "http";
-import type { AddressInfo } from "net";
+import net, { type AddressInfo } from "net";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -49,6 +49,7 @@ let held: (() => void)[];
 /** Runs when the database exists, before the answer. */
 let onCreated: (() => void) | undefined;
 let hasConnectionString: boolean;
+let databaseHost: string;
 
 const releaseAll = () => held.splice(0).forEach((release) => release());
 
@@ -102,7 +103,7 @@ beforeAll(async () => {
       onCreated?.();
       if (step === "drop") return void req.socket.destroy();
 
-      const connectionString = `postgresql://u:p${requests.length}@db.test/db`;
+      const connectionString = `postgresql://u:p${requests.length}@${databaseHost}/db`;
       const answer = () =>
         json(known ? 200 : 201, {
           data: {
@@ -141,6 +142,7 @@ beforeEach(() => {
   held = [];
   onCreated = undefined;
   hasConnectionString = true;
+  databaseHost = "db.test";
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-rerun-"));
   homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-home-"));
 });
@@ -185,6 +187,14 @@ const savedFiles = () =>
     .readdirSync(homeDir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => path.join(entry.parentPath, entry.name));
+
+/** Make it look like the run that left the key was in another container. */
+function moveRunElsewhere() {
+  const [file] = savedFiles();
+  const record = JSON.parse(fs.readFileSync(file!, "utf8"));
+  record.run.place = "elsewhere";
+  fs.writeFileSync(file!, JSON.stringify(record));
+}
 
 const createdEvents = () =>
   events
@@ -328,6 +338,24 @@ describe("after a kill during the create", () => {
     expect((await start(["--json"])).exitCode).toBe(1);
     expect(JSON.parse((await start(["--json"])).stdout)).toMatchObject({ projectId: "proj_1" });
   });
+
+  it("a lasting refusal of the saved key has a hint that names a way out", async () => {
+    await killDuringCreate();
+    const refusal = { status: 403, error: "forbidden" };
+    steps = [refusal, refusal];
+    const json = JSON.parse((await start(["--json"])).stdout);
+    expect(json).toMatchObject({ error: "api_error", status: 403, retryable: false });
+    expect(json.hint).toContain("pass --idempotency-key with a new key");
+    const plain = await start([]);
+    expect(plain.exitCode).toBe(1);
+    expect(plain.stderr).toContain(json.hint);
+    expect(databases.size).toBe(1);
+
+    // The way out works, and the first database can still be had later.
+    const other = await start(["--json", "--idempotency-key", randomUUID()]);
+    expect(JSON.parse(other.stdout)).toMatchObject({ projectId: "proj_2" });
+    expect(JSON.parse((await start(["--json"])).stdout)).toMatchObject({ projectId: "proj_1" });
+  });
 });
 
 describe("after exit code 1", () => {
@@ -391,6 +419,61 @@ describe("after exit code 1", () => {
       connectionString: expect.any(String),
     });
   });
+
+  it("of a missing connection string, the key is kept only with --json: other modes exit 0", async () => {
+    hasConnectionString = false;
+    for (const args of [[], ["--quiet"], ["--env", ".env"]]) {
+      expect((await start(args)).exitCode).toBe(0);
+      expect(savedFiles()).toEqual([]);
+    }
+    expect(databases.size).toBe(3);
+  });
+
+  it.each<[string, () => void]>([
+    ["a missing connection string", () => (hasConnectionString = false)],
+    ["a lost answer", () => (steps = ["drop", "drop", "drop"])],
+  ])("of %s, the next run gets the same database at once in another container", async (_, fail) => {
+    fail();
+    expect((await start(["--json"])).exitCode).toBe(1);
+    hasConnectionString = true;
+    moveRunElsewhere();
+    const second = await start(["--json"]);
+    expect(JSON.parse(second.stdout)).toMatchObject({ projectId: "proj_1", reused: true });
+    expect(databases.size).toBe(1);
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "143 of a stopped wait, the next run gets the same database at once in another container",
+    async () => {
+      let run: ReturnType<typeof start> | undefined;
+      // Accepts connections and never answers.
+      const silent = net.createServer((socket) => {
+        socket.on("error", () => {});
+        run!.kill("SIGTERM");
+      });
+      await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+      databaseHost = `127.0.0.1:${(silent.address() as AddressInfo).port}`;
+      run = start(["--json"], { CREATE_DB_WAIT_MS: "15000" });
+      expect((await run).exitCode).toBe(143);
+      silent.close();
+      moveRunElsewhere();
+      expect(JSON.parse((await start(["--json"])).stdout)).toMatchObject({ projectId: "proj_1" });
+    }
+  );
+
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
+    "when the record can't be changed, the created event is still sent only once",
+    async () => {
+      hasConnectionString = false;
+      onCreated = () => fs.chmodSync(savedFiles()[0]!, 0o400);
+      expect((await start(["--json"])).exitCode).toBe(1);
+      onCreated = undefined;
+      const second = await start(["--json"]);
+      expect(JSON.parse(second.stdout)).toMatchObject({ projectId: "proj_1" });
+      expect(databases.size).toBe(1);
+      expect(createdEvents()).toEqual(["proj_1"]);
+    }
+  );
 
   it.each([400, 409, 429])("of a clear refusal (%i), no key is left", async (status) => {
     steps = [{ status, error: "other" }];
@@ -575,6 +658,46 @@ describe("the user's own key", () => {
     expect(plain.stderr).toContain(hint);
     expect(databases.size).toBe(1);
     expect(requests).toHaveLength(3);
+  });
+
+  it.each<[number, (database: Database) => void, string]>([
+    [410, (database) => (database.isGone = true), "claimed or deleted"],
+    [422, (database) => (database.region = "eu-west-3"), "--region and --ttl"],
+    [403, (database) => (database.credentials = 5), "a connection string you already have"],
+  ])("has the same hint on a %i that comes after a lost answer", async (status, change, hint) => {
+    onCreated = () => change([...databases.values()][0]!);
+    steps = ["drop"];
+    const result = await start(...byFlag(randomUUID()));
+    expect(result.exitCode).toBe(1);
+    expect(requests).toHaveLength(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: "api_error",
+      status,
+      retryable: false,
+      hint: expect.stringContaining(hint),
+    });
+  });
+
+  it("is refused when the variable is empty, as when its file is missing", async () => {
+    const result = await start(...byEnv(""));
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({ error: "invalid_idempotency_key" });
+    expect(requests).toEqual([]);
+  });
+
+  it.each<[string, (key: string) => string[]]>([
+    ["a misspelled flag", (key) => ["--idempotencykey=" + key]],
+    ["a flag of another command", (key) => ["regions", "--idempotency-key=" + key]],
+    ["a short flag", (key) => ["-k" + key]],
+    ["the value of another flag", (key) => ["--no-wait", "--quiet=" + key]],
+  ])("is not shown when it was given as %s", async (_, args) => {
+    const key = randomUUID();
+    for (const json of [[], ["--json"]]) {
+      const result = await start([...args(key), ...json]);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toMatch(/unknown option|is invalid/);
+      expect(result.stdout + result.stderr).not.toContain(key);
+    }
   });
 
   it("is named in the hint when the answer is lost", async () => {

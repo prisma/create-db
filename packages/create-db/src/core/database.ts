@@ -208,7 +208,7 @@ export async function createDatabaseCore(
   const { response: resp, repeats } = await sendCreateRequest(
     `${createDbWorkerUrl}/create`,
     JSON.stringify(payload),
-    key ? { key: key.value, isSavedKey } : {}
+    key ? { key: key.value, isUsedKey: key.source !== "new" } : {}
   ).catch(async (error: unknown) => {
     if (!isCli || !isLostAnswer(error)) throw error;
     const status = error instanceof UnknownResultError ? error.status : undefined;
@@ -387,9 +387,10 @@ export async function createDatabaseCore(
 
   // Once per database. After an earlier run it is sent only when the record says
   // that the run did not get to it. An explicit key has no record to say so.
-  if (!isFromEarlierRun || (isSavedKey && !key.createdEventSent)) {
-    // Before the event leaves: a run killed in between must not cause a second one.
-    if (isTelemetryEnabled()) key?.markCreatedEventSent();
+  const isEventDue = !isFromEarlierRun || (isSavedKey && !key.createdEventSent);
+  // Marked before the event leaves, so it is sent at most once: a run killed in
+  // between loses it. When it can't be marked, the next run sends it.
+  if (isEventDue && isTelemetryEnabled() && (key?.markCreatedEventSent() ?? true)) {
     // `project-id` matches the claim events (`create_db:claim_viewed`,
     // `create_db:claim_successful`), so a database can be joined to its claim.
     // Never add the connection string, the claim URL or the key here.

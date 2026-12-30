@@ -200,6 +200,16 @@ function hasNoDatabase({ status }: DatabaseError): boolean {
 }
 
 /**
+ * The key for this run. When the process ends in any way but a kill, the next
+ * run can use what is left of it at once.
+ */
+function openKey(...args: Parameters<typeof getCreateKey>): CreateKey {
+  const key = getCreateKey(...args);
+  process.once("exit", () => key.markEnded());
+  return key;
+}
+
+/**
  * Create the database, or get the one that the key of an earlier run made.
  * When that one can't be had any more, create a new one, once.
  * @returns The result, and the key it was made with
@@ -213,7 +223,7 @@ async function createWithKey(
   if (key && !created.success && created.error === SAVED_KEY_USED_UP) {
     const { region, ttlMs } = key;
     key.forget();
-    key = getCreateKey(undefined, { region, isRegionChosen: true, ttlMs });
+    key = openKey(undefined, { region, isRegionChosen: true, ttlMs });
     created = await create(key);
   }
   if (key?.source === "new" && !created.success && hasNoDatabase(created)) key.forget();
@@ -340,7 +350,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     const health = await ensureOnline({ json: input.json });
     checkKeySupport(health, explicitKey);
     const firstKey = health.idempotencyKeys
-      ? getCreateKey(explicitKey, { region, isRegionChosen, ttlMs: input.ttl })
+      ? openKey(explicitKey, { region, isRegionChosen, ttlMs: input.ttl })
       : undefined;
     let wait: WaitResult | undefined;
     let offer: AgentOffer | undefined;
@@ -377,7 +387,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
     if (input.json) {
       if (!created.success) {
-        printJson(databaseErrorToJson(created));
+        printJson(databaseErrorToJson(created, key));
         return exitWhenFlushed(1);
       }
 
@@ -433,7 +443,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
     if (!created.success) {
       printError(created.message);
-      const hint = refusedKeyHint(created);
+      const hint = refusedKeyHint(created, key);
       if (hint) printError(hint);
       return exitWhenFlushed(1);
     }
@@ -558,7 +568,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
   }
 
   const firstKey = health.idempotencyKeys
-    ? getCreateKey(explicitKey, { region, isRegionChosen, ttlMs: input.ttl })
+    ? openKey(explicitKey, { region, isRegionChosen, ttlMs: input.ttl })
     : undefined;
 
   const spinner = createSpinner();
@@ -598,7 +608,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
 
   if (!created.success) {
     spinner.error(created.message);
-    const hint = refusedKeyHint(created);
+    const hint = refusedKeyHint(created, key);
     if (hint) printError(hint);
     await flushAnalytics();
     process.exit(1);
