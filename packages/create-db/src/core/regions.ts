@@ -8,7 +8,7 @@ export interface ServiceHealth {
 
 /**
  * How long the service may take to answer before anything is created. The
- * create request has no such limit: stopping it could lose a database.
+ * create request may take longer: see create-request.ts.
  */
 const LOOKUP_TIMEOUT_MS = 10_000;
 

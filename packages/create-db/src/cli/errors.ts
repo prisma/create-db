@@ -72,7 +72,7 @@ export const HINTS = {
   invalid_project_id:
     "Use the projectId that create-db printed, such as proj_abc123.",
   no_claim_url:
-    "Pass the project id: create-db status <projectId>. Or name the env file that has CLAIM_URL: create-db status --env .env.local. Only if you have no database yet, create one: npx create-db@latest --env .env",
+    "Pass the project id: npx create-db@latest status <projectId>. Or name the env file that has CLAIM_URL: npx create-db@latest status --env <file>. Only if you have no database yet, create one: npx create-db@latest --env .env",
   invalid_flag: "Run create-db --help to see the flags.",
   invalid_claim_flag: "Run create-db claim --help to see the flags.",
   invalid_region: `Use one of: ${REGION_IDS.join(", ")}. Or leave out --region to use the nearest one.`,
@@ -86,7 +86,7 @@ export const HINTS = {
   no_answer_key_kept:
     "Run the command again in this folder within an hour of the first run, best after a minute. If the service has the database, you get that one, otherwise a new one.",
   no_answer_explicit_key:
-    "Run the command again with the same key, best after a minute. If the service has the database, you get that one, otherwise a new one.",
+    "Run the same command again with the same key and --region <region>, best after a minute. If the service has the database, you get that one, otherwise a new one.",
   rate_limited: "Wait and retry. Reuse a database you already created if you can.",
   api_error_retryable: "Retry in a few seconds.",
   api_error_client:
@@ -98,7 +98,7 @@ export const HINTS = {
   no_connection_string_key_kept:
     "Run create-db again in this folder within an hour of the first run to get a connection string for this database, or use claimUrl to claim it.",
   no_connection_string_explicit_key:
-    "Run create-db again with the same key to get a connection string for this database, or use claimUrl to claim it.",
+    "Run the same command again with the same key and --region <region> to get a connection string for this database, or use claimUrl to claim it.",
   invalid_idempotency_key:
     "Use the output of uuidgen, save it, and pass the same key again only to get the same database. Or leave the key out.",
   idempotency_unsupported:
@@ -118,7 +118,7 @@ const REFUSED_KEY_HINTS = new Map<unknown, string>([
   ],
   [
     "idempotency_key_mismatch",
-    "Pass the same --region and --ttl as in the first run with this key. For another database use a new key, such as the output of uuidgen.",
+    "Pass the same --region and --ttl as in the first run with this key. Without --region, the nearest region is used, and that can change. For another database use a new key, such as the output of uuidgen.",
   ],
 ]);
 
@@ -185,10 +185,20 @@ export function serviceUnreachableError(): CliError {
   );
 }
 
+/**
+ * A hint for an explicit key, with the region of this run. Without `--region`,
+ * the next run asks for the nearest one again, and that can be another one.
+ */
+function withRegion(hint: string, { region }: CreateKey): string {
+  return hint.replace("<region>", region);
+}
+
 /** What running the command again does when nobody can say whether a database exists. */
 function noAnswerHint(key?: CreateKey): string {
   if (key?.isKept) return HINTS.no_answer_key_kept;
-  return key?.source === "explicit" ? HINTS.no_answer_explicit_key : HINTS.no_answer;
+  return key?.source === "explicit"
+    ? withRegion(HINTS.no_answer_explicit_key, key)
+    : HINTS.no_answer;
 }
 
 /**
@@ -225,9 +235,7 @@ export function envPathError(envPath: string, problem: string): CliError {
   return new CliError(
     "invalid_flag",
     `Cannot write to ${envPath.trim() ? envPath : '""'} (--env): ${problem}. No database was created.`,
-    {
-      hint: "Use a path in a folder that exists and that you can write to, for example --env .env.",
-    }
+    { hint: "Use the path of a file that you can write to, in a folder that exists." }
   );
 }
 
@@ -250,16 +258,16 @@ export function idempotencyUnsupportedError(): CliError {
 
 /** @param key - The key of the create request, if it had one */
 export function noConnectionStringError(key?: CreateKey): CliError {
-  const isExplicit = key?.source === "explicit";
+  const explicitKey = key?.source === "explicit" ? key : undefined;
   return new CliError(
     "no_connection_string",
     "The database was created but the service returned no connection string.",
     // The database exists. Without a key for the next attempt, that would
     // create a second one.
     {
-      retryable: isExplicit || key?.isKept === true,
-      hint: isExplicit
-        ? HINTS.no_connection_string_explicit_key
+      retryable: explicitKey !== undefined || key?.isKept === true,
+      hint: explicitKey
+        ? withRegion(HINTS.no_connection_string_explicit_key, explicitKey)
         : key?.isKept
           ? HINTS.no_connection_string_key_kept
           : HINTS.no_connection_string,
@@ -472,8 +480,8 @@ const EXAMPLE_VALUES: Record<string, string> = {
   "--env": ".env",
   "--region": "us-east-1",
   "--user-agent": "my-agent/1.0",
-  // Not a key: people would copy it.
-  "--idempotency-key": '"$(uuidgen)"',
+  // Not a key, as people would copy it, and not uuidgen, which makes another one in every run.
+  "--idempotency-key": '"$(cat .create-db-key)"',
   "--email": "user@example.com",
   "--code": "123456",
 };
@@ -512,7 +520,7 @@ export function plainArgumentError(message: string): string {
  * Turn an argument error from the CLI parser into a `--json` error. The parser
  * names the option in its message, for example
  * `option '-r, --region [value]' argument 'mars-1' is invalid`.
- * @param command - The command that was run; `claim` has flags of its own
+ * @param command - The command that was run
  */
 export function argumentErrorToJson(message: string, command?: string): CliJsonError {
   // Match only the option declaration. Unknown flags can include a real
@@ -521,6 +529,8 @@ export function argumentErrorToJson(message: string, command?: string): CliJsonE
   let code: CliErrorCode = "invalid_flag";
   if (option === "--region") code = "invalid_region";
   else if (option === "--ttl") code = "invalid_ttl";
+  // These commands have flags of their own. The other help is the one of `create`.
+  const hasOwnHelp = /^(claim|regions|status)$/.test(command ?? "");
 
   return {
     success: false,
@@ -530,7 +540,9 @@ export function argumentErrorToJson(message: string, command?: string): CliJsonE
     retryable: false,
     hint:
       joinedFlagsHint(message) ??
-      (code === "invalid_flag" && command === "claim" ? HINTS.invalid_claim_flag : HINTS[code]),
+      (code === "invalid_flag" && hasOwnHelp
+        ? `Run create-db ${command} --help to see the flags.`
+        : HINTS[code]),
   };
 }
 

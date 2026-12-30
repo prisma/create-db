@@ -787,7 +787,7 @@ describe("claim link handoff", () => {
             error: "invalid_flag",
             message,
             retryable: false,
-            hint: expect.stringContaining("--env .env"),
+            hint: "Use the path of a file that you can write to, in a folder that exists.",
           });
         } else {
           expect(result.stdout).toBe("");

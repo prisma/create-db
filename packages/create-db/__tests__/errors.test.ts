@@ -44,10 +44,12 @@ describe("argumentErrorToJson", () => {
     ).toBe("invalid_flag");
   });
 
-  it("names the help of claim, which has flags of its own", () => {
+  it("names the help of a command that has flags of its own", () => {
     const hint = (message: string, command?: string) => argumentErrorToJson(message, command).hint;
     const unknown = "unknown option '--bogus'";
-    expect(hint(unknown, "claim")).toBe("Run create-db claim --help to see the flags.");
+    for (const command of ["claim", "regions", "status"]) {
+      expect(hint(unknown, command)).toBe(`Run create-db ${command} --help to see the flags.`);
+    }
     expect(hint(unknown, "create")).toBe(hint(unknown));
     const ttl = "option '-t, --ttl [duration]' argument '1w' is invalid.";
     expect(hint(ttl, "claim")).toBe(hint(ttl));
@@ -73,7 +75,7 @@ describe("a flag that the parser misread", () => {
     ],
     [
       missing("--idempotency-key", NOT_A_STRING),
-      '--idempotency-key needs a value, for example --idempotency-key "$(uuidgen)"',
+      '--idempotency-key needs a value, for example --idempotency-key "$(cat .create-db-key)"',
       "invalid_flag",
     ],
     [

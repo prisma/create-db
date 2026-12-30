@@ -52,6 +52,8 @@ let held: (() => void)[];
 let onCreated: (() => void) | undefined;
 let hasConnectionString: boolean;
 let databaseHost: string;
+/** What `GET /regions/closest` answers. */
+let closestRegion: string;
 
 const releaseAll = () => held.splice(0).forEach((release) => release());
 
@@ -78,7 +80,7 @@ beforeAll(async () => {
       if (req.url === "/regions") {
         return json(200, ["us-east-1", "eu-west-3"].map((id) => ({ id, status: "available" })));
       }
-      if (req.url === "/regions/closest") return json(200, { region: "us-west-1" });
+      if (req.url === "/regions/closest") return json(200, { region: closestRegion });
       if (req.url === "/analytics") {
         events.push(JSON.parse(body));
         return json(202, {});
@@ -156,6 +158,7 @@ beforeEach(() => {
   onCreated = undefined;
   hasConnectionString = true;
   databaseHost = "db.test";
+  closestRegion = "us-west-1";
   workDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-rerun-"));
   homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "create-db-home-"));
 });
@@ -515,7 +518,7 @@ describe("after a run that failed or was stopped", () => {
     hasConnectionString = false;
     const again = /^Warning: The database was created but .* Running create-db again creates another database\.$/m;
     const same = /^Warning: The database was created but .* Run create-db again in this folder within an hour/m;
-    const sameKey = /^Warning: The database was created but .* Run create-db again with the same key/m;
+    const sameKey = /^Warning: The database was created but .* Run the same command again with the same key and --region us-west-1 to get/m;
     for (const [args, exitCode, warning] of [
       [[], 0, again],
       [["--quiet"], 0, again],
@@ -568,7 +571,7 @@ describe("after a run that failed or was stopped", () => {
       [
         "--idempotency-key",
         ["--json", "--idempotency-key", "5b0c4a3e-93f1-4d6e-8a57-2f6f0c1f7a11"],
-        "Run the command again with the same key",
+        "Run the same command again with the same key",
       ],
     ])("the hint says to run it again, and that works: %s", async (_, args, hint) => {
       steps = [step];
@@ -888,9 +891,22 @@ describe("the user's own key", () => {
     }
   });
 
-  it("is named in the hint when the answer is lost", async () => {
+  it("gets the database of a lost answer with the region of the hint, also when another one is nearest", async () => {
+    const env = { CREATE_DB_IDEMPOTENCY_KEY: randomUUID() };
+    const run = async (...args: string[]) =>
+      JSON.parse((await start(["--json", "--ttl", "2h", ...args], env)).stdout);
+    closestRegion = "us-east-1";
     steps = ["drop", "drop", "drop"];
-    const result = await start(...byEnv(randomUUID()));
-    expect(JSON.parse(result.stdout).hint).toContain("Run the command again with the same key");
+    expect((await run()).hint).toContain(
+      "Run the same command again with the same key and --region us-east-1, best after a minute."
+    );
+
+    closestRegion = "eu-west-3";
+    const refused = await run();
+    expect(refused).toMatchObject({ error: "api_error", status: 422, retryable: false });
+    expect(refused.hint).toContain("Without --region, the nearest region is used");
+
+    expect(await run("--region", "us-east-1")).toMatchObject({ projectId: "proj_1", reused: true });
+    expect(databases.size).toBe(1);
   });
 });

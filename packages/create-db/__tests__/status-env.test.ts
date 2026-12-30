@@ -27,7 +27,7 @@ const GONE_LINES = [
   "To get a new database, run: npx create-db@latest",
 ];
 const HINT =
-  "Pass the project id: create-db status <projectId>. Or name the env file that has CLAIM_URL: create-db status --env .env.local. Only if you have no database yet, create one: npx create-db@latest --env .env";
+  "Pass the project id: npx create-db@latest status <projectId>. Or name the env file that has CLAIM_URL: npx create-db@latest status --env <file>. Only if you have no database yet, create one: npx create-db@latest --env .env";
 // More than 72 hours away, whenever the tests run: printed without a hint.
 const FAR_TIME = "2099-01-02T03:04:05Z";
 const PAST_TIME = "2020-01-02T03:04:05Z";

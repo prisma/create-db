@@ -176,7 +176,8 @@ const rerunHelp =
   "  --json. After a run that succeeded, it creates another one.\n" +
   "  If files outside the project are lost between runs, set the environment variable\n" +
   "  CREATE_DB_IDEMPOTENCY_KEY to the output of uuidgen, and to the same value for\n" +
-  "  the next run. Keep it private: whoever has it can connect to the database.";
+  "  the next run, with the same --region and --ttl. Keep it private: whoever has it\n" +
+  "  can connect to the database.";
 const agentHelp =
   "For agents: use --json. Give the user claimUrl and the exact deletionDate.\n" +
   "Create one database per task. Pass --user-agent <agent>/<version> when you create\n" +
