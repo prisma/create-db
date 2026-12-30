@@ -58,7 +58,8 @@ If your app needs a new database, paste this into a private chat with your codin
 
 ```text
 Run npx create-postgres@latest --json once to create a temporary Postgres database for this app.
-Reuse this database. Running the command again creates a different one.
+Reuse this database. After a run that succeeded, running the command again creates a different one.
+If the command is stopped before it prints a result, run it again in the same folder: you can get the same database.
 Save connectionString as DATABASE_URL in .env, and keep that file out of version control.
 Follow the finalStep in the output, including any question for me.
 Show me the claim URL and exact deletion time it prints.
