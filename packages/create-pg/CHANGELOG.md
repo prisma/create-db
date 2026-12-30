@@ -1,5 +1,20 @@
 # create-pg
 
+## 1.12.0
+
+### Patch Changes
+
+- Updated dependencies [88cb711]
+- Updated dependencies [8c7dea6]
+- Updated dependencies [8c7dea6]
+- Updated dependencies [6c6d9ec]
+- Updated dependencies [8c7dea6]
+- Updated dependencies [44dfd99]
+- Updated dependencies [8c7dea6]
+- Updated dependencies [d6d4a17]
+- Updated dependencies [a3eb4b9]
+  - create-db@1.12.0
+
 ## 1.11.0
 
 ### Patch Changes
