@@ -53,6 +53,8 @@ let createRequests = 0;
 // from before DR-9407, which sends none.
 let serviceDeletionDate: unknown;
 let regionsStatus = 200;
+/** A path the stand-in never answers, or only with the headers. */
+let silentPath: "/regions" | "/health" | "/health body" | undefined;
 /** A path the stand-in answers by closing the connection without a response. */
 let droppedPath: "/regions" | "/create" | undefined;
 /** How long the create service takes to answer. */
@@ -73,6 +75,11 @@ beforeAll(async () => {
         res.end(JSON.stringify(data));
       };
 
+      if (req.url === silentPath) return;
+      if (silentPath === "/health body" && req.url === "/health") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        return void res.write("{");
+      }
       if (req.url === "/health") return json(healthStatus, {});
       if (req.url === "/regions") {
         if (droppedPath === "/regions") return void req.socket.destroy();
@@ -127,6 +134,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
@@ -138,6 +146,7 @@ beforeEach(() => {
   createRequests = 0;
   serviceDeletionDate = undefined;
   regionsStatus = 200;
+  silentPath = undefined;
   droppedPath = undefined;
   createDelayMs = 0;
   servicePooledConnectionString = undefined;
@@ -397,6 +406,76 @@ describe("service errors", () => {
     }
   );
 
+  describe("a service that accepts connections and never answers", () => {
+    /** Makes the limit of 10 s, and no other one, short. */
+    const shortLimit = () => {
+      const shim = path.join(workDir, "limit.cjs");
+      fs.writeFileSync(shim, `
+        const timeout = AbortSignal.timeout;
+        AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms === 10_000 ? 300 : ms);
+      `);
+      return { NODE_OPTIONS: `--require="${shim}"` };
+    };
+
+    it.each([
+      ["/health", []],
+      ["/health body", []],
+      ["/regions", REGION],
+      ["/regions", ["regions"]],
+    ] as const)("ends as unreachable: %s, %j", async (silent, args) => {
+      silentPath = silent;
+      const plain = await runCli([...args], shortLimit());
+      expect(plain.exitCode).toBe(1);
+      expect(plain.stderr).toBe(UNREACHABLE);
+      const json = await runCli([...args, "--json"], shortLimit());
+      expect(json.exitCode).toBe(1);
+      expect(JSON.parse(json.stdout)).toMatchObject({
+        error: "service_unreachable",
+        retryable: true,
+      });
+      expect(createRequests).toBe(0);
+    });
+
+    it("does not limit the create request", async () => {
+      createDelayMs = 1000;
+      const result = await runCli(["--json", ...REGION], shortLimit());
+      expect(result.exitCode).toBe(0);
+      expect(createRequests).toBe(1);
+    });
+  });
+
+  it.each([false, true])("names the proxy setting of Node.js (terminal: %s)", async (terminal) => {
+    const env = {
+      ...(terminal ? terminalEnv() : {}),
+      CREATE_DB_WORKER_URL: await closedPortUrl(),
+      HTTPS_PROXY: "http://user:not-a-real-secret@127.0.0.1:9",
+    };
+    const result = await runCli([], env);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("NODE_USE_ENV_PROXY=1");
+    expect(result.stderr).not.toContain("not-a-real-secret");
+    const status = await runCli(["status", PROJECT_ID], {
+      ...env,
+      CLAIM_DB_WORKER_URL: env.CREATE_DB_WORKER_URL,
+    });
+    expect(status.stderr).toContain("NODE_USE_ENV_PROXY=1");
+  });
+
+  it("reads the proxy settings that Node.js started with, not the ones in .env", async () => {
+    const proxy = "HTTPS_PROXY=http://127.0.0.1:9";
+    const CREATE_DB_WORKER_URL = await closedPortUrl();
+    fs.writeFileSync(path.join(workDir, ".env"), `${proxy}\n`);
+    const inFile = await runCli([], { CREATE_DB_WORKER_URL });
+    expect(inFile.exitCode).toBe(1);
+    expect(inFile.stderr).toBe(UNREACHABLE);
+    fs.writeFileSync(path.join(workDir, ".env"), "NODE_USE_ENV_PROXY=1\n");
+    const switchInFile = await runCli([], {
+      CREATE_DB_WORKER_URL,
+      HTTPS_PROXY: "http://127.0.0.1:9",
+    });
+    expect(switchInFile.stderr).toContain("NODE_USE_ENV_PROXY=1");
+  });
+
   it("flushes the message of a failed request to a slow stderr pipe", async () => {
     const result = await runCli(REGION, {
       CREATE_DB_WORKER_URL: await closedPortUrl(),
@@ -557,6 +636,82 @@ describe("claim link handoff", () => {
     expect(content).toContain(`DATABASE_URL="${CONNECTION_STRING}"`);
   });
 
+  it("--json and --quiet say it on stderr, and --json lists the keys in envFile", async () => {
+    const old = 'DATABASE_URL="postgresql://old-value"\nCLAIM_URL="https://old-value.test"\n';
+    const note = "Replaced the existing DATABASE_URL and CLAIM_URL in .env.";
+    const run = async (flag: string) => {
+      fs.writeFileSync(path.join(workDir, ".env"), old);
+      const result = await runCli([flag, "--env", ".env", "--region", "us-east-1"]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr.split("\n").filter((line) => line === note)).toHaveLength(1);
+      expect(result.stdout + result.stderr).not.toContain("old-value");
+      return result;
+    };
+
+    expect((await run("--quiet")).stdout).toBe(CONNECTION_STRING);
+    const json = await run("--json");
+    expect(json.stderr).toBe(note);
+    expect(JSON.parse(json.stdout).envFile).toEqual({
+      path: ".env",
+      written: ["DATABASE_URL", "CLAIM_URL", "DATABASE_EXPIRES_AT"],
+      replaced: ["DATABASE_URL", "CLAIM_URL"],
+    });
+  });
+
+  it("does not say that an empty or equal value was replaced", async () => {
+    serviceDeletionDate = "2099-01-01T00:00:00Z";
+    fs.writeFileSync(path.join(workDir, ".env"), 'DATABASE_URL=\nCLAIM_URL=""\n');
+    const args = ["--env", ".env", "--region", "us-east-1"];
+    // The stand-in returns the same database each time.
+    for (let run = 0; run < 2; run++) {
+      const result = await runCli(["--json", ...args]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(JSON.parse(result.stdout).envFile).toMatchObject({
+        written: ["DATABASE_URL", "CLAIM_URL", "DATABASE_EXPIRES_AT"],
+        replaced: [],
+      });
+    }
+  });
+
+  it("--json has an envFile only when --env wrote a file", async () => {
+    const run = async (...args: string[]) =>
+      runCli(["--json", "--region", "us-east-1", ...args]);
+    expect(JSON.parse((await run()).stdout)).not.toHaveProperty("envFile");
+    const fresh = await run("--env", ".env");
+    expect(fresh.stderr).toBe("");
+    expect(JSON.parse(fresh.stdout).envFile.replaced).toEqual([]);
+    const lost = await run("--env", envPathLostDuringCreate());
+    expect(lost.exitCode).toBe(1);
+    expect(JSON.parse(lost.stdout)).not.toHaveProperty("envFile");
+
+    returnConnectionString = false;
+    onCreate = undefined;
+    fs.writeFileSync(
+      path.join(workDir, ".env"),
+      "DATABASE_URL=postgresql://old\nCLAIM_URL=https://old.test\nDATABASE_EXPIRES_AT=2020-01-01T00:00:00Z\n"
+    );
+    const kept = JSON.parse((await run("--env", ".env")).stdout);
+    expect(kept).toMatchObject({
+      error: "no_connection_string",
+      envFile: {
+        path: ".env",
+        written: ["CLAIM_URL", "DATABASE_EXPIRES_AT"],
+        replaced: ["CLAIM_URL", "DATABASE_EXPIRES_AT"],
+      },
+    });
+  });
+
+  it("creates the database when .env can't be read", async () => {
+    fs.mkdirSync(path.join(workDir, ".env"));
+    for (const flags of [["--json"], ["--env", "out.env"]]) {
+      const result = await runCli([...flags, "--region", "us-east-1"]);
+      expect(result.stderr).toBe("");
+      expect(result.exitCode).toBe(0);
+    }
+    expect(createRequests).toBe(2);
+  });
+
   it("--env says DATABASE_URL was left unchanged when no connection string came back", async () => {
     returnConnectionString = false;
     fs.writeFileSync(path.join(workDir, ".env"), 'DATABASE_URL="postgresql://good"\n');
@@ -626,6 +781,20 @@ describe("claim link handoff", () => {
       expect(createRequests).toBe(0);
       expect(analytics).toEqual([]);
       expect(fs.readdirSync(workDir, { recursive: true })).toEqual(files);
+    });
+
+    it.each([[["--env", ""]], [["--env="]], [["--env", " "]]])("an empty path: %j", async (args) => {
+      for (const flags of [[], ["--quiet"], ["--json"]]) {
+        const result = await runCli([...flags, ...args]);
+        expect(result.exitCode).toBe(1);
+        expect(result.stderr).toContain('Cannot write to "" (--env): the path is empty.');
+        if (flags.includes("--json")) {
+          expect(JSON.parse(result.stdout)).toMatchObject({ error: "invalid_flag" });
+        } else {
+          expect(result.stdout).toBe("");
+        }
+      }
+      expect(createRequests).toBe(0);
     });
 
     // Root can write everywhere, and Windows has no such file modes.
@@ -810,9 +979,10 @@ describe("deletion time", () => {
       expect(result.exitCode).toBe(0);
       expect(result.stdout).toContain("Wrote CLAIM_URL and DATABASE_EXPIRES_AT to .env");
       // The new deadline is not the kept URL's: the CLI says whose it is.
-      expect(result.stderr).toBe(
-        "No connection string was returned, so the existing DATABASE_URL in .env was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL."
-      );
+      expect(result.stderr.split("\n")).toEqual([
+        "No connection string was returned, so the existing DATABASE_URL in .env was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL.",
+        "Warning: The database was created but the service returned no connection string. Use the claim URL to claim this database and get its connection string. Running create-db again creates another database.",
+      ]);
       expect(readEnv()).toContain('DATABASE_URL="postgresql://good"');
       expect(readEnv()).toContain(`DATABASE_EXPIRES_AT="${SERVICE_TIME}"`);
     });
@@ -1286,7 +1456,12 @@ describe("--copy and --open after the database is created", () => {
       );
       expect(result.exitCode).toBe(1);
       expect(result.stdout).toContain(CLAIM_URL);
-      expect(result.stderr).toBe("Connection string is unavailable, cannot copy to clipboard.");
+      expect(result.stderr.split("\n")).toEqual([
+        ...(terminal
+          ? []
+          : [expect.stringMatching(/^Warning: The database was created but the service returned no/)]),
+        "Connection string is unavailable, cannot copy to clipboard.",
+      ]);
       expect(helperCalls()).toEqual([]);
       expect(createRequests).toBe(1);
     }
@@ -1346,7 +1521,7 @@ describe("--copy and --open after the database is created", () => {
         });
       } else {
         expect(result.stdout).toBe("");
-        expect(result.stderr).toBe("Internal error");
+        expect(result.stderr).toBe("Internal error\nRetry in a few seconds.");
       }
       expect(helperCalls()).toEqual([]);
       expect(createRequests).toBe(1);
@@ -1645,9 +1820,10 @@ describe("pooled connection string", () => {
       const result = await runCli(["--env", ".env", "--region", "us-east-1"]);
 
       expect(result.exitCode).toBe(0);
-      expect(result.stderr).toBe(
-        "No connection string was returned, so the existing DATABASE_URL in .env was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL."
-      );
+      expect(result.stderr.split("\n")).toEqual([
+        "No connection string was returned, so the existing DATABASE_URL in .env was left unchanged. CLAIM_URL and DATABASE_EXPIRES_AT are for the new database, not for that DATABASE_URL.",
+        "Warning: The database was created but the service returned no connection string. Use the claim URL to claim this database and get its connection string. Running create-db again creates another database.",
+      ]);
       expect(readEnv().startsWith(EXISTING)).toBe(true);
     });
   });

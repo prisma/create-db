@@ -1,3 +1,4 @@
+import type { CreateKey } from "../core/create-key.js";
 import type { WaitResult } from "../core/readiness.js";
 import { RegionSchema, type DatabaseError } from "../types.js";
 import { TTL_ALLOWED_VALUES_TEXT } from "../utils/ttl.js";
@@ -13,6 +14,8 @@ export type CliErrorCode =
   | "invalid_flag"
   | "invalid_region"
   | "invalid_ttl"
+  | "invalid_idempotency_key"
+  | "idempotency_unsupported"
   | "interactive_needs_tty"
   | "service_unreachable"
   | "rate_limited"
@@ -69,7 +72,7 @@ export const HINTS = {
   invalid_project_id:
     "Use the projectId that create-db printed, such as proj_abc123.",
   no_claim_url:
-    "Pass the project id: create-db status <projectId>. Or create a database and save its claim link: npx create-db@latest --env .env",
+    "Pass the project id: create-db status <projectId>. Or name the env file that has CLAIM_URL: create-db status --env .env.local. Only if you have no database yet, create one: npx create-db@latest --env .env",
   invalid_flag: "Run create-db --help to see the flags.",
   invalid_claim_flag: "Run create-db claim --help to see the flags.",
   invalid_region: `Use one of: ${REGION_IDS.join(", ")}. Or leave out --region to use the nearest one.`,
@@ -80,6 +83,10 @@ export const HINTS = {
     "Check the internet connection and https://www.prisma-status.com/, then retry.",
   no_answer:
     "Run the command again to get a new database. If the first one exists, it is deleted by itself, as nobody can claim it.",
+  no_answer_key_kept:
+    "Run the command again in this folder within an hour, best after a minute. If the service has the database, you get that one, otherwise a new one.",
+  no_answer_explicit_key:
+    "Run the command again with the same key, best after a minute. If the service has the database, you get that one, otherwise a new one.",
   rate_limited: "Wait and retry. Reuse a database you already created if you can.",
   api_error_retryable: "Retry in a few seconds.",
   api_error_client:
@@ -88,7 +95,49 @@ export const HINTS = {
     "Report it at https://github.com/prisma/create-db/issues with the message.",
   no_connection_string:
     "Use claimUrl to claim this database and get its connection string. Running create-db again creates another database.",
+  no_connection_string_key_kept:
+    "Run create-db again in this folder within an hour to get a connection string for this database, or use claimUrl to claim it.",
+  no_connection_string_explicit_key:
+    "Run create-db again with the same key to get a connection string for this database, or use claimUrl to claim it.",
+  saved_key_refused:
+    "An earlier run in this folder may have created a database, and the service refuses to return it. To create another one, pass --idempotency-key with a new key, such as the output of uuidgen.",
+  invalid_idempotency_key:
+    "Use the output of uuidgen, save it, and pass the same key again only to get the same database. Or leave the key out.",
+  idempotency_unsupported:
+    "Leave out --idempotency-key and CREATE_DB_IDEMPOTENCY_KEY to create a database without a key.",
 } as const;
+
+/** What to do when the service refuses an explicit key, by the name of its error. */
+const REFUSED_KEY_HINTS = new Map<unknown, string>([
+  ["invalid_idempotency_key", HINTS.invalid_idempotency_key],
+  [
+    "database_gone",
+    "The database of this key was claimed or deleted. For another database use a new key, such as the output of uuidgen.",
+  ],
+  [
+    "no_more_credentials",
+    "Use a connection string you already have for this database. For another database use a new key, such as the output of uuidgen.",
+  ],
+  [
+    "idempotency_key_mismatch",
+    "Pass the same --region and --ttl as in the first run with this key. For another database use a new key, such as the output of uuidgen.",
+  ],
+]);
+
+/** Refusals that pass with time. */
+const PASSING_STATUSES = new Set([408, 409, 429]);
+
+/**
+ * The advice for a create that failed because of its key, if it did. A saved
+ * key is kept after a refusal, so every run in the folder would fail with it.
+ * @param key - The key of the request, if it had one
+ */
+export function refusedKeyHint(error: DatabaseError, key?: CreateKey): string | undefined {
+  const { status = 0 } = error;
+  const isLasting = status >= 400 && status < 500 && !PASSING_STATUSES.has(status);
+  if (key?.source === "saved" && isLasting) return HINTS.saved_key_refused;
+  return REFUSED_KEY_HINTS.get(error.details);
+}
 
 /** A failure with a known `--json` error code, thrown inside a command. */
 export class CliError extends Error {
@@ -119,24 +168,57 @@ export class CliError extends Error {
   }
 }
 
+/**
+ * Node.js uses the proxy of the environment only when told to, so the command
+ * can fail where npx and curl work. The versions are the ones the Node.js
+ * documentation names for NODE_USE_ENV_PROXY.
+ */
+export function proxyHint(
+  env: NodeJS.ProcessEnv = process.env,
+  execArgv: string[] = process.execArgv
+): string | undefined {
+  const hasProxy = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy;
+  const isUsed =
+    env.NODE_USE_ENV_PROXY === "1" ||
+    [...execArgv, ...(env.NODE_OPTIONS ?? "").split(/\s+/)].includes("--use-env-proxy");
+  return hasProxy && !isUsed
+    ? "A proxy is set in the environment: with Node.js 22.21+ or 24+, run the command with NODE_USE_ENV_PROXY=1."
+    : undefined;
+}
+
+/** What to do when a service can't be reached. */
+export function serviceUnreachableHint(): string {
+  return [HINTS.service_unreachable, proxyHint()].filter(Boolean).join(" ");
+}
+
 export function serviceUnreachableError(): CliError {
   return new CliError(
     "service_unreachable",
     "Cannot reach the Prisma Postgres API server.",
-    { retryable: true, hint: HINTS.service_unreachable }
+    { retryable: true, hint: serviceUnreachableHint() }
   );
+}
+
+/** What running the command again does when nobody can say whether a database exists. */
+function noAnswerHint(key?: CreateKey): string {
+  if (key?.isKept) return HINTS.no_answer_key_kept;
+  return key?.source === "explicit" ? HINTS.no_answer_explicit_key : HINTS.no_answer;
 }
 
 /**
  * The create request went out and no usable answer came back, so nobody can say
  * whether a database exists.
  * @param status - The HTTP status, when the service did answer
+ * @param key - The key of the request, if it had one
  */
-export function noAnswerError(cause?: unknown, status?: number): CliError {
+export function noAnswerError(cause?: unknown, status?: number, key?: CreateKey): CliError {
   const error = new CliError(
     status === undefined ? "service_unreachable" : "api_error",
     `The create request was sent, but its result is not known${status === undefined ? "" : ` (HTTP ${status})`}. A database may have been created.`,
-    { retryable: true, hint: HINTS.no_answer }
+    {
+      retryable: true,
+      hint: noAnswerHint(key),
+    }
   );
   error.cause = cause;
   return error;
@@ -156,20 +238,62 @@ export function interactiveNeedsTtyError(json = true): CliError {
 export function envPathError(envPath: string, problem: string): CliError {
   return new CliError(
     "invalid_flag",
-    `Cannot write to ${envPath} (--env): ${problem}. No database was created.`,
+    `Cannot write to ${envPath.trim() ? envPath : '""'} (--env): ${problem}. No database was created.`,
     {
       hint: "Use a path in a folder that exists and that you can write to, for example --env .env.",
     }
   );
 }
 
-export function noConnectionStringError(): CliError {
+/** The key given with `--idempotency-key` or in the environment can't be used. Never names it. */
+export function invalidIdempotencyKeyError(source: string): CliError {
+  return new CliError(
+    "invalid_idempotency_key",
+    `${source} is not a version 4 UUID. No database was created.`,
+    { hint: HINTS.invalid_idempotency_key }
+  );
+}
+
+export function idempotencyUnsupportedError(): CliError {
+  return new CliError(
+    "idempotency_unsupported",
+    "The create service does not support idempotency keys. No database was created.",
+    { hint: HINTS.idempotency_unsupported }
+  );
+}
+
+/** @param key - The key of the create request, if it had one */
+export function noConnectionStringError(key?: CreateKey): CliError {
+  const isExplicit = key?.source === "explicit";
   return new CliError(
     "no_connection_string",
     "The database was created but the service returned no connection string.",
-    // The database exists, so another attempt would create a second one.
-    { retryable: false, hint: HINTS.no_connection_string }
+    // The database exists. Without a key for the next attempt, that would
+    // create a second one.
+    {
+      retryable: isExplicit || key?.isKept === true,
+      hint: isExplicit
+        ? HINTS.no_connection_string_explicit_key
+        : key?.isKept
+          ? HINTS.no_connection_string_key_kept
+          : HINTS.no_connection_string,
+    }
   );
+}
+
+/**
+ * Said on stderr when the output without `--json` has no connection string.
+ * @param key - The key of the create request, if it had one
+ * @param isFailure - Whether the command exits with 1. Only then is a saved key
+ *   kept, and running the command again gives the same database.
+ */
+export function missingConnectionStringText(
+  key: CreateKey | undefined,
+  isFailure: boolean
+): string {
+  const nextKey = isFailure || key?.source === "explicit" ? key : undefined;
+  const { message, hint } = noConnectionStringError(nextKey);
+  return `${message} ${hint?.replace("claimUrl", "the claim URL")}`;
 }
 
 /**
@@ -278,8 +402,9 @@ export function readinessWarning(
 /**
  * Map a failed create request to its `--json` error. Fields the CLI printed
  * before (`message`, `status`, `rateLimitInfo`) are kept.
+ * @param key - The key of the request, if it had one
  */
-export function databaseErrorToJson(err: DatabaseError): CliJsonError {
+export function databaseErrorToJson(err: DatabaseError, key?: CreateKey): CliJsonError {
   if (
     err.status === 429 ||
     (err.status === undefined && /^rate_limit(ed|_exceeded)$/i.test(err.error))
@@ -310,19 +435,84 @@ export function databaseErrorToJson(err: DatabaseError): CliJsonError {
     };
   }
 
-  // A 5xx, or no status at all (a broken response), may pass on a retry.
-  const retryable = err.status === undefined || err.status >= 500;
+  const refusedHint = refusedKeyHint(err, key);
+  // A 5xx, or no status at all (a broken response), may pass on a retry, and so
+  // do some refusals, unless the service refused the key itself.
+  const retryable =
+    err.status === undefined ||
+    err.status >= 500 ||
+    (PASSING_STATUSES.has(err.status) && !refusedHint);
+  // A server in between can send a 408 after the service made the database.
+  const retryHint = key && err.status === 408 ? noAnswerHint(key) : HINTS.api_error_retryable;
   return {
     success: false,
     error: "api_error",
     message: err.message,
     retryable,
-    hint: retryable ? HINTS.api_error_retryable : HINTS.api_error_client,
+    hint: refusedHint ?? (retryable ? retryHint : HINTS.api_error_client),
     ...(err.status !== undefined ? { status: err.status } : {}),
     // Kept from the service error printed before this change.
     ...(err.raw !== undefined ? { raw: err.raw } : {}),
     ...(err.details !== undefined ? { details: err.details } : {}),
   };
+}
+
+/**
+ * What to do after a failed create, for the output without `--json`: the
+ * hint, and when to retry if the service said so.
+ * @param key - The key of the request, if it had one
+ */
+export function databaseErrorAdvice(error: DatabaseError, key?: CreateKey): string {
+  const { hint, retryAfterSeconds } = databaseErrorToJson(error, key);
+  return [hint, retryAfterSeconds && `Retry after ${retryAfterSeconds} s.`]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Remove what can be an idempotency key from a message of the CLI parser: any
+ * UUID, and the value of an unknown option, such as a misspelled one.
+ */
+export function withoutKeys(message: string): string {
+  return message
+    .replace(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/gi, "<hidden>")
+    .replace(/(unknown option '-[^'=]*)=.*/, "$1'");
+}
+
+const EXAMPLE_VALUES: Record<string, string> = {
+  "--env": ".env",
+  "--region": "us-east-1",
+  "--user-agent": "my-agent/1.0",
+};
+
+/**
+ * The parser reads a flag without its value as `true` and complains about the
+ * type, on one line for each such flag.
+ */
+function withMissingValue(message: string): string {
+  return message.replace(
+    /^(error: )?option '(?:-\w, )?(--env|--region|--user-agent) [^']*' argument 'true' is invalid\.[^\n]*/gm,
+    (_, prefix = "", flag: string) =>
+      `${prefix}${flag} needs a value, for example ${flag} ${EXAMPLE_VALUES[flag]}`
+  );
+}
+
+/** The parser reads `-cj` as `-c` with the value `j`. */
+function joinedFlagsHint(message: string): string | undefined {
+  const [, first, rest] =
+    /^(?:error: )?option '(-\w), --[\w-]+' argument '([rijetcqou]+)' is invalid\. Invalid input: expected boolean, received string/.exec(
+      message
+    ) ?? [];
+  return first && rest
+    ? `Write short flags separately: ${[first, ...[...rest].map((flag) => `-${flag}`)].join(" ")}`
+    : undefined;
+}
+
+/** An argument error of the CLI parser as printed without `--json`. The usage text can follow it. */
+export function plainArgumentError(message: string): string {
+  const hint = joinedFlagsHint(message);
+  const [first, ...rest] = withMissingValue(message).split("\n");
+  return [first, ...(hint ? [hint] : []), ...rest].join("\n");
 }
 
 /**
@@ -343,16 +533,19 @@ export function argumentErrorToJson(message: string, command?: string): CliJsonE
     success: false,
     error: code,
     // The TTL message ends with a list of examples for people; the hint has one.
-    message: message.split(/\n\s*\n/)[0]!.trim(),
+    message: withMissingValue(message).split(/\n\s*\n/)[0]!.trim(),
     retryable: false,
     hint:
-      code === "invalid_flag" && command === "claim" ? HINTS.invalid_claim_flag : HINTS[code],
+      joinedFlagsHint(message) ??
+      (code === "invalid_flag" && command === "claim" ? HINTS.invalid_claim_flag : HINTS[code]),
   };
 }
 
 /** Whether an error means the service could not be reached at all. */
 export function isNetworkError(cause: unknown): boolean {
   if (!(cause instanceof Error)) return false;
+  // The time limit of a request: see regions.ts.
+  if (cause.name === "TimeoutError") return true;
   // fetch() rejects with a TypeError ("fetch failed") whose cause carries the
   // system error code.
   const code = (cause as { cause?: { code?: string } }).cause?.code;

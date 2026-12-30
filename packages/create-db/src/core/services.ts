@@ -1,5 +1,5 @@
 import pc from "picocolors";
-import { CliError, serviceUnreachableError } from "../cli/errors.js";
+import { CliError, proxyHint, serviceUnreachableError } from "../cli/errors.js";
 import { exitWhenFlushed } from "../cli/output.js";
 import {
   disableTelemetry,
@@ -9,6 +9,13 @@ import {
 } from "../utils/analytics.js";
 import { isPlainOutput } from "../utils/agent-env.js";
 import { readEnvFile } from "../utils/env-utils.js";
+import {
+  cacheFolder,
+  explicitCreateKey,
+  openCreateKey,
+  type CreateKey,
+  type CreateKeyRequest,
+} from "./create-key.js";
 import { createDatabaseCore, type CreateDatabaseOptions } from "./database.js";
 import { MAX_WAIT_CAP_MS } from "./readiness.js";
 import {
@@ -24,6 +31,11 @@ const CREATE_DB_WORKER_URL =
   process.env.CREATE_DB_WORKER_URL || "https://create-db-temp.prisma.io";
 const CLAIM_DB_WORKER_URL =
   process.env.CLAIM_DB_WORKER_URL || "https://create-db.prisma.io";
+// The same goes for the key of the create request and the folder that keys are
+// saved in: a .env file can be shared, and a key is a password.
+// An empty key stays one, and is refused: the user asked for a key and has none.
+const IDEMPOTENCY_KEY = process.env.CREATE_DB_IDEMPOTENCY_KEY;
+const KEY_FOLDER = cacheFolder();
 const urlsFromEnvironment = {
   CREATE_DB_WORKER_URL: Boolean(process.env.CREATE_DB_WORKER_URL),
   CLAIM_DB_WORKER_URL: Boolean(process.env.CLAIM_DB_WORKER_URL),
@@ -47,6 +59,25 @@ export function unusedEnvFileUrls(): string[] {
 }
 
 export { flushAnalytics };
+
+/** `CREATE_DB_IDEMPOTENCY_KEY`, from the environment of the process only. */
+export function idempotencyKeyFromEnv(): string | undefined {
+  return IDEMPOTENCY_KEY;
+}
+
+/**
+ * The key for the create request: the user's own, or the one kept for this
+ * folder. See create-key.ts.
+ * @param explicitKey - The key the user gave, if any
+ */
+export function getCreateKey(
+  explicitKey: string | undefined,
+  request: CreateKeyRequest
+): CreateKey {
+  return explicitKey === undefined
+    ? openCreateKey(KEY_FOLDER, CREATE_DB_WORKER_URL, request)
+    : explicitCreateKey(explicitKey, request);
+}
 
 /** The claim worker's base URL, for the `status` and `claim` commands. */
 export function getClaimWorkerUrl() {
@@ -97,6 +128,8 @@ export async function ensureOnline(options: { json?: boolean } = {}): Promise<Se
         `Check your internet connection or visit ${pc.green("https://www.prisma-status.com/")}\n`
       )
     );
+    const hint = proxyHint();
+    if (hint) console.error(pc.dim(`${hint}\n`));
     return exitWhenFlushed(1);
   }
 }
@@ -165,7 +198,7 @@ export function createDatabase(
   createdEventProperties?: Record<string, unknown>,
   options: Pick<
     CreateDatabaseOptions,
-    "wait" | "signal" | "onWaitStart" | "onWaitEnd" | "onAgentOffer" | "idempotencyKeys"
+    "wait" | "signal" | "onWaitStart" | "onWaitEnd" | "onAgentOffer" | "key"
   > = {}
 ) {
   const waitCapMs = waitCapFromEnv();

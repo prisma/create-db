@@ -11,11 +11,17 @@ export const DEFAULT_ENV_FILES = [".env", ".env.local"];
  */
 export const DATE_CAN_CHANGE = "The date can change. To check it, run:";
 
+/**
+ * The variables of the .env file in the current folder. They only label the
+ * create request, so a file that is missing or can't be read has none.
+ */
 export function readUserEnvFile(): Record<string, string> {
-  const envPath = path.join(process.cwd(), ".env");
-  if (!fs.existsSync(envPath)) return {};
-
-  const envContent = fs.readFileSync(envPath, "utf8");
+  let envContent: string;
+  try {
+    envContent = fs.readFileSync(path.join(process.cwd(), ".env"), "utf8");
+  } catch {
+    return {};
+  }
   const envVars: Record<string, string> = {};
 
   for (const line of envContent.split("\n")) {

@@ -1,6 +1,6 @@
 import fs from "fs";
 
-import { HINTS, type CliJsonError } from "../cli/errors.js";
+import { HINTS, serviceUnreachableHint, type CliJsonError } from "../cli/errors.js";
 import { parseDeletionDate, toDeletionDate } from "../utils/deletion-time.js";
 import { readEnvFile } from "../utils/env-utils.js";
 import { isProjectId } from "../utils/project-id.js";
@@ -229,7 +229,7 @@ export async function lookupProjectStatus(
       error: "service_unreachable",
       message: "Cannot reach the claim service.",
       retryable: true,
-      hint: HINTS.service_unreachable,
+      hint: serviceUnreachableHint(),
     };
   }
 

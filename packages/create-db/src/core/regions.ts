@@ -6,22 +6,33 @@ export interface ServiceHealth {
   idempotencyKeys: boolean;
 }
 
+/**
+ * How long the service may take to answer before anything is created. The
+ * create request has no such limit: stopping it could lose a database.
+ */
+const LOOKUP_TIMEOUT_MS = 10_000;
+
 /** Throws if the worker's health check fails or the worker can't be reached. */
 export async function checkOnline(workerUrl: string): Promise<ServiceHealth> {
+  const signal = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(`${workerUrl}/health`);
+    res = await fetch(`${workerUrl}/health`, { signal });
   } catch {
     throw new Error("Cannot reach API server");
   }
   if (!res.ok) throw new Error("Cannot reach API server");
   // An older service, or a body that can't be read, promises nothing.
   const body = (await res.json().catch(() => null)) as { idempotencyKeys?: unknown } | null;
+  // The headers came, the body did not.
+  if (signal.aborted) throw new Error("Cannot reach API server");
   return { idempotencyKeys: body?.idempotencyKeys === true };
 }
 
 export async function getRegions(workerUrl: string): Promise<Region[]> {
-  const res = await fetch(`${workerUrl}/regions`);
+  const res = await fetch(`${workerUrl}/regions`, {
+    signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+  });
 
   if (!res.ok) {
     throw Object.assign(

@@ -1,5 +1,6 @@
 import { intro, outro, cancel, log, spinner as clackSpinner } from "@clack/prompts";
 import { spawnSync } from "child_process";
+import dotenv from "dotenv";
 import fs from "fs";
 import { Writable } from "node:stream";
 import path from "path";
@@ -233,11 +234,12 @@ function formatSecrets(result: DatabaseResult) {
 
 /**
  * Part of `nextStep`: which connection string is for what, and to retry the
- * pooled one when only that is not ready yet.
+ * pooled one when only that is not ready yet, or not to create another database
+ * when neither has answered.
  * @param result - The successful database creation result
  */
 function formatPooledUse(result: DatabaseResult) {
-  return `${result.pooledConnectionString ? "Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. " : ""}${result.ready && result.pooledReady === false ? "pooledConnectionString does not accept connections yet: retry it for up to 30 seconds before you treat that as an error, or use connectionString until then. " : ""}`;
+  return `${result.pooledConnectionString ? "Use pooledConnectionString in the app at runtime, and connectionString, the direct connection, for migrations and Prisma Studio. " : ""}${result.ready && result.pooledReady === false ? "pooledConnectionString does not accept connections yet: retry it for up to 30 seconds before you treat that as an error, or use connectionString until then. " : ""}${result.ready === false ? "The connection has not been confirmed yet: read warnings, and do not create another database. " : ""}`;
 }
 
 const agentGuidance =
@@ -322,7 +324,7 @@ export function withOutputMode(
  * @returns The message, with the claim URL and UTC deletion time
  */
 export function formatUserMessage(result: DatabaseResult, ttlMs = MAX_TTL_MS) {
-  return `Your Prisma Postgres database is ready: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)} (${formatDuration(ttlMs)} after creation). Claim it before you deploy or share an app that uses it.`;
+  return `Your Prisma Postgres database ${result.ready === false ? "was created" : "is ready"}: free, no account needed. To keep it, claim it for free with a Prisma account (no card): ${result.claimUrl} . Unclaimed, it is deleted on ${formatDeletionDate(result.deletionDate)} (${formatDuration(ttlMs)} after creation). Claim it before you deploy or share an app that uses it.`;
 }
 
 /**
@@ -354,7 +356,8 @@ export function formatFinalStep(result: DatabaseResult) {
  * - `userMessage`: a sentence to show the user as is.
  * - `nextStep`: what to do now: show `userMessage` and pass the claim URL on.
  *   With a `pooledConnectionString`, it also says which string is for what,
- *   and to retry the pooled one when only that is not ready yet.
+ *   and to retry the pooled one when only that is not ready yet. When the
+ *   direct one did not answer in the wait, it points to `warnings`.
  * - `finalStep`: what to do at the end of the task: show the claim URL again,
  *   or ask whether to keep the database.
  * - `warnings`: only when a connection string did not answer within the wait, or
@@ -387,7 +390,7 @@ export function formatJsonResult(
       readFirst: `${formatSecrets(result)} Everything else here is for you and the user. The user has one decision to make, see needsUserDecision. They can't see this output, so ask the question in your final answer.`,
       needsUserDecision: formatUserDecision(result, offer, envFile),
       ...fields,
-      userMessage: `Your Prisma Postgres database is ready: free, no account needed. It is deleted on ${formatDateInWords(result.deletionDate)} (${formatDuration(ttlMs)} after creation) unless you keep it with a free Prisma account, no card: ${result.claimUrl}`,
+      userMessage: `Your Prisma Postgres database ${result.ready === false ? "was created" : "is ready"}: free, no account needed. It is deleted on ${formatDateInWords(result.deletionDate)} (${formatDuration(ttlMs)} after creation) unless you keep it with a free Prisma account, no card: ${result.claimUrl}`,
       nextStep: [
         `${formatPooledUse(result)}${result.pooledConnectionString ? "Do not paste either of them into chat." : "Use connectionString in the app. Do not paste it into chat."}`,
         ...formatSaveFirst("The command in ifYes", offer, envFile),
@@ -423,6 +426,13 @@ export function printClaimReminder(
   } else {
     console.log(line);
   }
+}
+
+/**
+ * Say on stderr that no new database was made. `--json` has `reused` instead.
+ */
+export function printReusedNote() {
+  console.error("This is the database that an earlier run created, not a new one.");
 }
 
 /**
@@ -552,6 +562,12 @@ export function writeEnvFile(
 
       const [, lead, name, inlineComment = "", cr] = match;
       const key = name as EnvKey;
+      const isKept = key === "DATABASE_URL" && connectionString === null;
+      // Only a value that is gone counts: an empty or equal one lost nothing.
+      const oldValue = dotenv.parse(line)[key];
+      if (!isKept && oldValue && oldValue !== values[key] && !replaced.includes(key)) {
+        replaced.push(key);
+      }
       if (seen.has(key)) {
         changed = true;
         if (isComment(lines.at(-1)) && lines.slice(0, -1).some(isComment)) {
@@ -561,14 +577,13 @@ export function writeEnvFile(
       }
 
       seen.add(key);
-      if (key === "DATABASE_URL" && connectionString === null) {
+      if (isKept) {
         kept.push(key);
         lines.push(line);
         continue;
       }
 
       changed = true;
-      replaced.push(key);
       if (!commentWritten) {
         commentWritten = true;
         lines.push(comment + cr);
@@ -624,12 +639,13 @@ export function writeEnvFile(
 /**
  * Why `writeEnvFile` would fail for this path, checked before the database is
  * created: a command that fails afterwards has already used up a create, and
- * running it again makes a second database. It changes nothing on disk. A path
+ * running it again can make a second database. It changes nothing on disk. A path
  * that passes can still fail later, for example on a full disk.
  * @param envPath - The path given with `--env`
  * @returns The reason, or undefined when the path looks writable
  */
 export function envPathProblem(envPath: string): string | undefined {
+  if (!envPath.trim()) return "the path is empty";
   try {
     if (fs.existsSync(envPath)) {
       if (fs.statSync(envPath).isDirectory()) return "it is a folder, not a file";

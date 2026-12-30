@@ -12,7 +12,9 @@ import { createDbCli } from "./index.js";
 import { isPlainOutput } from "./utils/agent-env.js";
 import {
   argumentErrorToJson,
+  plainArgumentError,
   toCliJsonError,
+  withoutKeys,
   type CliJsonError,
 } from "./cli/errors.js";
 
@@ -92,8 +94,7 @@ function jsonCliErrors(): TrpcCliRunParams {
     logger: {
       error: (...parts) => {
         // trpc-cli appends the command's help to validation errors.
-        message ??= parts
-          .join(" ")
+        message ??= withoutKeys(parts.join(" "))
           .replace(/\n+Usage: [\s\S]*$/, "")
           .trim()
           .replace(/^error: /, "");
@@ -129,11 +130,23 @@ function prompts(): Prompter {
   };
 }
 
+/** Without --json, trpc-cli prints failures itself. */
+const plainCliErrors: TrpcCliRunParams = {
+  logger: {
+    error: (...parts) =>
+      console.error(
+        ...parts.map((part) =>
+          typeof part === "string" ? plainArgumentError(withoutKeys(part)) : part
+        )
+      ),
+  },
+};
+
 // Subcommands take their error output and exit from buildProgram's params,
 // the root command from run's, so both get the same ones.
 const runParams: TrpcCliRunParams = requestsJson(process.argv.slice(2))
   ? jsonCliErrors()
-  : {};
+  : plainCliErrors;
 // trpc-cli would also ask when only stdin is a terminal. It leaves its own checks
 // to whoever passes the prompts.
 const canAsk = !isPlainOutput() && process.stdin.isTTY && !isAgent();
@@ -156,6 +169,14 @@ const waitHelp =
   "  CREATE_DB_WAIT_MS=<milliseconds> sets another limit, 300000 (5 minutes) at most.\n" +
   "  Ctrl+C or SIGTERM during the wait prints the result first, with a warning,\n" +
   "  then exits with 130 or 143.";
+const rerunHelp =
+  "Running the command again:\n" +
+  "  After a run that failed or was stopped, the next one in the same folder within\n" +
+  "  an hour gives the same database, with \"reused\": true in --json. After a run\n" +
+  "  that succeeded, it creates another one.\n" +
+  "  If files outside the project are lost between runs, set the environment variable\n" +
+  "  CREATE_DB_IDEMPOTENCY_KEY to the output of uuidgen, and to the same value for\n" +
+  "  the next run. Keep it private: whoever has it can connect to the database.";
 const agentHelp =
   "For agents: use --json. Give the user claimUrl and the exact deletionDate.\n" +
   "Create one database per task. Pass --user-agent <agent>/<version> when you create\n" +
@@ -164,7 +185,7 @@ const telemetryHelp =
   "Telemetry:\n" +
   "  create, status and claim send analytics events, never a connection string or claim URL.\n" +
   "  Turn them off with --no-telemetry or DO_NOT_TRACK=1.";
-const afterHelp = `${connectionHelp}\n\n${waitHelp}\n\n${telemetryHelp}\n\n${agentHelp}`;
+const afterHelp = `${connectionHelp}\n\n${waitHelp}\n\n${rerunHelp}\n\n${telemetryHelp}\n\n${agentHelp}`;
 const createCommand = program.commands?.find((command) => command.name() === "create");
 if (createCommand) {
   // trpc-cli copied the create command's help into the root help before the
