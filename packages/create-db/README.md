@@ -269,7 +269,7 @@ The JSON contains the database password in `connectionString` and `pooledConnect
 
 Add `--env <path>` to also write `DATABASE_URL`, `DATABASE_URL_POOLED`, `CLAIM_URL` and `DATABASE_EXPIRES_AT` to that file. If `connectionString` is null, the CLI writes the new `CLAIM_URL` and `DATABASE_EXPIRES_AT` and leaves any existing `DATABASE_URL` unchanged. An empty path, or one in a folder that doesn't exist, is an error before anything is created. If the write fails later, the JSON is still printed and the command exits with code 1.
 
-With `--env`, the object also has `envFile`, once the file is written. It has key names only, never values. `written` lists every key that got a value from this run, and `replaced` the ones of them that had another value there, which is now gone:
+With `--env`, the object also has `envFile`, once the file is written. It never has a connection string. `written` lists every key that got a value from this run, and `replaced` the ones of them that had another value there, which is now gone:
 
 ```json
 "envFile": {
@@ -278,6 +278,8 @@ With `--env`, the object also has `envFile`, once the file is written. It has ke
   "replaced": ["DATABASE_URL"]
 }
 ```
+
+If the file had the claim link of another database, `envFile.earlierDatabase` has its `projectId` and `claimUrl`, and its `deletionDate` if the file has one that can't change. The CLI also says this on stderr, with and without `--json`. A database whose `deletionDate` has passed is not mentioned. The old connection string is not repeated.
 
 `--copy` and `--open` also work with `--json`. If the clipboard or the browser can't be used, the database still exists, so the command exits with code 0 and the object lists what failed in `warnings`:
 
@@ -364,7 +366,7 @@ For errors with `success: false`, `error` says what failed, `retryable` says whe
   "error": "invalid_ttl",
   "message": "option '-t, --ttl [duration]' argument '99h' is invalid. ...",
   "retryable": false,
-  "hint": "Use --ttl 24h. Allowed values are 30m, or 1h-72h."
+  "hint": "Leave out --ttl to keep the database for 72h, the longest time. Allowed values are 30m, or 1h-72h."
 }
 ```
 
@@ -372,7 +374,7 @@ For errors with `success: false`, `error` says what failed, `retryable` says whe
 |---------|-------------|------|
 | `invalid_flag` | `false` | A wrong flag, argument or `--env` path |
 | `invalid_project_id` | `false` | The project ID given to `status` or `claim` is not valid |
-| `no_claim_url` | `false` | `status` without a project ID found no env file, or no usable `CLAIM_URL` in it |
+| `no_claim_url` | `false` | `status` or `claim` without a project ID found no env file, or no usable `CLAIM_URL` in it |
 | `invalid_region` | `false` | An unknown or unavailable `--region` |
 | `invalid_ttl` | `false` | A `--ttl` outside `30m` or `1h` to `72h` |
 | `invalid_idempotency_key` | `false` | `--idempotency-key` or `CREATE_DB_IDEMPOTENCY_KEY` is not a version 4 UUID |
@@ -551,6 +553,7 @@ npx create-db status proj_abc123          # unclaimed, or already claimed or exp
 npx create-db status proj_abc123 --json   # {"success":true,"projectId":"...","state":"unclaimed","claimUrl":"...","deletionDate":"2026-10-30T12:48:58Z"}
 npx create-db claim proj_abc123           # print the claim URL
 npx create-db claim proj_abc123 --open    # open it in your browser
+npx create-db claim --open                # the database behind CLAIM_URL in .env
 ```
 
 For an unclaimed database, both commands also give the deletion time when the service knows it: a line such as `Deleted at: 2026-10-30T12:48:58Z (in 1 h 59 min) unless claimed`, and `deletionDate` with `--json`. The UTC time is the service's, and the hint is counted on the service's clock (the `Date` header of its answer), so a wrong clock on your machine does not change either. The hint is left out when the time has passed. A database created before the service kept this time has no such line and no `deletionDate`.

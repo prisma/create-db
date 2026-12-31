@@ -6,8 +6,10 @@ import type { CreateFlagsInput } from "../flags.js";
 import type { AgentOffer, CreateDatabaseResult, DatabaseError, DatabaseResult, RegionId } from "../../types.js";
 import { isUuidV4, type CreateKey } from "../../core/create-key.js";
 import { getCommandName, SAVED_KEY_USED_UP } from "../../core/database.js";
+import { isClaimWorkerUrl } from "../../core/claim-url.js";
 import type { ServiceHealth } from "../../core/regions.js";
 import { connectionHost, type WaitResult } from "../../core/readiness.js";
+import { projectClaimUrl, readSavedDatabase } from "../../core/status.js";
 import { agentName, isPlainOutput } from "../../utils/agent-env.js";
 import { readUserEnvFile } from "../../utils/env-utils.js";
 import { disableTelemetry, isTelemetryEnabled } from "../../utils/analytics.js";
@@ -19,6 +21,7 @@ import {
   fetchRegions,
   validateRegionId,
   createDatabase,
+  getClaimWorkerUrl,
   getCreateKey,
   idempotencyKeyFromEnv,
 } from "../../core/services.js";
@@ -103,6 +106,33 @@ function keptPooledUrlNote(envPath: string, { reused }: DatabaseResult): string 
  */
 function replacedNote(replaced: EnvKey[], envPath: string): string {
   return `Replaced the existing ${listKeys(replaced)} in ${envPath}.`;
+}
+
+/** Another database whose claim link `--env` is about to replace in the file. */
+type EarlierDatabase = { projectId: string; claimUrl: string; deletionDate?: string };
+
+/**
+ * The file can hold the only copy of that link. Read before the file is written.
+ * @returns undefined for a link of this same database, or when its time is over
+ */
+function earlierDatabase(envPath: string, result: DatabaseResult): EarlierDatabase | undefined {
+  const saved = readSavedDatabase(envPath);
+  const claimWorkerUrl = getClaimWorkerUrl();
+  if (!saved.success || saved.projectId === result.projectId || !isClaimWorkerUrl(claimWorkerUrl)) {
+    return undefined;
+  }
+  // The time in the file can be too early when its comment says so.
+  const deletionDate = saved.dateCanChange ? undefined : saved.deletionDate;
+  if (deletionDate && Date.parse(deletionDate) <= Date.now()) return undefined;
+  return {
+    projectId: saved.projectId,
+    claimUrl: projectClaimUrl(claimWorkerUrl, saved.projectId),
+    ...(deletionDate ? { deletionDate } : {}),
+  };
+}
+
+function earlierDatabaseNote({ projectId, claimUrl, deletionDate }: EarlierDatabase, envPath: string) {
+  return `${envPath} had the claim link of an earlier database, ${projectId}. ${deletionDate ? `Unless claimed, it is deleted at ${deletionDate}. ` : ""}To keep that one too, claim it: ${claimUrl}`;
 }
 
 /** The keys that --env wrote, in the order of the file. Never their values. */
@@ -416,6 +446,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       }
 
       const result = withOutputMode(created, "json");
+      const earlier = envEnabled ? earlierDatabase(envPath!, result) : undefined;
       const writeResult = envEnabled
         ? writeEnvFile(
             envPath!,
@@ -432,6 +463,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
               path: envPath!,
               written: writtenKeys(result, writeResult.kept),
               replaced: writeResult.replaced,
+              ...(earlier ? { earlierDatabase: earlier } : {}),
             },
           }
         : {};
@@ -466,6 +498,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
       if (writeResult?.replaced.length) {
         printError(replacedNote(writeResult.replaced, envPath!));
       }
+      if (earlier) printError(earlierDatabaseNote(earlier, envPath!));
       if (writeResult?.kept.includes("DATABASE_URL")) {
         printError(keptDatabaseUrlNote(envPath!, result));
       }
@@ -497,6 +530,7 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
     };
 
     if (envEnabled) {
+      const earlier = earlierDatabase(envPath!, result);
       const writeResult = writeEnvFile(
         envPath!,
         result.connectionString,
@@ -535,12 +569,14 @@ export async function handleCreate(input: CreateFlagsInput): Promise<void> {
         if (writeResult.kept.includes("DATABASE_URL_POOLED")) {
           printError(keptPooledUrlNote(envPath!, result));
         }
+        if (earlier) printError(earlierDatabaseNote(earlier, envPath!));
         printClaimReminder(result, "stdout", remainingMs);
         printQuestion(envPath);
       } else {
         if (writeResult.replaced.length > 0) {
           printError(replacedNote(writeResult.replaced, envPath!));
         }
+        if (earlier) printError(earlierDatabaseNote(earlier, envPath!));
         // --quiet keeps stdout for the connection string; the note still has
         // to be said, as the file can now mix two databases.
         if (writeResult.kept.includes("DATABASE_URL")) {

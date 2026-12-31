@@ -167,9 +167,10 @@ export function claimLinkProblem(
     return {
       success: false,
       error: "invalid_project_id",
-      message: isUrl(projectId)
-        ? "That is a URL, not a project id."
-        : `"${projectId}" is not a project id.`,
+      // Another value can be a connection string, in any of its forms.
+      message: /^[\w-]+$/.test(projectId)
+        ? `"${projectId}" is not a project id.`
+        : "That is not a project id.",
       retryable: false,
       hint: HINTS.invalid_project_id,
     };

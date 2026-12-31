@@ -19,7 +19,7 @@ describe("argumentErrorToJson", () => {
     );
     expect(json).toMatchObject({ success: false, error: "invalid_ttl", retryable: false });
     expect(json.message).not.toContain("Examples:");
-    expect(json.hint).toContain("--ttl 24h");
+    expect(json.hint).toContain("72h");
   });
 
   it("maps an invalid --region to invalid_region with the regions in the hint", () => {
@@ -144,14 +144,36 @@ describe("proxyHint", () => {
 
 describe("withoutKeys", () => {
   it("cuts the value of an unknown option and any UUID, and nothing else", () => {
-    expect(withoutKeys("unknown option '--idempotencykey=half-a-key'\n(Did you mean --x?)")).toBe(
+    expect(withoutKeys("unknown option '--idempotencykey=half-a-key'\n(Did you mean --x?)", [])).toBe(
       "unknown option '--idempotencykey'\n(Did you mean --x?)"
     );
-    expect(withoutKeys("unknown option '-k11112222-3333-4444-8555-666677778888'")).toBe(
+    expect(withoutKeys("unknown option '-k11112222-3333-4444-8555-666677778888'", [])).toBe(
       "unknown option '-k<hidden>'"
     );
     const message = "option '-r, --region [value]' argument 'a=b' is invalid";
-    expect(withoutKeys(message)).toBe(message);
+    expect(withoutKeys(message, ["-r", "a=b"])).toBe(message);
+  });
+
+  it.each([
+    "postgresql://user:it's-secret@db.example.test:5432/postgres",
+    `DATABASE_URL="postgresql://user:secret@db.example.test/postgres"`,
+    `DATABASE_URL='postgresql://user:secret@db.example.test/postgres'`,
+    "postgresql://user:it'.secret@db.example.test/postgres",
+    "\npostgresql://user:\nsecret@db.example.test/postgres",
+    "user:secret@db.example.test/postgres",
+    "host='db.example.test' password = secret",
+  ])("hides a connection string in every form: %j", (value) => {
+    for (const args of [["--region", value], [`--region=${value}`], [`-r${value}`]]) {
+      expect(
+        withoutKeys(`argument '${value}' is invalid. --ttl value "${value}" is invalid.`, args)
+      ).toBe(`argument '<hidden>' is invalid. --ttl value "<hidden>" is invalid.`);
+    }
+    expect(withoutKeys(`unknown option '--${value}'`, [`--${value}`])).not.toContain("secret");
+  });
+
+  it("leaves links in the help alone", () => {
+    const help = "option '--ttl' is invalid.\n\nDocs: https://www.prisma.io/docs";
+    expect(withoutKeys(help, ["--ttl", "9x"])).toBe(help);
   });
 });
 
