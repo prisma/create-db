@@ -214,7 +214,7 @@ export function Navbar() {
         <div className={`${DOCKED} gap-4`}>
           <Logo />
           {isLoading ? null : live ? (
-            <ClaimSplitButton projectId={projectId} onClaim={handleClaimDatabase} />
+            <ClaimSplitButton projectId={projectId} onClaim={() => handleClaimDatabase()} />
           ) : (
             <span className="text-sm font-medium text-muted-foreground">Database claimed</span>
           )}

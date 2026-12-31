@@ -8,6 +8,7 @@ import { Code, Database, Eye, RotateCcw } from "lucide-react";
 import LoadingScreen from "@/components/LoadingScreen";
 import { Mascot } from "@/components/brand/Brand";
 import { button } from "./buttons";
+import { formatDeletionTime } from "./deletion-label";
 import { DatabaseProvider, useDatabase } from "./DatabaseContext";
 import { STUDIO_THEME } from "./studio-theme";
 import styles from "./workspace.module.css";
@@ -267,15 +268,7 @@ const DatabaseStatus = ({
   expiresAt: number | null;
 }) => {
   if (!secondsLeft || secondsLeft <= 0) return null;
-  const when = expiresAt
-    ? new Intl.DateTimeFormat("en-GB", {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        hour: "2-digit",
-        minute: "2-digit",
-      }).format(expiresAt)
-    : null;
+  const when = expiresAt ? formatDeletionTime(expiresAt) : null;
   const detail = `Temporary database. Deleted in ${formatLeft(secondsLeft)}${
     when ? ` (${when})` : ""
   } unless you claim it. Don't store sensitive data in it.`;

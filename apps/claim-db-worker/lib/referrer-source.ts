@@ -47,7 +47,7 @@ const UTM_SOURCES: Record<string, AcqSource> = {
 };
 
 /** utm_medium values that mark a hop inside the product, not a source. */
-const OWN_UTM_MEDIUMS = new Set(["cli", "mcp", "api", "claim_button"]);
+const OWN_UTM_MEDIUMS = new Set(["cli", "mcp", "api", "claim_button", "connect_copy"]);
 
 /** The outside source a landing's campaign tags name, if any. */
 export function classifyUtm(params: URLSearchParams): AcqSource | undefined {

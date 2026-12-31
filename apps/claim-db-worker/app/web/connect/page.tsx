@@ -2,8 +2,10 @@
 
 import { ArrowRight, Check, Copy, Eye, EyeOff, KeyRound } from "lucide-react";
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { sendAnalyticsEvent } from "@/lib/analytics-client";
 import { useDatabase } from "../DatabaseContext";
 import styles from "../workspace.module.css";
+import { KeepNote, WEB_CONNECTION_COPIED_EVENT } from "./KeepNote";
 
 // The connect tab: the connection string first, because every visitor needs
 // it, then the setup for their stack. Styled like a Prisma Console page (see
@@ -296,6 +298,7 @@ function CodeBlock({
   connectionString,
   revealed,
   onReveal,
+  onCopySecret,
 }: {
   code: string;
   label: string;
@@ -304,6 +307,8 @@ function CodeBlock({
   connectionString: string;
   revealed: boolean;
   onReveal: () => void;
+  /** Called when the copied text holds the connection string. */
+  onCopySecret: () => void;
 }) {
   const { state, copy } = useCopy();
   const keys = useShortcut();
@@ -331,9 +336,10 @@ function CodeBlock({
           variant="header"
           state={state}
           name={name}
-          onClick={() =>
-            copy(real, () => codeRef.current, hasSecret && !revealed ? onReveal : undefined)
-          }
+          onClick={() => {
+            copy(real, () => codeRef.current, hasSecret && !revealed ? onReveal : undefined);
+            if (hasSecret) onCopySecret();
+          }}
         />
       </div>
       <pre className="overflow-x-auto px-3 py-2.5 text-[13px] leading-relaxed">
@@ -465,6 +471,16 @@ export default function ConnectPage() {
   const ready = Boolean(connectionString);
   const steps = STEPS[setup];
   const reveal = () => setRevealed(true);
+
+  // The block the string was last copied from: the note is shown there, where
+  // the visitor is looking. Counted once per visit to the page.
+  const [copiedFrom, setCopiedFrom] = useState<string>();
+  const onCopySecret = (from: string) => {
+    if (!copiedFrom && dbInfo.projectId) {
+      void sendAnalyticsEvent(WEB_CONNECTION_COPIED_EVENT, { "project-id": dbInfo.projectId });
+    }
+    setCopiedFrom(from);
+  };
   const switchRef = useRef<HTMLDivElement>(null);
 
   // Switching setups changes the steps card's height. Left to itself, the
@@ -578,7 +594,10 @@ export default function ConnectPage() {
                 state={copyState}
                 name="connection string"
                 disabled={!ready}
-                onClick={() => copy(connectionString, () => valueRef.current, reveal)}
+                onClick={() => {
+                  copy(connectionString, () => valueRef.current, reveal);
+                  onCopySecret("connection-string");
+                }}
               />
             </div>
           </div>
@@ -594,6 +613,7 @@ export default function ConnectPage() {
               </>
             )}
           </p>
+          {copiedFrom === "connection-string" ? <KeepNote /> : null}
         </Card>
       </div>
 
@@ -646,19 +666,22 @@ export default function ConnectPage() {
                       the connection string above. */}
                   <div className="mt-2.5 space-y-2">
                     {step.blocks.map((block) => (
-                      <CodeBlock
-                        key={block.code}
-                        code={block.code}
-                        label={block.label}
-                        // Each copy button names its step; where a step has
-                        // more than one block, also which one.
-                        name={
-                          step.blocks.length > 1 ? `${step.title} (${block.label})` : step.title
-                        }
-                        connectionString={connectionString}
-                        revealed={revealed}
-                        onReveal={reveal}
-                      />
+                      <React.Fragment key={block.code}>
+                        <CodeBlock
+                          code={block.code}
+                          label={block.label}
+                          // Each copy button names its step; where a step has
+                          // more than one block, also which one.
+                          name={
+                            step.blocks.length > 1 ? `${step.title} (${block.label})` : step.title
+                          }
+                          connectionString={connectionString}
+                          revealed={revealed}
+                          onReveal={reveal}
+                          onCopySecret={() => onCopySecret(`${setup}:${block.code}`)}
+                        />
+                        {copiedFrom === `${setup}:${block.code}` ? <KeepNote /> : null}
+                      </React.Fragment>
                     ))}
                   </div>
                 </li>
