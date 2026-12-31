@@ -20,13 +20,14 @@ function Logo() {
   );
 }
 
-// prisma.io's header at rest (components/header.tsx on the site): the same
-// width, offsets and height, so the logo sits exactly where it does on the
-// site at every width (x 41/65/49/65 px at 375/768/1024/1440, 50 px down).
-// The home page's header uses it until it floats; every other page keeps it.
-const DOCKED_BOX =
-  "mt-5 h-16 max-w-[96rem] border-transparent px-10 sm:mt-7 sm:h-[4.5rem] sm:px-16 lg:px-12 xl:px-16";
-const DOCKED = `mx-auto flex items-center justify-between rounded-full border ${DOCKED_BOX}`;
+// prisma.io's header (components/header.tsx on the site): the same width,
+// offsets and height, so the logo sits exactly where it does on the site at
+// every width (x 40/64/48/64 px at 375/768/1024/1440, 50 px down). ROW is the
+// bar's content row; DOCKED adds the top offset for the pages whose header
+// scrolls away with the page.
+const ROW =
+  "mx-auto flex h-16 max-w-[96rem] items-center justify-between px-10 sm:h-[4.5rem] sm:px-16 lg:px-12 xl:px-16";
+const DOCKED = `mt-5 sm:mt-7 ${ROW}`;
 
 // The solid ink material of the home page's Create button
 // (components/brand/SolidButton.tsx), at the navbar's size: a near-black fill
@@ -224,9 +225,10 @@ export function Navbar() {
   }
 
   // The home page gets prisma.io's header (components/header.tsx on the
-  // site), at the same sizes: docked inside the hero panel at the top of the
-  // page, then detaching into a floating pill from the first scroll. The
-  // header is sticky with zero height, so the hero tucks underneath it.
+  // site), at the same sizes: docked and full-width at every scroll position,
+  // transparent over the hero at the top of the page, then the page surface
+  // and a 1px hairline once it scrolls. Only colours change, so nothing moves.
+  // The header is sticky with zero height, so the hero tucks underneath it.
   if (pathname === "/") return <HomeHeader />;
 
   return (
@@ -239,27 +241,29 @@ export function Navbar() {
 }
 
 function HomeHeader() {
-  const [floating, setFloating] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => setFloating(window.scrollY > 24);
+    const onScroll = () => setScrolled(window.scrollY > 0);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
   return (
-    <header className="sticky top-0 z-50 flow-root h-0 w-full">
-      {/* One element morphs between the two states; every property is
-          transitioned so the change is smooth in both directions. */}
+    <header className="sticky top-0 z-50 h-0 w-full">
+      {/* The top offset is padding, so the scrolled background reaches the
+          viewport top. */}
       <div
-        className={`mx-auto flex items-center justify-between rounded-full border transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
-          floating
-            ? "mt-3 h-14 max-w-[calc(100%-1.5rem)] border-black/[0.06] bg-white/85 px-5 shadow-[0_1px_2px_rgba(21,21,21,0.04),0_8px_24px_-8px_rgba(21,21,21,0.16)] backdrop-blur-md sm:max-w-5xl"
-            : `${DOCKED_BOX} bg-white/0 shadow-[0_1px_2px_rgba(21,21,21,0),0_8px_24px_-8px_rgba(21,21,21,0)] backdrop-blur-0`
+        className={`border-b pt-5 transition-[background-color,border-color,backdrop-filter] duration-300 ease-out motion-reduce:transition-none sm:pt-7 ${
+          scrolled
+            ? "border-border bg-white/90 backdrop-blur-md"
+            : "border-transparent bg-white/0 backdrop-blur-none"
         }`}
       >
-        <NavContent home />
+        <div className={ROW}>
+          <NavContent home />
+        </div>
       </div>
     </header>
   );
