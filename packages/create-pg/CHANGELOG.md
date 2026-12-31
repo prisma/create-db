@@ -1,5 +1,15 @@
 # create-pg
 
+## 1.12.1
+
+### Patch Changes
+
+- fb81f53: The prompts in the READMEs no longer say that running the command again always creates a different database. After a run that was stopped before it printed a result, running it again in the same folder can give the same one.
+- Updated dependencies [4636513]
+- Updated dependencies [4636513]
+- Updated dependencies [fb81f53]
+  - create-db@1.12.1
+
 ## 1.12.0
 
 ### Patch Changes
