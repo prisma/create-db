@@ -1,5 +1,13 @@
 # create-db
 
+## 1.12.1
+
+### Patch Changes
+
+- 4636513: `create-db claim` works without a project ID, like `status`: it uses the database behind `CLAIM_URL` in `.env`. When `--env` replaces the claim link of an earlier database, the CLI gives that link, so it isn't lost. The hint for a wrong `--ttl` says that leaving it out keeps the database for 72 hours.
+- 4636513: A connection string given by mistake as the value of `--region` or `--ttl`, as an unknown flag or as a project ID is no longer repeated in the error.
+- fb81f53: The prompts in the READMEs no longer say that running the command again always creates a different database. After a run that was stopped before it printed a result, running it again in the same folder can give the same one.
+
 ## 1.12.0
 
 ### Minor Changes
